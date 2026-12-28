@@ -25,6 +25,8 @@ bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
 
 // a screen's picture has changed; called by present_lcd (set by the frontend)
 extern void (*show_picture)(int screen, backend::Image *image);
+// Each new program's source as the console has it, for a list of them (headless.cpp)
+extern void (*new_program)(const std::string &cg, bool vertex);
 
 // draws at random with both renderers, in the game's video memory (before the game starts), and
 // compares. False where they disagree more than rounding explains

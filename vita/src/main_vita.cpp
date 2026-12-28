@@ -2,6 +2,7 @@
 // code linked in, it plays the first dump of that game in ux0:data/clockwork/dump; without one, it
 // runs the self-tests. The log is ux0:data/clockwork/log.txt.
 #include "frontend_vita.h"
+#include "gxm/device.h"
 #include "gxm/renderer.h"
 #include "perf_vita.h"
 #include "selftest.h"
@@ -18,12 +19,16 @@
 #include "platform.h"
 #include "video/gpu/gpu.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <pthread.h>
 #include <string>
+#include <thread>
 
+#include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/power.h>
 
@@ -57,6 +62,30 @@ std::string find_game() {
     return {};
 }
 
+// The GPU's self-check is made once for each version that is installed: gpu_check.txt has when, and what
+// came out. Without the file, it is made again
+pica::gpu::Check checked_gpu() {
+    SceIoStat stat{};
+    sceIoGetstat("app0:eboot.bin", &stat);
+    const SceDateTime &d = stat.st_mtime;
+    char version[80], line[128];
+    std::snprintf(version, sizeof version, "%lld %04u-%02u-%02u %02u:%02u:%02u", (long long)stat.st_size, unsigned(d.year), unsigned(d.month), unsigned(d.day),
+                  unsigned(d.hour), unsigned(d.minute), unsigned(d.second));
+    auto path = platform::data_dir() / "gpu_check.txt";
+    std::ifstream in(path);
+    std::string before;
+    int flat = 0, solid = 0, shapes = 0;
+    if (std::getline(in, before) && before == version && in >> flat >> solid >> shapes) {
+        LOG("gpu: checked before, with this version: %d %d %d", flat, solid, shapes);
+        return {flat != 0, solid != 0, shapes != 0};
+    }
+    in.close();
+    pica::gpu::Check good = pica::gpu::self_check(100);
+    std::snprintf(line, sizeof line, "%s\n%d %d %d\n", version, good.flat, good.solid, good.shapes);
+    std::ofstream(path) << line;
+    return good;
+}
+
 void *game_main(void *) {
     std::string path = find_game();
     if (path.empty()) fatal("no dump for %s in ux0:data/clockwork/dump", clockwork_binary);
@@ -67,12 +96,13 @@ void *game_main(void *) {
     static GameImage game = load_game();
     kernel::init(game);
     if (pica::gpu::active()) { // a few draws first, compared with the software rasterizer's
-        pica::gpu::Check good = pica::gpu::self_check(100);
+        pica::gpu::Check good = checked_gpu();
         LOG("gpu: %s", !good.flat || !good.solid || good.shapes ? "vertex programs too" : "but the processor does the vertices, wrong there");
         if (!good.shapes) pica::gpu::leave_shapes();
         LOG("gpu: %s", !good.flat ? "draws wrong here: the processor does it" : good.solid ? "draws everything" : "draws 2D, but 3D wrong: the processor does that");
         if (!good.solid) pica::gpu::leave_3d();
         pica::gpu::start(good.flat ? frontend_vita::gpu_mode() : pica::gpu::Mode::Off);
+        std::thread(gxm::prepare_todo).detach();
     }
     kernel::run(game);
 }

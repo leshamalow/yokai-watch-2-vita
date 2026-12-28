@@ -33,6 +33,7 @@ extern uint32_t vs_version, vs_length; // pica.cpp
 namespace pica::gpu {
 Costs costs;
 void (*show_picture)(int, backend::Image *) = nullptr;
+void (*new_program)(const std::string &, bool) = nullptr;
 
 namespace {
 using backend::Image;
@@ -523,6 +524,7 @@ backend::Program *program_for(const Combiner &c, const backend::Output &o, backe
     if (fresh) {
         int64_t t = now_us();
         it->second = backend::program(fragment_source(c, backend::HLSL), o, shape);
+        if (new_program) new_program(fragment_source(c, false), false);
         costs.pipelines++, costs.pipeline_ns += (now_us() - t) * 1000;
         if (!it->second) LOG("gpu: this program can't be made, its draws stay with the processor:\n%s", fragment_source(c, backend::HLSL).c_str());
     }
@@ -900,6 +902,7 @@ static KnownShape *shape_for(const ShapeDraw &d, const uint8_t *streams[12]) {
     int64_t t = now_us();
     const char *why = nullptr;
     std::string source = fresh ? shape_source(k, vs, backend::HLSL, &why) : it->second.source;
+    if (fresh && !why && new_program) new_program(shape_source(k, vs, false, &why), true);
     // the processor does these vertices until it is there
     if (!why && !checking && !backend::shape_ready(source)) {
         it->second.source = std::move(source);

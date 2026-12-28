@@ -318,7 +318,21 @@ l'endroit et le journal (qui donne la position) permettraient de les rejouer sur
 Un nouvel objet demandait jusqu'à 1,3 s d'arrêt pour compiler son programme de sommets. Un fil à part s'en charge, et le processeur
 calcule ces sommets en attendant (`gxm::prepare`, `backend::shape_ready`). Contrôlé sur PC avec `LATE_SHAPES=1300`, qui simule ce
 retard : mêmes écarts entre les rendus avec et sans. Les programmes de couleurs (0,2 à 0,45 s) sont encore compilés sur place.
-**Au premier lancement de cette version, tous les programmes sont recompilés** : quelques arrêts brefs, une seule fois.
+
+### Démarrage et mémoire des programmes
+
+Le jeu mettait 21 à 26 s à afficher quelque chose. Deux causes :
+
+- **Les programmes gardés sur la carte étaient presque tous refusés** : le compilateur de Sony arrondit ses fichiers à 4 octets, pas la
+  taille écrite dedans, et la relecture exigeait l'égalité. Sur les 225 fichiers de la carte du joueur, 50 étaient acceptés ; les
+  225 le sont maintenant. Tout était donc recompilé à chaque partie, en jeu aussi.
+- L'autocontrôle de la puce se refaisait à chaque lancement. Il n'a plus lieu qu'une fois par version installée
+  (`gpu_check.txt` ; l'effacer le relance).
+
+Au premier lancement d'une version, il reste ce contrôle et les programmes nouveaux. Pour ceux-ci, `headless.exe ...
+sources=<dossier>` écrit sur PC la liste de ceux que le jeu demande ; copiés dans `ux0:data/clockwork/shaders/todo`, ils sont
+compilés pendant l'écran-titre (`gxm::prepare_todo`). Vérifié : les programmes que la nuit n'a pas changés portent les mêmes noms
+sur PC et sur la carte (7 sur 7). La liste envoyée en compte 46. **Durée du démarrage sur console : pas encore mesurée.**
 
 ### Rejouer un problème de la console sur PC
 
@@ -418,8 +432,8 @@ distribuer.
 7. ~~Brouillard par la puce~~ : fait, confirmé sur console.
 8. ~~Textures relues~~ : fait, confirmé sur console.
 9. ~~Décor manquant~~ : fait, confirmé sur console.
-9 bis. ~~Affichage sur un seul écran~~ : fait, à essayer sur console.
-10. Chargements qui figent l'image, puis mesure des combats.
+9 bis. ~~Affichage sur un seul écran~~, ~~éclats au bord des silhouettes~~, ~~démarrage~~ : faits, à essayer sur console.
+10. Mesure des combats, et ce qui fige encore l'image pendant les chargements.
 
 ### Alternative : l'émulateur Azahar pour Vita
 

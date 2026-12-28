@@ -4,7 +4,7 @@
 // gpu: draw with vita/src/gxm on Direct3D, or with both renderers and compare
 // (compare: from second s on); check: random draws first.
 // <second>:w<degrees>,<length> holds the stick that way (0: right, 90: up). compare=fog, slowfog=<n>: from the
-// first fog on. scenes: lists what layout.h goes by. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
+// first fog on. scenes: lists what layout.h goes by. sources=<folder>: see gxm::prepare_todo. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
 // to each goal=<x>,<z> given
 // <second>:t<x>,<y>,<length> is a finger on the Vita's screen, 960 by 544.
 // Presses last 0.3 s. slow: the game's own code is held up n ms for each ms or two it runs, to get the
@@ -34,6 +34,9 @@
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <random>
@@ -429,6 +432,17 @@ int main(int argc, char **argv) {
         }
         if (int n; std::sscanf(argv[i], "slowfog=%d", &n) == 1) {
             slow_at_fog = n;
+            continue;
+        }
+        if (!std::strncmp(argv[i], "sources=", 8)) { // the programs' sources, for the console to compile in advance
+            static std::filesystem::path folder;
+            folder = argv[i] + 8;
+            std::filesystem::create_directories(folder);
+            pica::gpu::new_program = [](const std::string &cg, bool vertex) {
+                char name[40];
+                std::snprintf(name, sizeof name, "%016llx%s", (unsigned long long)std::hash<std::string>()(cg) * 31 + cg.size(), vertex ? ".vp" : ".fp");
+                std::ofstream(folder / name, std::ios::binary) << cg;
+            };
             continue;
         }
         if (!std::strcmp(argv[i], "scenes")) {

@@ -35,6 +35,9 @@ Program program(const char *name, const char *source, bool vertex);
 // The same, but for leaving the compiling, which can take more than a second, to a thread of its own. False:
 // not yet; true: program() won't take long. To be asked again now and then
 bool prepare(const char *name, const std::string &source, bool vertex);
+// Prepares what is listed in ux0:data/clockwork/shaders/todo, one source in each file: .vp for vertices, .fp for
+// colors. headless.exe writes them on a PC (sources=<folder>). Returns at once
+void prepare_todo();
 SceGxmVertexProgram *vertex_program(const Program &p, const SceGxmVertexAttribute *attributes, int count, uint16_t stride);
 SceGxmVertexProgram *vertex_program(const Program &p, const SceGxmVertexAttribute *attributes, int count, const SceGxmVertexStream *streams, int stream_count);
 SceGxmFragmentProgram *fragment_program(const Program &p, const Program &vertex, const SceGxmBlendInfo *blend);
