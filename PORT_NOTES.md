@@ -286,6 +286,11 @@ Stick droit : bas = grand écran du bas (ou retour), haut = le cacher (ou retour
 de scène, retenue dans `ux0:data/clockwork/layouts.txt` (`field=map`, `menu=side`... ; `classic` = ancienne disposition ;
 effacer le fichier rend les réglages d'origine).
 
+**Netteté.** L'image du haut, 400 x 240, est agrandie 2,27 fois : un pixel reste un pixel, seul son bord est mélangé au suivant (le
+même principe que le filtre « sharp » de Clockwork). En option, SELECT maintenu et stick droit vers le haut : l'image du haut est
+calculée en 800 x 480 (`detail=2` dans `layouts.txt`), vers le bas : retour à 400 x 240, **le réglage d'origine**. Vérifié sur PC
+(aucune tache d'écart avec le rendu logiciel). Le coût sur console n'est pas mesuré : quatre fois plus de pixels à calculer.
+
 - `vita/src/layout.{h,cpp}` : scènes, positions, transitions, tactile. Rien de propre à la Vita.
 - Le Yo-kai Pad est reconnu à deux textures présentes derrière tous ses menus ; d'après les seuls nombres de dessins, sa première
   page passait pour un combat.

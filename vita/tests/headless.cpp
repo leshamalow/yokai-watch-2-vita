@@ -4,7 +4,8 @@
 // gpu: draw with vita/src/gxm on Direct3D, or with both renderers and compare
 // (compare: from second s on); check: random draws first.
 // <second>:w<degrees>,<length> holds the stick that way (0: right, 90: up). compare=fog, slowfog=<n>: from the
-// first fog on. scenes: lists what layout.h goes by. sources=<folder>: see gxm::prepare_todo. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
+// first fog on. scenes: lists what layout.h goes by. sources=<folder>: see gxm::prepare_todo.
+// detail=2: the top screen at twice the size. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
 // to each goal=<x>,<z> given
 // <second>:t<x>,<y>,<length> is a finger on the Vita's screen, 960 by 544.
 // Presses last 0.3 s. slow: the game's own code is held up n ms for each ms or two it runs, to get the
@@ -187,8 +188,8 @@ void report_cpu(double seconds, uint64_t frames) {
     LOG("  plain: %d%% of the top screen, %d%% at most; camera at %.0f %.0f %.0f", plain.load(), most_plain.exchange(0), pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
     LOG("  textures read again: %.0f KB a frame, %d changed without notice; fills put off: %d, done: %d", double(g.checked_kb) / f, g.unannounced, g.fills, g.filled);
     if (gpu_mode == pica::gpu::Mode::Verify)
-        LOG("  verify: %.3f%% of %lld target pixels differ, worst by %d; %.3f%% of %lld on the screens", 100.0 * double(g.different) / double(g.compared ? g.compared : 1),
-            g.compared, g.worst, 100.0 * double(screen_different) / double(screen_pixels ? screen_pixels.load() : 1), screen_pixels.load());
+        LOG("  verify: %.3f%% of %lld target pixels differ, %.4f%% in patches, worst by %d; %.3f%% of %lld on the screens", 100.0 * double(g.different) / double(g.compared ? g.compared : 1),
+            g.compared, 100.0 * double(g.patches) / double(g.compared ? g.compared : 1), g.worst, 100.0 * double(screen_different) / double(screen_pixels ? screen_pixels.load() : 1), screen_pixels.load());
     screen_pixels = screen_different = 0;
 }
 
@@ -443,6 +444,10 @@ int main(int argc, char **argv) {
                 std::snprintf(name, sizeof name, "%016llx%s", (unsigned long long)std::hash<std::string>()(cg) * 31 + cg.size(), vertex ? ".vp" : ".fp");
                 std::ofstream(folder / name, std::ios::binary) << cg;
             };
+            continue;
+        }
+        if (int n; std::sscanf(argv[i], "detail=%d", &n) == 1) {
+            pica::gpu::set_detail(n);
             continue;
         }
         if (!std::strcmp(argv[i], "scenes")) {

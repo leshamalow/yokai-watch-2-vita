@@ -55,6 +55,7 @@ layout::View arrange() {
 
 // the player's arrangements, in a file of their own. The card is slow: not on a thread that draws
 std::filesystem::path choices_path() { return platform::data_dir() / "layouts.txt"; }
+std::string all_choices() { return director.choices() + "detail=" + std::to_string(pica::gpu::detail()) + "\n"; }
 void save_choices(std::string lines) {
     std::thread([lines = std::move(lines)] { std::ofstream(choices_path()) << lines; }).detach();
 }
@@ -288,9 +289,14 @@ Input input() {
         if (std::abs(x) > std::abs(y)) flick = x > 0 ? layout::Flick::Right : layout::Flick::Left;
         else flick = y > 0 ? layout::Flick::Down : layout::Flick::Up;
     }
+    if ((pad.buttons & SCE_CTRL_SELECT) && (flick == layout::Flick::Up || flick == layout::Flick::Down)) { // finer, or faster
+        pica::gpu::set_detail(flick == layout::Flick::Up ? 2 : 1);
+        save_choices(all_choices());
+        flick = layout::Flick::None;
+    }
     if (director.flick(flick, seconds())) {
         LOG("layout: %s for %s scenes from now on", layout::KIND_NAMES[director.kind()], layout::SCENE_NAMES[director.scene()]);
-        save_choices(director.choices());
+        save_choices(all_choices());
     }
     layout::Touch t = director.touch(finger, seconds());
     in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
@@ -354,7 +360,11 @@ void init() {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     frontend::settings().load();
-    if (std::ifstream in(choices_path()); in) director.choose({std::istreambuf_iterator<char>(in), {}});
+    if (std::ifstream in(choices_path()); in) {
+        std::string lines{std::istreambuf_iterator<char>(in), {}};
+        director.choose(lines);
+        if (lines.find("detail=2") != std::string::npos) pica::gpu::set_detail(2);
+    }
     if (game_code::linked() && gpu_mode() != pica::gpu::Mode::Off) {
         gpu_screen = pica::gpu::start(pica::gpu::Mode::On);
         LOG("gpu: %s", gpu_screen ? "ready" : "not available, the processor draws");

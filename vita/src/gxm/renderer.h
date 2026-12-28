@@ -36,6 +36,9 @@ struct Check {
     bool shapes = false; // the vertex programs
 };
 Check self_check(int draws);
+// The top screen's pictures at 1 or 2 times the game's 400 by 240, from the next command list on. Any thread
+void set_detail(int times);
+int detail();
 void leave_3d(); // draws with lighting, depth or fog go to the software rasterizer from now on
 void leave_shapes(); // the processor runs the vertex programs from now on
 
@@ -46,7 +49,7 @@ struct Report { // since the last call
     int fills = 0, filled = 0;           // put off; done in the end
     long long hash_us = 0, texture_us = 0, copy_us = 0, wait_us = 0;
     uint32_t reasons = 0; // why draws were left to the software rasterizer (bits, see renderer.cpp)
-    long long compared = 0, different = 0; // pixels, in Verify
+    long long compared = 0, different = 0, patches = 0; // pixels, in Verify; `patches`: different like all around them
     int worst = 0;
 };
 Report take_report(bool by_check = false); // empty while self_check() counts, but for itself

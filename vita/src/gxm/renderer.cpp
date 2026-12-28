@@ -57,6 +57,7 @@ struct Timer { // adds the time until its end to a counter
 struct Surface {
     uint32_t address, width, height, format; // physical address, color format
     Image *image;
+    uint32_t times = 1; // the image is this much wider and higher
     bool stale = true;  // the game's memory is newer
     bool drawn = false; // the GPU's picture is newer
     bool cleared = false; // wholly filled with `color`, which the GPU's picture lacks yet
@@ -68,10 +69,35 @@ struct Surface {
 };
 std::vector<std::unique_ptr<Surface>> surfaces;
 std::vector<uint32_t> rows; // for copies to and from the GPU's memory
+std::atomic<int> wanted_detail{1};
+uint32_t detail_now = 1;
+uint32_t times_of(uint32_t height) { return height == 400 ? detail_now : 1; } // the top screen's pictures
+// `rows` made larger, each pixel a square; and smaller, each square its average, or its first where that means nothing
+void enlarge(uint32_t w, uint32_t h, uint32_t times) {
+    if (times == 1) return;
+    static std::vector<uint32_t> from;
+    from.swap(rows), rows.resize(size_t(w) * h * times * times);
+    for (uint32_t y = 0; y < h * times; y++)
+        for (uint32_t x = 0; x < w * times; x++) rows[size_t(y) * w * times + x] = from[size_t(y / times) * w + x / times];
+}
+void shrink(uint32_t w, uint32_t h, uint32_t times, bool average) {
+    if (times == 1) return;
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++) {
+            uint32_t first = rows[size_t(y * times) * w * times + x * times], sum[4] = {}, n = times * times, mixed = 0;
+            for (uint32_t b = 0; b < times && average; b++)
+                for (uint32_t a = 0; a < times; a++)
+                    for (uint32_t c = 0; c < 4; c++) sum[c] += rows[size_t(y * times + b) * w * times + x * times + a] >> (8 * c) & 255;
+            for (uint32_t c = 0; c < 4; c++) mixed |= (sum[c] + n / 2) / n << (8 * c);
+            rows[size_t(y) * w + x] = average ? mixed : first; // never ahead of what is still to be read
+        }
+    rows.resize(size_t(w) * h);
+}
 // the same for a depth buffer
 struct DepthBuffer {
     uint32_t address, width, height, format;
     backend::Depth *buffer;
+    uint32_t times = 1; // as for Surface
     bool stale = true, drawn = false, cleared = false;
     float clear = 1;
     uint8_t clear_stencil = 0;
@@ -283,9 +309,10 @@ Image *texture_for(const Texture &t) {
 Surface *surface_for(uint32_t address, uint32_t w, uint32_t h, uint32_t format) {
     for (auto &s : surfaces)
         if (s->address == address && s->width == w && s->height == h && s->format == format) return s.get();
-    Image *image = create(backend::Kind::Target, w, h);
+    uint32_t times = times_of(h);
+    Image *image = create(backend::Kind::Target, w * times, h * times);
     if (!image) return nullptr;
-    surfaces.push_back(std::make_unique<Surface>(Surface{address, w, h, format, image}));
+    surfaces.push_back(std::make_unique<Surface>(Surface{address, w, h, format, image, times}));
     return surfaces.back().get();
 }
 
@@ -294,7 +321,16 @@ void load(Surface &s) {
     settle_fills(s.address, s.bytes());
     int stride;
     uint32_t *to = backend::pixels(s.image, &stride);
-    if (const uint8_t *guest = phys(s.address, s.bytes())) tiles_to_rows(s.format, guest, s.width, s.height, to, uint32_t(stride));
+    if (const uint8_t *guest = phys(s.address, s.bytes())) {
+        if (s.times == 1) tiles_to_rows(s.format, guest, s.width, s.height, to, uint32_t(stride));
+        else {
+            rows.resize(s.width * s.height);
+            tiles_to_rows(s.format, guest, s.width, s.height, rows.data(), s.width);
+            enlarge(s.width, s.height, s.times);
+            uint32_t w = s.width * s.times;
+            for (uint32_t y = 0; y < s.height * s.times; y++) std::memcpy(to + size_t(y) * uint32_t(stride), rows.data() + size_t(y) * w, w * 4);
+        }
+    }
     backend::written(s.image);
     report.loads++;
 }
@@ -304,8 +340,9 @@ void compare(Surface &s, const char *when) { // Verify: the game's memory has th
     const uint8_t *guest = phys(s.address, s.bytes());
     if (!guest) return;
     static std::vector<uint32_t> want;
-    rows.resize(s.width * s.height), want.resize(rows.size());
+    want.resize(s.width * s.height), rows.resize(want.size() * s.times * s.times);
     backend::read(s.image, rows.data());
+    shrink(s.width, s.height, s.times, true);
     tiles_to_rows(s.format, guest, s.width, s.height, want.data(), s.width);
     long long bad = 0;
     int worst = 0, sum = 0;
@@ -313,7 +350,14 @@ void compare(Surface &s, const char *when) { // Verify: the game's memory has th
         int d = 0;
         for (int c = 0; c < 24; c += 8) d = std::max(d, std::abs(int(rows[i] >> c & 255) - int(want[i] >> c & 255)));
         worst = std::max(worst, d), bad += d > 12, sum += d;
+        rows[i] = d > 12;
     }
+    for (size_t y = 1; y + 1 < s.height; y++) // edges differ by a pixel here and there; what is wrong does by the dozen
+        for (size_t x = 1; x + 1 < s.width; x++) {
+            uint32_t around = 0;
+            for (size_t k = 0; k < 9; k++) around += rows[(y + k / 3 - 1) * s.width + x + k % 3 - 1];
+            report.patches += around == 9;
+        }
     report.compared += (long long)rows.size(), report.different += bad, report.worst = std::max(report.worst, worst);
     static int said = 0;
     if (bad * 100 > (long long)rows.size() && said++ < 40)
@@ -325,8 +369,9 @@ void read_back(Surface &s) {
     if (open == &s) end_scene();
     if (mode == Mode::Verify) return compare(s, "read back"), void(s.drawn = false), void(s.stale = true);
     Timer t{report.copy_us};
-    rows.resize(s.width * s.height);
+    rows.resize(s.width * s.height * s.times * s.times);
     backend::read(s.image, rows.data());
+    shrink(s.width, s.height, s.times, true);
     if (uint8_t *guest = phys(s.address, s.bytes())) rows_to_tiles(s.format, rows.data(), s.width, s.width, s.height, guest);
     s.drawn = false;
     fill_around(s.address, s.bytes()), texture_memory_written(s.address, s.bytes());
@@ -337,8 +382,9 @@ DepthBuffer *depth_for(uint32_t address, uint32_t w, uint32_t h, uint32_t format
     for (auto &d : depths)
         if (d->address == address && d->width == w && d->height == h && d->format == format) return d.get();
     for (;;) {
-        if (backend::Depth *b = backend::create_depth(int(w), int(h))) {
-            depths.push_back(std::make_unique<DepthBuffer>(DepthBuffer{address, w, h, format, b}));
+        uint32_t times = times_of(h);
+        if (backend::Depth *b = backend::create_depth(int(w * times), int(h * times))) {
+            depths.push_back(std::make_unique<DepthBuffer>(DepthBuffer{address, w, h, format, b, times}));
             return depths.back().get();
         }
         if (!make_room()) return nullptr;
@@ -357,6 +403,7 @@ void load(DepthBuffer &d) {
                 uint32_t v = uint32_t(p[0]) | uint32_t(p[1]) << 8;
                 rows[y * d.width + x] = d.format == 0 ? v << 8 | v >> 8 : v | uint32_t(p[2]) << 16 | (d.format == 3 ? uint32_t(p[3]) << 24 : 0);
             }
+    enlarge(d.width, d.height, d.times);
     backend::write(d.buffer, rows.data());
     report.loads++;
 }
@@ -366,8 +413,9 @@ void read_back(DepthBuffer &d) {
     d.drawn = false;
     if (mode == Mode::Verify) return void(d.stale = true); // the software rasterizer's is there
     Timer t{report.copy_us};
-    rows.resize(d.width * d.height);
+    rows.resize(d.width * d.height * d.times * d.times);
     backend::read(d.buffer, rows.data());
+    shrink(d.width, d.height, d.times, false);
     if (uint8_t *g = phys(d.address, d.bytes()))
         for (uint32_t y = 0; y < d.height; y++)
             for (uint32_t x = 0; x < d.width; x++) {
@@ -719,8 +767,26 @@ void leave_3d() { no_3d = true; }
 static std::atomic<bool> compare_next{false};
 void compare_from_now_on() { compare_next = true; }
 
+void set_detail(int times) { wanted_detail = std::clamp(times, 1, 2); }
+int detail() { return wanted_detail; }
+
+// other sizes for the top screen's pictures: what they hold goes through the game's memory
+static void change_detail() {
+    end_scene();
+    for (auto &s : surfaces)
+        if (s->drawn) read_back(*s);
+    for (auto &d : depths)
+        if (d->drawn) read_back(*d);
+    for (auto &s : surfaces) backend::destroy(s->image);
+    for (auto &d : depths) backend::destroy(d->buffer);
+    surfaces.clear(), depths.clear();
+    detail_now = uint32_t(wanted_detail.load());
+    LOG("gpu: the top screen at %u by %u", 400 * detail_now, 240 * detail_now);
+}
+
 void begin_list() {
     apply_writes();
+    if (uint32_t(wanted_detail.load()) != detail_now) change_detail();
     if (compare_next.exchange(false) && mode == Mode::On) { // the software rasterizer goes on from what the GPU has drawn
         for (auto &s : surfaces)
             if (s->drawn) read_back(*s);
@@ -1054,7 +1120,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     if (!from || !to_lcd) return false; // through the game's memory
     uint32_t across = flags >> 24 & 3 ? 2 : 1, down = (flags >> 24 & 3) == 2 ? 2 : 1;
     // the screens are scanned out sideways: the picture's rows are the screen's columns
-    int w = int(in_h / down), h = int(in_w / across);
+    int w = int(in_h * from->times / down), h = int(in_w * from->times / across);
     static backend::Program *copy = nullptr;
     if (!copy) {
         Combiner c;
