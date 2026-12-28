@@ -306,6 +306,7 @@ Check self_check(int draws) {
             for (int k = 0; k < 4; k++) a[COLOR + k] = float(random(256)) / 255.0f;
             float turn = float(i) * 0.25f - 0.4f; // the surface is rounded, and seen from in front
             a[QUAT] = 0.3f * turn, a[QUAT + 1] = turn, a[QUAT + 2] = 0.1f, a[QUAT + 3] = 0.9f;
+            for (int k = 0; k < 4 && n % 3 == 1 && i % 2; k++) a[QUAT + k] = -a[QUAT + k]; // the same direction, written the other way
             a[VIEW] = corner[i][0], a[VIEW + 1] = corner[i][1], a[VIEW + 2] = 3.0f;
             if (regs[DEPTH_ADDR] || foggy) a[POS + 2] = (-0.2f - 0.2f * float(i)) * pw;
             a[TEX0] = float(corner[i][0] + 1) * 0.5f * scale - (n < 28 ? 0 : 0.2f), a[TEX0 + 1] = float(corner[i][1] + 1) * 0.5f * scale;

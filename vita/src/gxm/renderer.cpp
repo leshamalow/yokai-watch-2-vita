@@ -747,8 +747,10 @@ bool takes_draw() {
 
 void begin_draw() { vertices.clear(); } // takes_draw() did the rest
 
-void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+void triangle(const Vertex &v0, const Vertex &second, const Vertex &third) {
     if (cur.skip) return;
+    Vertex v1 = second, v2 = third;
+    align_quaternions(v0, v1), align_quaternions(v0, v2);
     const Vertex *from[3] = {&v0, &v1, &v2};
     if (cur.cull == 1 || cur.cull == 2) {
         float w0 = v0.a[POS + 3], w1 = v1.a[POS + 3], w2 = v2.a[POS + 3];
@@ -842,6 +844,7 @@ void leave_shapes() { no_shapes = true; }
 struct KnownShape {
     backend::Shape *shape = nullptr;
     uint8_t streams = 0, stream_of[12] = {}; // per attribute
+    std::string source; // while it is being compiled
 };
 
 // the program for this draw, translated if it is new
@@ -892,11 +895,17 @@ static KnownShape *shape_for(const ShapeDraw &d, const uint8_t *streams[12]) {
     }
     for (uint32_t s = 0; s < made.streams; s++) layout[12 + s] = uint16_t(strides[s]);
     auto [it, fresh] = known.try_emplace({k, layout}, made);
-    if (!fresh) return &it->second;
+    if (!fresh && it->second.source.empty()) return &it->second;
 
     int64_t t = now_us();
     const char *why = nullptr;
-    std::string source = shape_source(k, vs, backend::HLSL, &why);
+    std::string source = fresh ? shape_source(k, vs, backend::HLSL, &why) : it->second.source;
+    // the processor does these vertices until it is there
+    if (!why && !checking && !backend::shape_ready(source)) {
+        it->second.source = std::move(source);
+        return nullptr;
+    }
+    it->second.source.clear();
     uint8_t steps[12];
     for (int s = 0; s < made.streams; s++) steps[s] = uint8_t(strides[s]);
     if (!why) it->second.shape = backend::shape(source, attributes, used, steps, made.streams);

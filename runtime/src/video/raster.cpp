@@ -752,6 +752,7 @@ void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
     Vertex buf_a[16], buf_b[16];
     Vertex *in = buf_a, *out = buf_b;
     in[0] = v0, in[1] = v1, in[2] = v2;
+    align_quaternions(in[0], in[1]), align_quaternions(in[0], in[2]);
     int n = 3;
     // widescreen: 3D (perspective) triangles see a wider frustum; 2D triangles keep their
     // size in the middle, except full-screen layers (backgrounds, fades, tints; see

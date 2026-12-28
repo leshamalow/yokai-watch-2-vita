@@ -3,6 +3,7 @@
 #include <psp2/gxm.h>
 
 #include <cstdint>
+#include <string>
 
 namespace gxm {
 
@@ -31,6 +32,9 @@ struct Program {
 // Cg source to a program, with Sony's compiler on the console (libshacccg.suprx, which the player has
 // to have installed). Kept in ux0:data/clockwork/shaders, so each one is compiled once
 Program program(const char *name, const char *source, bool vertex);
+// The same, but for leaving the compiling, which can take more than a second, to a thread of its own. False:
+// not yet; true: program() won't take long. To be asked again now and then
+bool prepare(const char *name, const std::string &source, bool vertex);
 SceGxmVertexProgram *vertex_program(const Program &p, const SceGxmVertexAttribute *attributes, int count, uint16_t stride);
 SceGxmVertexProgram *vertex_program(const Program &p, const SceGxmVertexAttribute *attributes, int count, const SceGxmVertexStream *streams, int stream_count);
 SceGxmFragmentProgram *fragment_program(const Program &p, const Program &vertex, const SceGxmBlendInfo *blend);

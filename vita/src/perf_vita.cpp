@@ -140,6 +140,7 @@ void report(uint64_t elapsed) {
         "%d fills of %d done; ms a second: checking textures %.0f, converting them %.0f, copies %.0f, waiting for the GPU %.0f",
         g.gpu_draws, g.shapes, g.foggy, g.scenes, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
         double(g.copy_us) / 1000 / s, double(g.wait_us) / 1000 / s);
+    if (int n = backend::take_failures()) LOG("gpu: %d draws REFUSED by sceGxm", n);
     if (g.foggy) LOG("camera at %.0f %.0f %.0f", pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
     if (g.compared) LOG("verify: %.3f%% of %lld pixels differ, worst by %d", 100.0 * double(g.different) / double(g.compared), g.compared, g.worst);
 }

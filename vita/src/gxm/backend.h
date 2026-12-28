@@ -13,6 +13,7 @@ bool init();
 // Cg on the console, HLSL on a PC: the differences a fragment program has to know about
 extern const bool HLSL;
 bool etc1(); // the GPU reads ETC1 textures itself
+int take_failures(); // draws the GPU's library has refused, in part or altogether, since the last call
 
 enum class Kind {
     Target,  // RGBA rows; the GPU can draw into it
@@ -69,6 +70,10 @@ inline std::string uniform_name(int n) { // in the order above
     return n == 75 ? "fog" : numbered("size", n - 76);
 }
 constexpr int SAMPLERS = 4; // tex0 to tex2, luts
+// for vertex programs: the direction that (0, 0, 1) is turned to
+#define NORMAL_FROM_QUAT \
+    "    float4 nq = oQuat / max(length(oQuat), 0.000001f);\n" \
+    "    oNormal = float3(2.0f * (nq.x * nq.z + nq.y * nq.w), 2.0f * (nq.y * nq.z - nq.x * nq.w), 1.0f - 2.0f * (nq.x * nq.x + nq.y * nq.y));\n"
 struct DepthTest { // the PICA's comparison numbers; 1: always
     uint8_t compare = 1;
     bool write = false;
@@ -87,6 +92,8 @@ struct Attribute { // named a0, a1...
     uint8_t number, stream, offset;
     uint8_t type, count; // as the PICA has them: signed and unsigned bytes, 16 bits, floats; 1 to 4 of them, not scaled
 };
+// False: its program is still being compiled, on another thread, and shape() would have to wait
+bool shape_ready(const std::string &source);
 Shape *shape(const std::string &source, const Attribute *attributes, int count, const uint8_t *strides, int streams); // null if it can't
 struct ShapeUniforms { // by these names: c, f0 to f11, view, range, bounds (shapes.h)
     float c[96][4], f[12][4], view[4], range[4], bounds[4];

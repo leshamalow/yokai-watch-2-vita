@@ -6,6 +6,7 @@
 #include "log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -96,7 +97,7 @@ constexpr const char *VERTEX = R"(
 void main(float4 aPosition, float4 aColor, float3 aTex0, float2 aTex1, float2 aTex2, float4 aQuat, float3 aView,
           out float4 oPosition : POSITION, out float4 oColor : TEXCOORD0, out float3 oTex0 : TEXCOORD1,
           out float2 oTex1 : TEXCOORD2, out float2 oTex2 : TEXCOORD3, out float4 oQuat : TEXCOORD4, out float3 oView : TEXCOORD5,
-          out float2 oDepth : TEXCOORD6) {
+          out float2 oDepth : TEXCOORD6, out float3 oNormal : TEXCOORD7) {
     oPosition = aPosition;
     oColor = aColor;
     oTex0 = aTex0;
@@ -105,7 +106,7 @@ void main(float4 aPosition, float4 aColor, float3 aTex0, float2 aTex1, float2 aT
     oQuat = aQuat;
     oView = aView;
     oDepth = aPosition.zw;
-})";
+)" NORMAL_FROM_QUAT "}";
 
 gxm::Program vertex;
 SceGxmVertexProgram *vertex_program = nullptr;
@@ -156,7 +157,9 @@ void set_depth_test(DepthTest t) {
     depth_now = t;
 }
 
-void set_fragment(Program *p, const Sampler *samplers, const Uniforms &uniforms) {
+std::atomic<int> failures{0};
+// a draw without its uniforms would have another's: better none at all
+bool set_fragment(Program *p, const Sampler *samplers, const Uniforms &uniforms) {
     SceGxmContext *c = gxm::context();
     sceGxmSetFragmentProgram(c, p->fragment);
     for (int u = 0; u < SAMPLERS; u++) {
@@ -174,17 +177,18 @@ void set_fragment(Program *p, const Sampler *samplers, const Uniforms &uniforms)
     }
     if (!p->inputs.empty()) {
         void *buffer = nullptr;
-        if (sceGxmReserveFragmentDefaultUniformBuffer(c, &buffer) >= 0)
-            for (auto &i : p->inputs) sceGxmSetUniformDataF(buffer, i.parameter, 0, 4, reinterpret_cast<const float *>(&uniforms) + i.offset);
+        if (sceGxmReserveFragmentDefaultUniformBuffer(c, &buffer) < 0) return failures++, false;
+        for (auto &i : p->inputs) sceGxmSetUniformDataF(buffer, i.parameter, 0, 4, reinterpret_cast<const float *>(&uniforms) + i.offset);
     }
+    return true;
 }
 
 void draw_now(Program *p, const Sampler *samplers, const Uniforms &uniforms, const Vertex *v, uint32_t count) {
     SceGxmContext *c = gxm::context();
     sceGxmSetVertexProgram(c, vertex_program);
-    set_fragment(p, samplers, uniforms);
+    if (!set_fragment(p, samplers, uniforms)) return;
     sceGxmSetVertexStream(c, 0, v);
-    sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count);
+    if (sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count) < 0) failures++;
 }
 
 // a new scene on the same target, once the GPU is done with everything: the ring starts over
@@ -284,6 +288,7 @@ bool init() {
 }
 
 bool etc1() { return gxm::extended_formats(); }
+int take_failures() { return failures.exchange(0); }
 
 Image *create(Kind kind, int w, int h) {
     std::lock_guard lk(gpu_lock);
@@ -376,6 +381,8 @@ void read(Image *image, uint32_t *rows) {
     for (int y = 0; y < image->height; y++) std::memcpy(rows + y * image->width, image->data + y * image->stride, size_t(image->width) * 4);
 }
 
+bool shape_ready(const std::string &source) { return gxm::prepare("shape", source, true); }
+
 Shape *shape(const std::string &source, const Attribute *attributes, int count, const uint8_t *strides, int streams) {
     std::lock_guard lk(gpu_lock);
     auto s = std::make_unique<Shape>();
@@ -459,10 +466,12 @@ void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms
     set_depth_test(test), set_cull(cull);
     SceGxmContext *c = gxm::context();
     sceGxmSetVertexProgram(c, s->program);
-    set_fragment(p, samplers, uniforms);
+    if (!set_fragment(p, samplers, uniforms)) return;
     void *buffer = nullptr;
-    if (!s->inputs.empty() && sceGxmReserveVertexDefaultUniformBuffer(c, &buffer) >= 0)
+    if (!s->inputs.empty()) {
+        if (sceGxmReserveVertexDefaultUniformBuffer(c, &buffer) < 0) return void(failures++);
         for (auto &i : s->inputs) sceGxmSetUniformDataF(buffer, i.parameter, 0, i.floats, reinterpret_cast<const float *>(&shape_uniforms) + i.offset);
+    }
     for (int i = 0; i < s->streams; i++) {
         uint32_t stride = s->strides[i], padded = (stride + 3) & ~3u;
         uint8_t *to = ring + ring_at;
@@ -473,7 +482,7 @@ void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms
         ring_at += (in.vertices * padded + 15) & ~15u;
     }
     std::memcpy(ring + ring_at, in.indices, in.count * 2);
-    sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, ring + ring_at, in.count);
+    if (sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, ring + ring_at, in.count) < 0) failures++;
     ring_at += (in.count * 2 + 15) & ~15u;
 }
 

@@ -61,8 +61,9 @@ test, trop petit, laissait croire à 2,8.
 
 ## 3. Modifications du code d'origine
 
-Neuf fichiers seulement. Sans `RECOMP_PAGED_MEMORY` ni `__vita__`, le comportement PC est
-identique, sauf la file d'interruptions de `gsp.cpp` et la durée des lectures dans `fs.cpp`.
+Dix fichiers seulement. Sans `RECOMP_PAGED_MEMORY` ni `__vita__`, le comportement PC est
+identique, sauf la file d'interruptions de `gsp.cpp`, la durée des lectures dans `fs.cpp` et la lumière au bord des silhouettes
+dans le rendu logiciel (`raster.cpp`).
 
 | Fichier | Modification | Raison |
 |---|---|---|
@@ -71,6 +72,7 @@ identique, sauf la file d'interruptions de `gsp.cpp` et la durée des lectures d
 | `runtime/src/dump.cpp` | `std::ifstream` remplacé par `HostFile` | Idem |
 | `runtime/src/video/pica.cpp` | Si `CLOCKWORK_SHARED_DRAWS`, propose chaque dessin à la puce avant de calculer ses sommets | Rendu GXM |
 | `runtime/src/video/raster.cpp` | Si `CLOCKWORK_SHARED_DRAWS`, chaque dessin va à la puce, au processeur, ou aux deux pour comparer | Rendu GXM progressif |
+| `runtime/src/video/internal.h`, `raster.cpp` | **Sur PC aussi**, les trois quaternions d'un triangle prennent le même signe avant d'être mélangés, comme sur la 3DS | Voir « Artefacts » |
 | `runtime/src/hle/fs.cpp` | **Sur PC aussi**, une lecture du RomFS laisse tourner les autres fils du jeu et dure autant que sur la console | Voir « Décor manquant » |
 | `runtime/src/hle/gsp.cpp` | Sur Vita, écrans reconvertis seulement après un changement ; **sur PC aussi**, les VBlanks non lus ne remplissent plus la file d'interruptions | Voir « Vitesse » et « Plantages » |
 | `runtime/src/log.h`, `runtime/src/log.cpp` | Sur Vita, `LOG` appelle `log_line` ; les messages d'erreur passent par `LOG` | stdio sans verrou, voir « Plantages » |
@@ -292,6 +294,31 @@ effacer le fichier rend les réglages d'origine).
 Vérifié sur PC avec `vita/tests/run_layout_test.bat` (géométrie, conversions tactiles, changements de scène), puis dans le jeu avec
 `headless.exe ... <s>:t<x>,<y>,<durée>` (un doigt sur l'écran de la Vita) et `scenes` : mini-carte agrandie puis bouton « Menu
 principal » touché, menu ouvert, sous-menu ouvert au doigt, retour. Sur console : **pas encore essayé**.
+
+
+### Artefacts
+
+Recherche faite sur PC, en attribuant chaque pixel différent entre les deux rendus au dessin qui le produit, dans trois sauvegardes :
+
+- **Aucune tache d'écart**, seulement des bords d'un pixel, surtout ceux des feuillages (0,1 à 0,8 % de l'écran). Sans effet visible.
+- Aucune texture changée à l'insu du rendu dans les journaux de la console, et presque aucun mipmap fourni par le jeu.
+- Le jeu ne demande rien que le rendu ne sache faire : ni stencil, ni ombre, ni texture procédurale ou cube, ni W-buffer.
+- **Corrigé : éclats clairs au bord des silhouettes.** Les normales voyagent en quaternions, et `q` et `-q` désignent la même. La 3DS
+  aligne les signes dans chaque triangle ; ni Clockwork ni ce rendu ne le faisaient, et la normale du milieu se tournait vers la
+  caméra. Jusqu'à 3 % des triangles éclairés sont concernés, presque tous de face arrière ou au contour des personnages. Le
+  programme de sommets calcule maintenant la normale lui-même : même résultat, et moins de calcul par pixel.
+- **Prévention** : les réserves de sceGxm sont doublées, un dessin dont les réglages ne peuvent pas être posés n'est plus fait avec
+  ceux d'un autre, et tout refus est compté dans le journal (`gpu: N draws REFUSED by sceGxm`).
+
+Les artefacts vus par le joueur n'ont pas pu être observés directement : rien d'anormal sur ses vidéos. Pour la suite, une vidéo de
+l'endroit et le journal (qui donne la position) permettraient de les rejouer sur PC.
+
+### Programmes compilés en arrière-plan
+
+Un nouvel objet demandait jusqu'à 1,3 s d'arrêt pour compiler son programme de sommets. Un fil à part s'en charge, et le processeur
+calcule ces sommets en attendant (`gxm::prepare`, `backend::shape_ready`). Contrôlé sur PC avec `LATE_SHAPES=1300`, qui simule ce
+retard : mêmes écarts entre les rendus avec et sans. Les programmes de couleurs (0,2 à 0,45 s) sont encore compilés sur place.
+**Au premier lancement de cette version, tous les programmes sont recompilés** : quelques arrêts brefs, une seule fois.
 
 ### Rejouer un problème de la console sur PC
 

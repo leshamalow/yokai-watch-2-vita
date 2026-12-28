@@ -220,7 +220,8 @@ std::string fragment_source(const Combiner &c, bool hlsl) {
         body += std::string("    if (!(floor(previous.a * 255.0f + 0.5f) ") + COMPARE[test] + " misc.x)) discard;\n";
     }
     return std::string("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, float2 at1 : TEXCOORD2, float2 at2 : TEXCOORD3") +
-           (c.tables() ? ", float4 quat : TEXCOORD4, float3 view : TEXCOORD5" : "") + (c.fog() ? ", float2 depth : TEXCOORD6" : "") +
+           // all that come before the last one used: Direct3D wants them in the vertex program's order
+           (c.tables() ? ", float4 quat : TEXCOORD4, float3 view : TEXCOORD5, float2 depth : TEXCOORD6" : "") + (c.lights[0] ? ", float3 normal : TEXCOORD7" : "") +
            parameters + ") : " + (hlsl ? "SV_Target" : "COLOR") + " {\n" + body + "    return previous;\n}\n";
 }
 

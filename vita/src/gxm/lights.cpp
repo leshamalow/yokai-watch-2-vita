@@ -103,7 +103,13 @@ void light_source(const Lights &l, std::string *body, std::string *uniforms) {
         return name;
     };
     auto turned = [](const std::string &v) { return v + " + 2.0f * cross(q.xyz, cross(q.xyz, " + v + ") + q.w * " + v + ")"; };
-    s += "    float4 q = quat / max(length(quat), 0.000001f);\n    float3 eye = view / max(length(view), 0.000001f);\n";
+    s += "    float3 eye = view / max(length(view), 0.000001f);\n";
+    // The PICA goes from one vertex's quaternion to the next's, after giving the three of a triangle the same
+    // sign: q and -q turn alike, but half way between them is another direction altogether. A vertex program
+    // doesn't know the other two. The normals it makes out of them have no such sign, and do as well where
+    // nothing else is turned
+    bool turns = (l[0] >> 12 & 3) || bit(l[0], 20);
+    if (turns) s += "    float4 q = quat / max(length(quat), 0.000001f);\n";
     s += "    float3 flat_n = float3(0.0f, 0.0f, 1.0f), flat_t = float3(1.0f, 0.0f, 0.0f);\n";
     if (uint32_t relief = l[0] >> 12 & 3) {
         std::string unit = std::to_string(l[0] >> 16 & 3);
@@ -111,7 +117,7 @@ void light_source(const Lights &l, std::string *body, std::string *uniforms) {
         if (relief == 1 && !bit(l[0], 14)) s += "    relief.z = sqrt(max(1.0f - dot(relief.xy, relief.xy), 0.0f));\n";
         s += relief == 1 ? "    flat_n = relief;\n" : "    flat_t = relief;\n";
     }
-    s += "    float3 n = " + turned("flat_n") + ";\n";
+    s += "    float3 n = " + (turns ? turned("flat_n") : "normal / max(length(normal), 0.000001f)") + ";\n";
     if (bit(l[0], 20)) s += "    float3 tangent = " + turned("flat_t") + ";\n";
     bool shadow = bit(l[0], 4);
     if (shadow) {

@@ -233,6 +233,13 @@ extern uint32_t lighting_lut_version; // bumped by every LUT write
 
 // clips, rasterizes and shades one triangle (clip-space vertices) into the current render target
 void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2);
+// q and -q turn alike, but half way between them is another direction altogether: like the PICA, gives a
+// triangle's second and third quaternion the sign of its first
+inline void align_quaternions(const Vertex &first, Vertex &other) {
+    float dot = 0;
+    for (int i = 0; i < 4; i++) dot += first.a[QUAT + i] * other.a[QUAT + i];
+    for (int i = 0; i < 4 && dot < 0; i++) other.a[QUAT + i] = -other.a[QUAT + i];
+}
 // called when a draw starts, to latch per-draw state (render target, textures, TEV)
 void begin_draw();
 // wall-clock time spent per stage, for YW2_FPS (nanoseconds)

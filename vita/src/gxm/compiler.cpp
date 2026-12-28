@@ -7,13 +7,19 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <condition_variable>
+#include <deque>
 #include <initializer_list>
+#include <map>
+#include <mutex>
 #include <pthread.h>
+#include <string>
 
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/shacccg.h>
 
 namespace gxm {
@@ -98,8 +104,9 @@ uint8_t *compile_here(const char *name, const char *source, bool vertex, uint32_
     return data;
 }
 
-// on a thread of its own, for its stack: the game's threads have little left. One at a time, as the
-// callers hold the GPU
+std::mutex compiler_lock; // one at a time: nothing says that it can do more
+
+// on a thread of its own, for its stack: the game's threads have little left
 uint8_t *compile(const char *name, const char *source, bool vertex, uint32_t *size) {
     static struct {
         const char *name, *source;
@@ -107,6 +114,7 @@ uint8_t *compile(const char *name, const char *source, bool vertex, uint32_t *si
         uint32_t *size;
         uint8_t *result;
     } job;
+    std::lock_guard lk(compiler_lock);
     job = {name, source, vertex, size, nullptr};
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -121,16 +129,90 @@ uint8_t *compile(const char *name, const char *source, bool vertex, uint32_t *si
     pthread_join(thread, nullptr);
     return job.result;
 }
-} // namespace
 
-Program program(const char *name, const char *source, bool vertex) {
+uint64_t hash_of(const char *source, bool vertex) {
     uint64_t hash = 14695981039346656037ull ^ VERSION ^ (vertex ? 1u << 16 : 0);
     for (const char *s = source; *s; s++) hash = (hash ^ uint8_t(*s)) * 1099511628211ull;
+    return hash;
+}
+std::string path_of(uint64_t hash) {
     char path[96];
     std::snprintf(path, sizeof path, "%s/%016llx.gxp", FOLDER, static_cast<unsigned long long>(hash));
+    return path;
+}
+
+// ---- in advance ----
+
+struct Ahead {
+    std::string name, source;
+    bool vertex = false, done = false;
+    uint8_t *data = nullptr; // for program() to take
+    uint32_t size = 0;
+};
+std::map<uint64_t, Ahead> ahead;
+std::deque<uint64_t> queue;
+std::mutex ahead_lock;
+std::condition_variable ahead_ready;
+
+void *compile_ahead(void *) {
+    sceKernelChangeThreadPriority(sceKernelGetThreadId(), 170); // after the game, the sound and the pictures
+    std::unique_lock lk(ahead_lock);
+    for (;;) {
+        ahead_ready.wait(lk, [] { return !queue.empty(); });
+        uint64_t hash = queue.front();
+        queue.pop_front();
+        Ahead &a = ahead[hash]; // stays where it is
+        lk.unlock();
+        uint64_t start = sceKernelGetProcessTimeWide();
+        uint32_t size = 0;
+        uint8_t *data;
+        {
+            std::lock_guard one(compiler_lock);
+            data = compile_here(a.name.c_str(), a.source.c_str(), a.vertex, &size);
+        }
+        if (data) {
+            LOG("gxm: %s compiled in %.1f ms meanwhile, %u bytes", a.name.c_str(), double(sceKernelGetProcessTimeWide() - start) / 1000, unsigned(size));
+            write_cached(path_of(hash).c_str(), data, size);
+        }
+        lk.lock();
+        a.data = data, a.size = size, a.done = true;
+    }
+}
+} // namespace
+
+bool prepare(const char *name, const std::string &source, bool vertex) {
+    uint64_t hash = hash_of(source.c_str(), vertex);
+    std::lock_guard lk(ahead_lock);
+    if (auto it = ahead.find(hash); it != ahead.end()) return it->second.done;
+    SceIoStat stat;
+    if (sceIoGetstat(path_of(hash).c_str(), &stat) >= 0) return true;
+    static int started = 0; // 1: the thread is there, -1: it can't be
+    if (!started) {
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 1024 * 1024);
+        pthread_t thread;
+        started = pthread_create(&thread, &attr, compile_ahead, nullptr) == 0 ? 1 : -1;
+    }
+    if (started < 0) return true;
+    ahead[hash] = {name, source, vertex, false, nullptr, 0};
+    queue.push_back(hash);
+    ahead_ready.notify_one();
+    return false;
+}
+
+Program program(const char *name, const char *source, bool vertex) {
+    uint64_t hash = hash_of(source, vertex);
+    std::string file = path_of(hash);
+    const char *path = file.c_str();
     Program p;
     uint32_t size = 0;
-    uint8_t *data = read_cached(path, &size);
+    uint8_t *data = nullptr;
+    {
+        std::lock_guard lk(ahead_lock);
+        if (auto it = ahead.find(hash); it != ahead.end() && it->second.data) data = it->second.data, size = it->second.size, it->second.data = nullptr;
+    }
+    if (!data) data = read_cached(path, &size);
     if (!data) {
         uint64_t start = sceKernelGetProcessTimeWide();
         data = compile(name, source, vertex, &size);

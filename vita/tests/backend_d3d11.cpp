@@ -5,6 +5,8 @@
 
 #include "log.h"
 
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -49,6 +51,7 @@ struct Program {
     std::vector<Input> inputs;
 };
 
+int take_failures() { return 0; }
 namespace {
 std::recursive_mutex gpu_lock;
 ID3D11Device *device;
@@ -64,9 +67,10 @@ constexpr uint32_t MAX_VERTICES = 65535;
 const char *VERTEX = R"(
 void main(float4 p : A0, float4 c : A1, float3 t0 : A2, float2 t1 : A3, float2 t2 : A4, float4 q : A5, float3 v : A6, out float4 oc : TEXCOORD0,
           out float3 o0 : TEXCOORD1, out float2 o1 : TEXCOORD2, out float2 o2 : TEXCOORD3, out float4 oq : TEXCOORD4, out float3 ov : TEXCOORD5,
-          out float2 od : TEXCOORD6, out float4 op : SV_Position) {
+          out float2 od : TEXCOORD6, out float3 oNormal : TEXCOORD7, out float4 op : SV_Position) {
+    float4 oQuat = q;
     op = p; od = p.zw; oc = c; o0 = t0; o1 = t1; o2 = t2; oq = q; ov = v;
-})";
+)" NORMAL_FROM_QUAT "}";
 
 ID3DBlob *compile(const std::string &source, const char *profile) {
     ID3DBlob *code = nullptr, *errors = nullptr;
@@ -194,6 +198,14 @@ void read(Image *i, uint32_t *rows) {
     for (int y = 0; y < i->height; y++) std::memcpy(rows + y * i->width, static_cast<uint8_t *>(m.pData) + y * m.RowPitch, size_t(i->width) * 4);
     context->Unmap(copy, 0);
     copy->Release();
+}
+
+// LATE_SHAPES=<ms>: as if compiling took that long, to try what is done meanwhile
+bool shape_ready(const std::string &source) {
+    static const int late = std::getenv("LATE_SHAPES") ? std::atoi(std::getenv("LATE_SHAPES")) : 0;
+    static std::map<std::string, std::chrono::steady_clock::time_point> asked;
+    auto now = std::chrono::steady_clock::now();
+    return now - asked.try_emplace(source, now).first->second >= std::chrono::milliseconds(late);
 }
 
 Shape *shape(const std::string &source, const Attribute *attributes, int count, const uint8_t *strides, int streams) {

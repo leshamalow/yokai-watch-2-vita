@@ -1,5 +1,7 @@
 #include "shapes.h"
 
+#include "backend.h"
+
 #include <cstdio>
 
 namespace pica::gpu {
@@ -200,10 +202,10 @@ std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool h
     }
     parameter("uniform float4 c[96]"), parameter("uniform float4 view"), parameter("uniform float4 range");
     if (key.options & BOUNDS) parameter("uniform float4 bounds");
-    static const char *const OUTPUTS[7] = {"float4 oColor", "float3 oTex0", "float2 oTex1", "float2 oTex2", "float4 oQuat", "float3 oView", "float2 oDepth"};
+    static const char *const OUTPUTS[8] = {"float4 oColor", "float3 oTex0", "float2 oTex1", "float2 oTex2", "float4 oQuat", "float3 oView", "float2 oDepth", "float3 oNormal"};
     std::string position = std::string("out float4 oPosition : ") + (hlsl ? "SV_Position" : "POSITION");
     if (!hlsl) parameter(position);
-    for (int i = 0; i < 7; i++) parameter(std::string("out ") + OUTPUTS[i] + " : TEXCOORD" + std::to_string(i));
+    for (int i = 0; i < 8; i++) parameter(std::string("out ") + OUTPUTS[i] + " : TEXCOORD" + std::to_string(i));
     if (hlsl) parameter(position);
     int planes = key.options & BOUNDS ? 6 : 2;
     if (hlsl) { // two sets of four
@@ -257,7 +259,7 @@ std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool h
     if (hlsl) body += "    cuts0 = float4(clip0, clip1, clip2, clip3);\n    cuts1 = float4(clip4, clip5, 0.0f, 0.0f);\n";
     body += "    oColor = min(abs(" + pack({COLOR, COLOR + 1, COLOR + 2, COLOR + 3}) + "), 1.0f);\n    oTex0 = " + pack({TEX0, TEX0 + 1, TEX0_W}) +
             ";\n    oTex1 = " + pack({TEX1, TEX1 + 1}) + ";\n    oTex2 = " + pack({TEX2, TEX2 + 1}) + ";\n    oQuat = " + pack({QUAT, QUAT + 1, QUAT + 2, QUAT + 3}) +
-            ";\n    oView = " + pack({VIEW, VIEW + 1, VIEW + 2}) + ";\n";
+            ";\n    oView = " + pack({VIEW, VIEW + 1, VIEW + 2}) + ";\n" + NORMAL_FROM_QUAT;
     return "void main(" + head + ") {\n" + body + "}\n";
 }
 

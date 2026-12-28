@@ -60,8 +60,9 @@ bool create_context() {
     p.hostMemSize = SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE;
     p.hostMem = std::malloc(p.hostMemSize);
     p.vdmRingBufferMemSize = SCE_GXM_DEFAULT_VDM_RING_BUFFER_SIZE;
-    p.vertexRingBufferMemSize = SCE_GXM_DEFAULT_VERTEX_RING_BUFFER_SIZE;
-    p.fragmentRingBufferMemSize = SCE_GXM_DEFAULT_FRAGMENT_RING_BUFFER_SIZE;
+    // a street has 50 draws a picture, each with up to 1.8 and 1.3 KB of uniforms
+    p.vertexRingBufferMemSize = 2 * SCE_GXM_DEFAULT_VERTEX_RING_BUFFER_SIZE;
+    p.fragmentRingBufferMemSize = 2 * SCE_GXM_DEFAULT_FRAGMENT_RING_BUFFER_SIZE;
     p.fragmentUsseRingBufferMemSize = SCE_GXM_DEFAULT_FRAGMENT_USSE_RING_BUFFER_SIZE;
     if (!(p.vdmRingBufferMem = alloc(Memory::Main, p.vdmRingBufferMemSize))) return false;
     if (!(p.vertexRingBufferMem = alloc(Memory::Main, p.vertexRingBufferMemSize))) return false;
