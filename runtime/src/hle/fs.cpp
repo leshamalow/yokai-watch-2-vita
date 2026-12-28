@@ -8,18 +8,23 @@
 #include "platform.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
 
 namespace hle {
 namespace {
+
+// how long the console takes to read from RomFS, as measured by the authors of Citra
+std::chrono::nanoseconds romfs_delay(uint32_t size) { return std::chrono::nanoseconds(582778 + size * 94ll); }
 
 // result codes (module FS)
 constexpr uint32_t ERR_FILE_NOT_FOUND = 0xC8804470;
@@ -126,8 +131,18 @@ struct File : Service {
             uint32_t len = req.arg(2), dest = req.arg(4);
             uint64_t got = 0;
             if (romfs) {
+                // The game's other threads run meanwhile, for about as long as on the console. Yo-kai
+                // Watch 2 counts on it: its main thread gives back the memory of the map's old parts a
+                // frame later, and there may be no room for a new one that has been read before that
+                kernel::Thread *self = kernel::current_thread();
+                kernel::release_cpu();
+                req.lock->unlock();
+                auto ready = std::chrono::steady_clock::now() + romfs_delay(len);
                 got = update ? dump().read_update_romfs(offset, mem::ptr(dest), len)
                              : dump().read_romfs(offset, mem::ptr(dest), len);
+                std::this_thread::sleep_until(ready);
+                req.lock->lock();
+                kernel::reacquire_cpu(*req.lock, self);
             } else if (shared) {
                 shared->stream.clear();
                 shared->stream.seekg(std::streamoff(offset));
