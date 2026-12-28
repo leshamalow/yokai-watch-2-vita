@@ -75,11 +75,11 @@ thread_local unsigned trace_pos = 0;
 
 void print_trace() {
     if (!trace_pos) return;
-    std::fprintf(stderr, "recent calls on this thread (oldest first):\n");
+    LOG("recent calls on this thread (oldest first):");
     unsigned n = trace_pos < TRACE_LEN ? trace_pos : TRACE_LEN;
     for (unsigned i = trace_pos - n; i < trace_pos; i++) {
         const TraceEntry &e = trace[i % TRACE_LEN];
-        std::fprintf(stderr, "  %08x  (lr=%08x sp=%08x)\n", e.addr, e.lr, e.sp);
+        LOG("  %08x  (lr=%08x sp=%08x)", e.addr, e.lr, e.sp);
     }
 }
 extern "C" void recomp_trace_enter(const Ctx *ctx, uint32_t addr) {
@@ -96,7 +96,7 @@ void fatal(const char *fmt, ...) {
     va_start(args, fmt);
     std::vsnprintf(message, sizeof message, fmt, args);
     va_end(args);
-    std::fprintf(stderr, "fatal: %s\n", message);
+    LOG("fatal: %s", message);
     std::fflush(stderr);
     static std::atomic<bool> dying{false};
     if (dying.exchange(true)) {

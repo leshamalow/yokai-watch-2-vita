@@ -1,0 +1,175 @@
+// Performance on the console: how many cores the runtime uses, and a report in the log every 5 s.
+//
+// Linked with --wrap (CMakeLists.txt), so the shared code is left as it is:
+//   std::thread::hardware_concurrency()  newlib's sysconf doesn't know the number of processors, so
+//                                        this returned 0 and one core did all the drawing
+//   pthread_create()                     keeps the list of threads, for the report
+#include "perf_vita.h"
+
+#include "big_file.h"
+#include "gxm/renderer.h"
+#include "kernel/kernel.h"
+#include "log.h"
+#include "video/gpu/gpu.h"
+#include "video/pica.h"
+
+#include <algorithm>
+#include <cstring>
+#include <malloc.h>
+#include <mutex>
+#include <pthread.h>
+#include <string>
+#include <thread>
+#include <typeinfo>
+#include <vector>
+
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
+
+namespace perf_vita {
+std::atomic<int> vblanks{0}, frames[2];
+
+void set_priority(int priority) { sceKernelChangeThreadPriority(sceKernelGetThreadId(), priority); }
+
+namespace {
+struct Watched {
+    SceUID id;
+    const char *what; // the mangled type of what std::thread runs
+    uint64_t last;    // microseconds of CPU time at the last report
+};
+std::vector<Watched> threads;
+std::mutex threads_lock;
+
+// stands for std::thread's private _State: any class with virtual functions tells its type the same way
+struct State {
+    virtual ~State() = default;
+};
+
+struct Start {
+    void *(*fn)(void *);
+    void *arg;
+};
+
+// A std::thread starts with the lowest priority there is, 191. The kernel's timers (VBlank, audio) go
+// first, then the game's threads, then the drawing helpers, which would keep every core busy
+int priority_for(const char *what) {
+    if (std::strstr(what, "4Pool") || std::strstr(what, "7Workers")) return 160;
+    return std::strstr(what, "tupleIJPFvvEEE") ? 128 : 159; // a plain void(): timer_loop, display_loop, audio_loop
+}
+
+void *thread_start(void *p) {
+    Start s = *static_cast<Start *>(p);
+    delete static_cast<Start *>(p);
+    // every thread but the game's main one is a std::thread, whose argument is its state
+    const char *what = s.arg ? typeid(*static_cast<State *>(s.arg)).name() : "main";
+    SceUID id = sceKernelGetThreadId();
+    set_priority(priority_for(what));
+    {
+        std::lock_guard lk(threads_lock);
+        threads.push_back({id, what, 0});
+    }
+    SceKernelThreadInfo info{};
+    info.size = sizeof info;
+    sceKernelGetThreadInfo(id, &info);
+    LOG("thread %x: priority %d, cores %x, %s", id, int(info.currentPriority), unsigned(info.currentCpuAffinityMask), what);
+    return s.fn(s.arg);
+}
+
+// Once each time the game stops drawing: what its threads are waiting for. A long load looks the same,
+// but its threads are running or ready
+void check_stall() {
+    static uint64_t serial = 0;
+    static int reports = 0;
+    if (uint64_t s = pica::scene_info().serial; s != serial) {
+        serial = s, reports = 0;
+        return;
+    }
+    if (++reports != 3) return;
+    LOG("the game has drawn nothing for 10 s or more: see threads.txt");
+    if (std::FILE *f = std::fopen("ux0:data/clockwork/threads.txt", "w")) { // not the log's: stdio_vita.cpp
+        std::fprintf(f, "at %.0f s, after frame %llu\n", double(sceKernelGetProcessTimeWide()) / 1e6, (unsigned long long)serial);
+        kernel::dump_threads(f);
+        std::fclose(f);
+    }
+}
+
+void report(uint64_t elapsed) {
+    double s = double(elapsed) / 1e6;
+    SceKernelFreeMemorySizeInfo free{};
+    free.size = sizeof free;
+    sceKernelGetFreeMemorySize(&free);
+    struct mallinfo heap = mallinfo();
+    std::string cpu;
+    {
+        std::lock_guard lk(threads_lock);
+        std::vector<std::pair<uint64_t, SceUID>> used;
+        std::erase_if(threads, [&](Watched &t) {
+            SceKernelThreadInfo info{};
+            info.size = sizeof info;
+            if (sceKernelGetThreadInfo(t.id, &info) < 0) return true; // ended
+            used.emplace_back(info.runClocks - t.last, t.id);
+            t.last = info.runClocks;
+            return false;
+        });
+        std::sort(used.rbegin(), used.rend());
+        for (size_t i = 0; i < used.size() && i < 8; i++) {
+            char one[48];
+            std::snprintf(one, sizeof one, " %x %.0f%%", used[i].second, 100.0 * double(used[i].first) / double(elapsed));
+            cpu += one;
+        }
+    }
+    LOG("perf at %.0f s: %.1f vblanks/s, %.2f top and %.2f bottom frames/s, heap %d MB, free %d MB | cores:%s",
+        double(sceKernelGetProcessTimeWide()) / 1e6, vblanks.exchange(0) / s, frames[0].exchange(0) / s,
+        frames[1].exchange(0) / s, int(heap.uordblks >> 20), int(free.size_user >> 20), cpu.c_str());
+    static uint64_t frames_before = 0;
+    uint64_t frame = pica::scene_info().serial;
+    auto ms = [s](std::atomic<int64_t> &ns) { return double(ns.exchange(0)) / 1e6 / s; };
+    double commands = ms(pica::time_commands), vertices = ms(pica::time_vertices);
+    LOG("game: %.1f frames/s; ms a second: command lists %.0f, of which %lld vertices %.0f; software drawing %.0f, copies to the screens %.0f",
+        double(frame - frames_before) / s, commands, (long long)(double(pica::vertex_count.exchange(0)) / s), vertices, ms(pica::time_raster),
+        ms(pica::time_transfer));
+    frames_before = frame;
+    if (int64_t bytes = big_file_bytes.exchange(0)) LOG("dump: %d KB read in %d ms", int(bytes >> 10), int(big_file_us.exchange(0) / 1000));
+    if (!pica::gpu::active()) return;
+    pica::gpu::Report g = pica::gpu::take_report();
+    std::string why;
+    for (int i = 0; const char *name = pica::gpu::reason_name(i); i++)
+        if (g.reasons >> i & 1) why += std::string(" ") + name;
+    LOG("gpu: %d draws (%d with their vertices, %d with fog) in %d scenes, %d left to the processor (%s ), %d loads, %d readbacks, %d textures (%d KB read again, %d changed without notice), "
+        "%d fills of %d done; ms a second: checking textures %.0f, converting them %.0f, copies %.0f, waiting for the GPU %.0f",
+        g.gpu_draws, g.shapes, g.foggy, g.scenes, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
+        double(g.copy_us) / 1000 / s, double(g.wait_us) / 1000 / s);
+    if (g.foggy) LOG("camera at %.0f %.0f %.0f", pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
+    if (g.compared) LOG("verify: %.3f%% of %lld pixels differ, worst by %d", 100.0 * double(g.different) / double(g.compared), g.compared, g.worst);
+}
+} // namespace
+
+void start() {
+    std::thread([] {
+        set_priority(96);
+        uint64_t last = sceKernelGetProcessTimeWide();
+        for (;;) {
+            sceKernelDelayThread(5000000);
+            sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT); // loading may take longer than the sleep delay
+            uint64_t now = sceKernelGetProcessTimeWide();
+            report(now - last);
+            check_stall();
+            last = now;
+        }
+    }).detach();
+}
+} // namespace perf_vita
+
+extern "C" {
+int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *attr, void *(*fn)(void *), void *arg) {
+    auto *s = new perf_vita::Start{fn, arg};
+    int r = __real_pthread_create(t, attr, perf_vita::thread_start, s);
+    if (r != 0) delete s;
+    return r;
+}
+
+// applications have 3 cores; the rasterizer keeps one of the number it is told for the window
+unsigned __wrap__ZNSt6thread20hardware_concurrencyEv() { return 4; }
+}

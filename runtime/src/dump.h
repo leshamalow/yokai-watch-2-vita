@@ -17,6 +17,13 @@
 
 #include "level5.h"
 
+#ifdef __vita__
+#include "big_file.h" // off_t is 32-bit there: std::ifstream can't seek past 2 GiB
+using HostFile = BigFile;
+#else
+using HostFile = std::ifstream;
+#endif
+
 class Dump {
 public:
     // `update`: empty for none
@@ -57,7 +64,7 @@ public:
 private:
     struct Update; // the update's file and RomFS
     std::unique_ptr<Update> update_;
-    std::ifstream file_;
+    HostFile file_;
     std::mutex read_lock_;
     std::vector<uint8_t> exheader_, code_;
     uint64_t program_id_ = 0;
@@ -69,7 +76,7 @@ private:
     struct Replacement {
         uint64_t start, size; // in the RomFS
         std::vector<level5::Piece> pieces; // original_offset already in the RomFS
-        std::map<std::string, std::unique_ptr<std::ifstream>> open; // host files, opened on first read
+        std::map<std::string, std::unique_ptr<HostFile>> open; // host files, opened on first read
     };
     std::deque<Replacement> replacements_; // (not a vector: MSVC would copy them to grow it)
     bool index_romfs(); // fills the above; false if the RomFS tables don't read

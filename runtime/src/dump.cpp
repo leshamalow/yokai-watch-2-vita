@@ -124,7 +124,7 @@ struct Ncch {
     uint64_t romfs_offset = 0, romfs_size = 0;
 };
 
-Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
+Ncch read_ncch(HostFile &file, const std::filesystem::path &path) {
     auto read_at = [&](uint64_t offset, void *out, uint64_t size) {
         file.clear();
         file.seekg(std::streamoff(offset));
@@ -184,13 +184,13 @@ Ncch read_ncch(std::ifstream &file, const std::filesystem::path &path) {
 } // namespace
 
 struct Dump::Update {
-    std::ifstream file;
+    HostFile file;
     std::mutex lock;
     uint64_t romfs_offset = 0, romfs_size = 0;
 };
 
 std::optional<uint64_t> peek_program_id(const std::filesystem::path &path) {
-    std::ifstream f(path, std::ios::binary);
+    HostFile f(path, std::ios::binary);
     auto ncch = find_ncch(f, nullptr);
     if (!ncch) return std::nullopt;
     uint8_t h[0x200];
@@ -236,7 +236,7 @@ uint64_t Dump::read_update_romfs(uint64_t offset, void *out, uint64_t size) {
     if (!update_ || offset >= update_->romfs_size) return 0;
     size = std::min(size, update_->romfs_size - offset);
     std::lock_guard lk(update_->lock);
-    std::ifstream &f = update_->file;
+    HostFile &f = update_->file;
     f.clear();
     f.seekg(std::streamoff(update_->romfs_offset + offset));
     f.read(static_cast<char *>(out), std::streamsize(size));
@@ -312,7 +312,7 @@ void Dump::read_replacement(Replacement &r, uint64_t at, uint8_t *dst, uint64_t 
             if (it == r.open.end()) {
                 // cap cached handles so large mods (>256-512 files) don't exhaust OS/CRT file limits
                 if (r.open.size() >= 64) r.open.clear();
-                it = r.open.emplace(p.file, std::make_unique<std::ifstream>(p.file, std::ios::binary)).first;
+                it = r.open.emplace(p.file, std::make_unique<HostFile>(p.file, std::ios::binary)).first;
             }
             auto &f = it->second;
             f->clear();

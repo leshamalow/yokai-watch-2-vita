@@ -1,0 +1,531 @@
+// backend.h on the Vita's GPU.
+#include "backend.h"
+#include "device.h"
+#include "screen.h"
+
+#include "log.h"
+
+#include <algorithm>
+#include <cstring>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace backend {
+
+const bool HLSL = false;
+
+struct Image {
+    Kind kind;
+    int width, height, stride;
+    uint32_t *data;
+    uint32_t bytes;
+    SceGxmTexture texture;
+    gxm::Target target;
+    uint32_t scene = 0; // the last one that uses it
+};
+
+struct Depth {
+    int width, height, stride;
+    uint32_t *data;
+    uint32_t bytes;
+    SceGxmDepthStencilSurface surface;
+    uint32_t scene = 0;
+};
+
+struct Shape {
+    gxm::Program code;
+    SceGxmVertexProgram *program = nullptr;
+    int streams = 0;
+    uint8_t strides[12] = {};
+    struct Input {
+        const SceGxmProgramParameter *parameter;
+        size_t offset; // in ShapeUniforms, in floats
+        unsigned floats;
+    };
+    std::vector<Input> inputs;
+};
+
+struct Program {
+    SceGxmFragmentProgram *fragment = nullptr;
+    int unit[SAMPLERS] = {-1, -1, -1, -1};
+    struct Input {
+        const SceGxmProgramParameter *parameter;
+        size_t offset; // in Uniforms, in floats
+    };
+    std::vector<Input> inputs;
+};
+
+namespace {
+// The context, and everything below: the thread that draws the game's picture holds it from begin() to
+// end(), the one that fills the screen while it draws its own
+std::recursive_mutex gpu_lock;
+
+// ---- video memory, one block cut up: by offset, the free pieces ----
+
+uint8_t *pool = nullptr;
+std::map<uint32_t, uint32_t> free_pieces;
+constexpr uint32_t GRAIN = 256;
+
+uint32_t *take(uint32_t bytes) {
+    bytes = (bytes + GRAIN - 1) & ~(GRAIN - 1);
+    auto best = free_pieces.end();
+    for (auto it = free_pieces.begin(); it != free_pieces.end(); ++it)
+        if (it->second >= bytes && (best == free_pieces.end() || it->second < best->second)) best = it;
+    if (best == free_pieces.end()) return nullptr;
+    uint32_t at = best->first, left = best->second - bytes;
+    free_pieces.erase(best);
+    if (left) free_pieces[at + bytes] = left;
+    return reinterpret_cast<uint32_t *>(pool + at);
+}
+
+void give(void *p, uint32_t bytes) {
+    bytes = (bytes + GRAIN - 1) & ~(GRAIN - 1);
+    auto it = free_pieces.emplace(uint32_t(static_cast<uint8_t *>(p) - pool), bytes).first;
+    if (auto next = std::next(it); next != free_pieces.end() && it->first + it->second == next->first)
+        it->second += next->second, free_pieces.erase(next);
+    if (it != free_pieces.begin())
+        if (auto before = std::prev(it); before->first + before->second == it->first) before->second += it->second, free_pieces.erase(it);
+}
+
+// ---- drawing ----
+
+constexpr const char *VERTEX = R"(
+void main(float4 aPosition, float4 aColor, float3 aTex0, float2 aTex1, float2 aTex2, float4 aQuat, float3 aView,
+          out float4 oPosition : POSITION, out float4 oColor : TEXCOORD0, out float3 oTex0 : TEXCOORD1,
+          out float2 oTex1 : TEXCOORD2, out float2 oTex2 : TEXCOORD3, out float4 oQuat : TEXCOORD4, out float3 oView : TEXCOORD5,
+          out float2 oDepth : TEXCOORD6) {
+    oPosition = aPosition;
+    oColor = aColor;
+    oTex0 = aTex0;
+    oTex1 = aTex1;
+    oTex2 = aTex2;
+    oQuat = aQuat;
+    oView = aView;
+    oDepth = aPosition.zw;
+})";
+
+gxm::Program vertex;
+SceGxmVertexProgram *vertex_program = nullptr;
+constexpr uint32_t RING = 6 * 1024 * 1024, MAX_INDEX = 65535;
+uint8_t *ring = nullptr; // vertices and indices, one after another
+uint32_t ring_at = 0;
+uint16_t *indices = nullptr;
+Image *drawing = nullptr;
+Depth *drawing_depth = nullptr;
+DepthTest depth_now;
+Cull cull_now = Cull::None;
+bool cull_inverted = false; // measured in init()
+
+// Scenes are only waited for when the processor needs an image they use. The GPU does them in order, so
+// one can draw from what the last one drew
+uint32_t scene = 1, finished = 0; // the one being put together; all up to `finished` are done
+void wait_for(uint32_t which) {
+    if (which <= finished) return;
+    sceGxmFinish(gxm::context());
+    finished = scene - 1, ring_at = drawing ? ring_at : 0;
+}
+
+void set_up() { // what a new scene forgets
+    SceGxmContext *c = gxm::context();
+    sceGxmSetVertexProgram(c, vertex_program);
+    sceGxmSetCullMode(c, SCE_GXM_CULL_NONE);
+    sceGxmSetFrontDepthFunc(c, SCE_GXM_DEPTH_FUNC_ALWAYS), sceGxmSetBackDepthFunc(c, SCE_GXM_DEPTH_FUNC_ALWAYS);
+    sceGxmSetFrontDepthWriteEnable(c, SCE_GXM_DEPTH_WRITE_DISABLED), sceGxmSetBackDepthWriteEnable(c, SCE_GXM_DEPTH_WRITE_DISABLED);
+    depth_now = {}, cull_now = Cull::None;
+}
+
+void set_cull(Cull cull) {
+    if (cull == cull_now) return;
+    bool clockwise = (cull == Cull::KeepCounterclockwise) != cull_inverted;
+    sceGxmSetCullMode(gxm::context(), cull == Cull::None ? SCE_GXM_CULL_NONE : clockwise ? SCE_GXM_CULL_CW : SCE_GXM_CULL_CCW);
+    cull_now = cull;
+}
+
+void set_depth_test(DepthTest t) {
+    if (!drawing_depth) t = {};
+    if (t.compare == depth_now.compare && t.write == depth_now.write) return;
+    static constexpr SceGxmDepthFunc FUNCTIONS[8] = {SCE_GXM_DEPTH_FUNC_NEVER, SCE_GXM_DEPTH_FUNC_ALWAYS, SCE_GXM_DEPTH_FUNC_EQUAL,   SCE_GXM_DEPTH_FUNC_NOT_EQUAL,
+                                                     SCE_GXM_DEPTH_FUNC_LESS,  SCE_GXM_DEPTH_FUNC_LESS_EQUAL, SCE_GXM_DEPTH_FUNC_GREATER, SCE_GXM_DEPTH_FUNC_GREATER_EQUAL};
+    auto write = t.write ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED;
+    SceGxmContext *c = gxm::context();
+    sceGxmSetFrontDepthFunc(c, FUNCTIONS[t.compare & 7]), sceGxmSetBackDepthFunc(c, FUNCTIONS[t.compare & 7]);
+    sceGxmSetFrontDepthWriteEnable(c, write), sceGxmSetBackDepthWriteEnable(c, write);
+    depth_now = t;
+}
+
+void set_fragment(Program *p, const Sampler *samplers, const Uniforms &uniforms) {
+    SceGxmContext *c = gxm::context();
+    sceGxmSetFragmentProgram(c, p->fragment);
+    for (int u = 0; u < SAMPLERS; u++) {
+        if (p->unit[u] < 0 || !samplers[u].image) continue;
+        SceGxmTexture t = samplers[u].image->texture;
+        auto filter = samplers[u].linear ? SCE_GXM_TEXTURE_FILTER_LINEAR : SCE_GXM_TEXTURE_FILTER_POINT;
+        sceGxmTextureSetMagFilter(&t, filter);
+        if (samplers[u].image->kind == Kind::Texture || samplers[u].image->kind == Kind::Etc1) { // targets have one filter, and only clamp
+            static constexpr SceGxmTextureAddrMode WRAP[3] = {SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_REPEAT, SCE_GXM_TEXTURE_ADDR_MIRROR};
+            sceGxmTextureSetMinFilter(&t, filter);
+            sceGxmTextureSetUAddrMode(&t, WRAP[samplers[u].s]), sceGxmTextureSetVAddrMode(&t, WRAP[samplers[u].t]);
+        }
+        sceGxmSetFragmentTexture(c, unsigned(p->unit[u]), &t);
+        samplers[u].image->scene = scene;
+    }
+    if (!p->inputs.empty()) {
+        void *buffer = nullptr;
+        if (sceGxmReserveFragmentDefaultUniformBuffer(c, &buffer) >= 0)
+            for (auto &i : p->inputs) sceGxmSetUniformDataF(buffer, i.parameter, 0, 4, reinterpret_cast<const float *>(&uniforms) + i.offset);
+    }
+}
+
+void draw_now(Program *p, const Sampler *samplers, const Uniforms &uniforms, const Vertex *v, uint32_t count) {
+    SceGxmContext *c = gxm::context();
+    sceGxmSetVertexProgram(c, vertex_program);
+    set_fragment(p, samplers, uniforms);
+    sceGxmSetVertexStream(c, 0, v);
+    sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count);
+}
+
+// a new scene on the same target, once the GPU is done with everything: the ring starts over
+void restart() {
+    gxm::end();
+    sceGxmFinish(gxm::context());
+    finished = scene++, ring_at = 0;
+    drawing->scene = scene;
+    if (drawing_depth) {
+        drawing_depth->scene = scene;
+        sceGxmDepthStencilSurfaceSetForceLoadMode(&drawing_depth->surface, SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED);
+    }
+    gxm::begin(drawing->target, drawing_depth ? &drawing_depth->surface : nullptr);
+    set_up();
+}
+
+SceGxmBlendInfo blend_info(const Output &o) {
+    SceGxmBlendInfo b{};
+    b.colorMask = uint8_t((o.mask & 1 ? SCE_GXM_COLOR_MASK_R : 0) | (o.mask & 2 ? SCE_GXM_COLOR_MASK_G : 0) |
+                          (o.mask & 4 ? SCE_GXM_COLOR_MASK_B : 0) | (o.mask & 8 ? SCE_GXM_COLOR_MASK_A : 0));
+    if (!o.blend) return b; // SCE_GXM_BLEND_FUNC_NONE
+    auto function = [](uint32_t f) {
+        static constexpr SceGxmBlendFunc F[5] = {SCE_GXM_BLEND_FUNC_ADD, SCE_GXM_BLEND_FUNC_SUBTRACT, SCE_GXM_BLEND_FUNC_REVERSE_SUBTRACT,
+                                                 SCE_GXM_BLEND_FUNC_MIN, SCE_GXM_BLEND_FUNC_MAX};
+        return uint8_t(F[(f & 7) < 5 ? f & 7 : 0]);
+    };
+    auto factor = [](uint32_t f, bool alpha) {
+        f &= 15;
+        if (alpha && f >= 2 && f <= 5) f += 4;  // a color's own alpha
+        if (f == 15 || (alpha && f == 14)) f = 1;
+        if (f == 14) return uint8_t(SCE_GXM_BLEND_FACTOR_SRC_ALPHA_SATURATE);
+        static constexpr SceGxmBlendFactor F[10] = {
+            SCE_GXM_BLEND_FACTOR_ZERO,      SCE_GXM_BLEND_FACTOR_ONE,           SCE_GXM_BLEND_FACTOR_SRC_COLOR, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_COLOR,
+            SCE_GXM_BLEND_FACTOR_DST_COLOR, SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_COLOR, SCE_GXM_BLEND_FACTOR_SRC_ALPHA,
+            SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_DST_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_DST_ALPHA};
+        return uint8_t(F[f < 10 ? f : 0]);
+    };
+    uint32_t f = o.blend_func;
+    b.colorFunc = function(f), b.alphaFunc = function(f >> 8);
+    b.colorSrc = factor(f >> 16, false), b.colorDst = factor(f >> 20, false);
+    b.alphaSrc = factor(f >> 24, true), b.alphaDst = factor(f >> 28, true);
+    // minimum and maximum don't use the factors, and sceGxm refuses any but these
+    if (b.colorFunc == SCE_GXM_BLEND_FUNC_MIN || b.colorFunc == SCE_GXM_BLEND_FUNC_MAX) b.colorSrc = b.colorDst = SCE_GXM_BLEND_FACTOR_ONE;
+    if (b.alphaFunc == SCE_GXM_BLEND_FUNC_MIN || b.alphaFunc == SCE_GXM_BLEND_FUNC_MAX) b.alphaSrc = b.alphaDst = SCE_GXM_BLEND_FACTOR_ONE;
+    return b;
+}
+} // namespace
+
+bool init() {
+    if (!gxm::init()) return false;
+    for (uint32_t mb : {64u, 48u, 32u, 24u}) {
+        if (!(pool = static_cast<uint8_t *>(gxm::alloc(gxm::Memory::Video, mb << 20, true)))) continue;
+        free_pieces[0] = mb << 20;
+        LOG("gpu: %u MB for textures and pictures", mb);
+        break;
+    }
+    ring = static_cast<uint8_t *>(gxm::alloc(gxm::Memory::Main, RING));
+    indices = static_cast<uint16_t *>(gxm::alloc(gxm::Memory::Main, MAX_INDEX * sizeof(uint16_t)));
+    if (!pool || !ring || !indices) return false;
+    for (uint32_t i = 0; i < MAX_INDEX; i++) indices[i] = uint16_t(i);
+    vertex = gxm::program("vertex", VERTEX, true);
+    if (!vertex) return false;
+    SceGxmVertexAttribute a[7];
+    if (!gxm::attribute(vertex, "aPosition", offsetof(Vertex, position), SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, &a[0]) ||
+        !gxm::attribute(vertex, "aColor", offsetof(Vertex, color), SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, &a[1]) ||
+        !gxm::attribute(vertex, "aTex0", offsetof(Vertex, tex0), SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, &a[2]) ||
+        !gxm::attribute(vertex, "aTex1", offsetof(Vertex, tex1), SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, &a[3]) ||
+        !gxm::attribute(vertex, "aTex2", offsetof(Vertex, tex2), SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, &a[4]) ||
+        !gxm::attribute(vertex, "aQuat", offsetof(Vertex, quat), SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, &a[5]) ||
+        !gxm::attribute(vertex, "aView", offsetof(Vertex, view), SCE_GXM_ATTRIBUTE_FORMAT_F32, 3, &a[6])) {
+        LOG("gpu: the vertex program lacks an input");
+        return false;
+    }
+    if (!(vertex_program = gxm::vertex_program(vertex, a, 7, sizeof(Vertex)))) return false;
+
+    // what this GPU calls clockwise: a triangle that is, on the picture, drawn with those left out
+    Image *t = create(Kind::Target, 32, 32);
+    Program *white = program("float4 main(float4 color : TEXCOORD0) : COLOR { return color; }\n", {});
+    if (!t || !white) return false;
+    Vertex v[3] = {};
+    const float corners[3][2] = {{-1, 1}, {3, 1}, {-1, -3}};
+    for (int pass = 0; pass < 2; pass++) { // black first
+        for (int i = 0; i < 3; i++) {
+            v[i].position[0] = corners[i][0], v[i].position[1] = corners[i][1], v[i].position[2] = 0.5f, v[i].position[3] = 1;
+            for (float &c : v[i].color) c = float(pass);
+        }
+        begin(t);
+        draw(white, nullptr, Uniforms{}, v, 3, {}, pass ? Cull::KeepCounterclockwise : Cull::None);
+        end();
+    }
+    uint32_t rows[32 * 32];
+    read(t, rows);
+    cull_inverted = rows[16 * 32 + 16] & 0xFF;
+    destroy(t);
+    if (cull_inverted) LOG("gpu: clockwise is the other way round");
+    return true;
+}
+
+bool etc1() { return gxm::extended_formats(); }
+
+Image *create(Kind kind, int w, int h) {
+    std::lock_guard lk(gpu_lock);
+    Image i{};
+    i.kind = kind, i.width = w, i.height = h;
+    i.stride = kind == Kind::Target ? (w + 63) & ~63 : w;
+    i.bytes = kind == Kind::Etc1 ? uint32_t(w * h / 2) : uint32_t(i.stride * h * 4);
+    if (!(i.data = take(i.bytes))) return nullptr;
+    int r = 0;
+    if (kind == Kind::Target) {
+        r = gxm::make_target(&i.target, w, h, i.data) ? 0 : -1;
+        i.texture = i.target.texture;
+        sceGxmTextureSetUAddrMode(&i.texture, SCE_GXM_TEXTURE_ADDR_CLAMP), sceGxmTextureSetVAddrMode(&i.texture, SCE_GXM_TEXTURE_ADDR_CLAMP);
+    } else if (kind == Kind::Table) {
+        r = sceGxmTextureInitLinear(&i.texture, i.data, SCE_GXM_TEXTURE_FORMAT_F16F16_00GR, unsigned(w), unsigned(h), 0);
+        sceGxmTextureSetMinFilter(&i.texture, SCE_GXM_TEXTURE_FILTER_POINT);
+        sceGxmTextureSetUAddrMode(&i.texture, SCE_GXM_TEXTURE_ADDR_CLAMP), sceGxmTextureSetVAddrMode(&i.texture, SCE_GXM_TEXTURE_ADDR_CLAMP);
+    } else {
+        r = sceGxmTextureInitSwizzled(&i.texture, i.data, kind == Kind::Etc1 ? SCE_GXM_TEXTURE_FORMAT_ETC1_1BGR : SCE_GXM_TEXTURE_FORMAT_A8B8G8R8,
+                                      unsigned(w), unsigned(h), 0);
+    }
+    if (r < 0) {
+        LOG("gpu: image %dx%d, kind %d: %#x", w, h, int(kind), unsigned(r));
+        give(i.data, i.bytes);
+        return nullptr;
+    }
+    return new Image(i);
+}
+
+void destroy(Image *image) {
+    std::lock_guard lk(gpu_lock);
+    wait_for(image->scene); // the screen may still be being drawn from it
+    give(image->data, image->bytes);
+    delete image;
+}
+
+int width(const Image *image) { return image->width; }
+int height(const Image *image) { return image->height; }
+uint32_t *pixels(Image *image, int *stride) {
+    std::lock_guard lk(gpu_lock);
+    wait_for(image->scene);
+    *stride = image->stride;
+    return image->data;
+}
+uint32_t *unused_pixels(Image *image, int *stride) {
+    *stride = image->stride;
+    return image->data;
+}
+void written(Image *) {} // the GPU reads the same memory
+
+Depth *create_depth(int w, int h) {
+    std::lock_guard lk(gpu_lock);
+    Depth d{};
+    d.width = w, d.height = h, d.stride = (w + 31) & ~31;
+    d.bytes = uint32_t(d.stride * ((h + 31) & ~31) * 4);
+    if (!(d.data = take(d.bytes))) return nullptr;
+    int r = sceGxmDepthStencilSurfaceInit(&d.surface, SCE_GXM_DEPTH_STENCIL_FORMAT_S8D24, SCE_GXM_DEPTH_STENCIL_SURFACE_LINEAR, unsigned(d.stride),
+                                          d.data, nullptr);
+    if (r < 0) {
+        LOG("gpu: depth buffer %dx%d: %#x", w, h, unsigned(r));
+        give(d.data, d.bytes);
+        return nullptr;
+    }
+    sceGxmDepthStencilSurfaceSetForceStoreMode(&d.surface, SCE_GXM_DEPTH_STENCIL_FORCE_STORE_ENABLED);
+    return new Depth(d);
+}
+
+void destroy(Depth *d) {
+    std::lock_guard lk(gpu_lock);
+    wait_for(d->scene);
+    give(d->data, d->bytes);
+    delete d;
+}
+
+void write(Depth *d, const uint32_t *rows) {
+    std::lock_guard lk(gpu_lock);
+    wait_for(d->scene);
+    for (int y = 0; y < d->height; y++) std::memcpy(d->data + y * d->stride, rows + y * d->width, size_t(d->width) * 4);
+}
+
+void read(Depth *d, uint32_t *rows) {
+    std::lock_guard lk(gpu_lock);
+    wait_for(d->scene);
+    for (int y = 0; y < d->height; y++) std::memcpy(rows + y * d->width, d->data + y * d->stride, size_t(d->width) * 4);
+}
+
+void read(Image *image, uint32_t *rows) {
+    std::lock_guard lk(gpu_lock);
+    wait_for(image->scene);
+    for (int y = 0; y < image->height; y++) std::memcpy(rows + y * image->width, image->data + y * image->stride, size_t(image->width) * 4);
+}
+
+Shape *shape(const std::string &source, const Attribute *attributes, int count, const uint8_t *strides, int streams) {
+    std::lock_guard lk(gpu_lock);
+    auto s = std::make_unique<Shape>();
+    if (!(s->code = gxm::program("shape", source.c_str(), true))) return nullptr;
+    static constexpr SceGxmAttributeFormat FORMATS[4] = {SCE_GXM_ATTRIBUTE_FORMAT_S8, SCE_GXM_ATTRIBUTE_FORMAT_U8, SCE_GXM_ATTRIBUTE_FORMAT_S16, SCE_GXM_ATTRIBUTE_FORMAT_F32};
+    SceGxmVertexAttribute a[12];
+    int used = 0;
+    for (int i = 0; i < count; i++) {
+        std::string name = "a" + std::to_string(attributes[i].number);
+        if (!gxm::attribute(s->code, name.c_str(), attributes[i].offset, FORMATS[attributes[i].type & 3], attributes[i].count, &a[used])) continue; // not read
+        a[used++].streamIndex = attributes[i].stream;
+    }
+    SceGxmVertexStream layout[12];
+    s->streams = streams;
+    for (int i = 0; i < streams; i++) s->strides[i] = strides[i], layout[i] = {uint16_t((strides[i] + 3) & ~3), SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
+    if (!(s->program = gxm::vertex_program(s->code, a, used, layout, streams))) return nullptr;
+    auto input = [&](const std::string &name, size_t offset, unsigned floats) {
+        if (auto *p = sceGxmProgramFindParameterByName(s->code.code, name.c_str())) s->inputs.push_back({p, offset / sizeof(float), floats});
+    };
+    input("c", offsetof(ShapeUniforms, c), 96 * 4);
+    for (size_t i = 0; i < 12; i++) input("f" + std::to_string(i), offsetof(ShapeUniforms, f) + 16 * i, 4);
+    input("view", offsetof(ShapeUniforms, view), 4), input("range", offsetof(ShapeUniforms, range), 4), input("bounds", offsetof(ShapeUniforms, bounds), 4);
+    return s.release();
+}
+
+Program *program(const std::string &source, const Output &output, Shape *shape) {
+    std::lock_guard lk(gpu_lock);
+    static std::map<std::string, gxm::Program> compiled;
+    auto [it, fresh] = compiled.try_emplace(source);
+    if (fresh) it->second = gxm::program("combiner", source.c_str(), false);
+    if (!it->second) return nullptr;
+    SceGxmBlendInfo blend = blend_info(output);
+    auto *p = new Program;
+    if (!(p->fragment = gxm::fragment_program(it->second, shape ? shape->code : vertex, &blend))) {
+        delete p;
+        return nullptr;
+    }
+    const SceGxmProgram *code = it->second.code;
+    for (int u = 0; u < 3; u++) {
+        const char name[5] = {'t', 'e', 'x', char('0' + u), 0};
+        if (auto *t = sceGxmProgramFindParameterByName(code, name)) p->unit[u] = int(sceGxmProgramParameterGetResourceIndex(t));
+    }
+    if (auto *t = sceGxmProgramFindParameterByName(code, "luts")) p->unit[3] = int(sceGxmProgramParameterGetResourceIndex(t));
+    for (int n = 0; n < UNIFORMS; n++)
+        if (auto *u = sceGxmProgramFindParameterByName(code, uniform_name(n).c_str())) p->inputs.push_back({u, size_t(4 * n)});
+    return p;
+}
+
+void begin(Image *target, Depth *depth, const float *clear, uint8_t clear_stencil) {
+    gpu_lock.lock();
+    drawing = target, target->scene = scene;
+    drawing_depth = depth;
+    if (depth) {
+        depth->scene = scene;
+        sceGxmDepthStencilSurfaceSetForceLoadMode(&depth->surface, clear ? SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_DISABLED : SCE_GXM_DEPTH_STENCIL_FORCE_LOAD_ENABLED);
+        if (clear) sceGxmDepthStencilSurfaceSetBackgroundDepth(&depth->surface, *clear), sceGxmDepthStencilSurfaceSetBackgroundStencil(&depth->surface, clear_stencil);
+    }
+    gxm::begin(target->target, depth ? &depth->surface : nullptr);
+    set_up();
+}
+
+void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms, const Vertex *v, uint32_t count, DepthTest test,
+          Cull cull) {
+    set_depth_test(test), set_cull(cull);
+    while (count) {
+        if (ring_at + 3 * sizeof *v > RING) restart(), set_depth_test(test), set_cull(cull);
+        uint32_t n = std::min({count, uint32_t((RING - ring_at) / sizeof *v) / 3 * 3, MAX_INDEX});
+        std::memcpy(ring + ring_at, v, n * sizeof *v);
+        draw_now(p, samplers, uniforms, reinterpret_cast<Vertex *>(ring + ring_at), n);
+        ring_at += n * uint32_t(sizeof *v), v += n, count -= n;
+    }
+}
+
+void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms, Shape *s, const ShapeUniforms &shape_uniforms, const ShapeInput &in,
+          DepthTest test, Cull cull) {
+    uint32_t bytes = (in.count * 2 + 15) & ~15u;
+    for (int i = 0; i < s->streams; i++) bytes += (in.vertices * uint32_t((s->strides[i] + 3) & ~3) + 15) & ~15u;
+    if (bytes > RING) return;
+    if (((ring_at + 15) & ~15u) + bytes > RING) restart();
+    ring_at = (ring_at + 15) & ~15u;
+    set_depth_test(test), set_cull(cull);
+    SceGxmContext *c = gxm::context();
+    sceGxmSetVertexProgram(c, s->program);
+    set_fragment(p, samplers, uniforms);
+    void *buffer = nullptr;
+    if (!s->inputs.empty() && sceGxmReserveVertexDefaultUniformBuffer(c, &buffer) >= 0)
+        for (auto &i : s->inputs) sceGxmSetUniformDataF(buffer, i.parameter, 0, i.floats, reinterpret_cast<const float *>(&shape_uniforms) + i.offset);
+    for (int i = 0; i < s->streams; i++) {
+        uint32_t stride = s->strides[i], padded = (stride + 3) & ~3u;
+        uint8_t *to = ring + ring_at;
+        if (stride == padded) std::memcpy(to, in.streams[i], size_t(in.vertices) * stride);
+        else
+            for (uint32_t v = 0; v < in.vertices; v++) std::memcpy(to + v * padded, in.streams[i] + v * stride, stride);
+        sceGxmSetVertexStream(c, unsigned(i), to);
+        ring_at += (in.vertices * padded + 15) & ~15u;
+    }
+    std::memcpy(ring + ring_at, in.indices, in.count * 2);
+    sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, ring + ring_at, in.count);
+    ring_at += (in.count * 2 + 15) & ~15u;
+}
+
+void end() {
+    gxm::end();
+    scene++;
+    drawing = nullptr, drawing_depth = nullptr;
+    gpu_lock.unlock();
+}
+
+} // namespace backend
+
+// ---- the console's screen ----
+
+namespace screen {
+void show(const Picture *pictures, int count) {
+    using namespace backend;
+    static Program *copy = program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0 : TEXUNIT0) : COLOR {\n"
+                                   "    return float4(tex2D(tex0, at0.xy).rgb, 1.0f);\n}\n", {});
+    static Program *black = program("float4 main() : COLOR { return float4(0.0f, 0.0f, 0.0f, 1.0f); }\n", {});
+    constexpr int SLOTS = 8, EACH = 6 * 3; // no waiting for the GPU here: some frames' vertices are in use
+    static auto *vertices = static_cast<Vertex *>(gxm::alloc(gxm::Memory::Main, SLOTS * EACH * sizeof(Vertex)));
+    static int slot = 0;
+    if (!copy || !black || !vertices) return;
+    {
+        std::lock_guard lk(gpu_lock);
+        if (!gxm::begin_frame()) return;
+        set_up();
+        Vertex *to = vertices + slot * EACH;
+        slot = (slot + 1) % SLOTS;
+        auto quad = [&](Program *p, const Sampler *s, float x, float y, float w, float h) {
+            Vertex v[6] = {};
+            for (int i = 0; i < 6; i++) {
+                int corner = "012213"[i] - '0';
+                bool right = corner & 1, bottom = corner & 2;
+                v[i].position[0] = 2 * (x + (right ? w : 0)) / gxm::WIDTH - 1, v[i].position[1] = 1 - 2 * (y + (bottom ? h : 0)) / gxm::HEIGHT;
+                v[i].position[2] = 0.5f, v[i].position[3] = 1;
+                v[i].tex0[0] = right, v[i].tex0[1] = bottom, v[i].tex0[2] = 1;
+            }
+            std::memcpy(to, v, sizeof v);
+            draw_now(p, s, Uniforms{}, to, 6);
+            to += 6;
+        };
+        quad(black, nullptr, 0, 0, gxm::WIDTH, gxm::HEIGHT);
+        for (int i = 0; i < count && i < 2; i++) {
+            Sampler s[SAMPLERS];
+            s[0] = {pictures[i].image, true, CLAMP, CLAMP};
+            quad(copy, s, float(pictures[i].x), float(pictures[i].y), float(pictures[i].width), float(pictures[i].height));
+        }
+        gxm::end_frame_scene();
+        scene++;
+    }
+    gxm::show_frame();
+}
+} // namespace screen

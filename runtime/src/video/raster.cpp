@@ -27,6 +27,18 @@
 #include <vector>
 
 namespace pica {
+#ifdef CLOCKWORK_SHARED_DRAWS
+// The Vita's GPU renderer (vita/src/gxm/renderer.h) leaves some draws to this rasterizer, or has it do
+// all of them too, to compare
+namespace gpu {
+bool takes_draw();
+bool verifying();
+} // namespace gpu
+void flush_software_draws();
+static bool on_gpu = false, on_cpu = true; // who does the current draw
+bool gpu_has_draw() { return on_gpu; }
+void gpu_drew_shape() { on_gpu = false; } // from the vertices on: it needs no triangles
+#endif
 namespace {
 
 constexpr uint32_t TEV_STAGE[6] = {0x0C0, 0x0C8, 0x0D0, 0x0D8, 0x0F0, 0x0F8};
@@ -624,7 +636,14 @@ void latch_tev() {
 } // namespace
 
 void begin_draw() {
+#ifdef CLOCKWORK_SHARED_DRAWS
+    on_gpu = gpu::active() && gpu::takes_draw();
+    on_cpu = !on_gpu || gpu::verifying();
+    if (on_gpu) gpu::begin_draw();
+    if (!on_cpu) return;
+#else
     if (gpu::active()) return gpu::begin_draw();
+#endif
     cur.skip = true;
     uint32_t dim = regs[FB_DIM];
     cur.width = dim & 0x7FF;
@@ -679,7 +698,12 @@ void begin_draw() {
 }
 
 void end_draw() {
+#ifdef CLOCKWORK_SHARED_DRAWS
+    if (on_gpu) gpu::end_draw();
+    if (!on_cpu) return;
+#else
     if (gpu::active()) return gpu::end_draw();
+#endif
     if (cur.skip || triangles.empty()) return;
     for (const Triangle &t : triangles) batch_pixels += int64_t(t.maxx - t.minx + 1) * (t.maxy - t.miny + 1);
     batch.push_back({cur, std::move(triangles)});
@@ -687,7 +711,15 @@ void end_draw() {
 }
 
 void flush_draws() {
+#ifdef CLOCKWORK_SHARED_DRAWS
+    if (gpu::active()) gpu::flush();
+    flush_software_draws();
+}
+
+void flush_software_draws() {
+#else
     if (gpu::active()) return gpu::flush();
+#endif
     if (batch.empty()) return;
     static const bool stats = std::getenv("YW2_FPS") != nullptr;
     static int flushes = 0;
@@ -710,7 +742,12 @@ void flush_draws() {
 }
 
 void draw_triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+#ifdef CLOCKWORK_SHARED_DRAWS
+    if (on_gpu) gpu::triangle(v0, v1, v2);
+    if (!on_cpu) return;
+#else
     if (gpu::active()) return gpu::triangle(v0, v1, v2);
+#endif
     if (cur.skip) return;
     Vertex buf_a[16], buf_b[16];
     Vertex *in = buf_a, *out = buf_b;

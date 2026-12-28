@@ -2,7 +2,12 @@
 #include <cstdio>
 
 // printf-style logging to stderr. Use LOG_TRACE for anything per-call that can be noisy.
+#ifdef __vita__
+void log_line(const char *fmt, ...) __attribute__((format(printf, 1, 2))); // stdio isn't thread-safe there
+#define LOG(...) log_line(__VA_ARGS__)
+#else
 #define LOG(...) (std::fprintf(stderr, __VA_ARGS__), std::fputc('\n', stderr))
+#endif
 
 namespace log_cfg {
 // set from RECOMP_TRACE (comma-separated: svc, ipc, gpu, dsp)

@@ -1,0 +1,56 @@
+#pragma once
+// The Vita's renderer behind runtime/src/video/gpu/gpu.h: textures, colors, lighting, fog, transparency
+// and depth. The software rasterizer keeps what is left (stencil and a few rarities), and the two share
+// a render target by copying it to and from the game's memory when they take turns.
+#include "backend.h"
+
+#include <atomic>
+#include <cstdint>
+
+namespace pica::gpu {
+
+enum class Mode { Off, On, Verify }; // Verify: both draw everything, and the results are compared
+bool start(Mode mode);               // once, before the game runs
+void compare_from_now_on();          // to Verify, while it runs; from any thread
+
+// for raster.cpp, before each draw: whether it is this renderer's
+bool takes_draw();
+bool verifying();
+
+// for gsp.cpp. The game has written to this memory and flushed the processor's cache, as it must for the
+// 3DS's GPU to see it: textures there are compared with their last contents, the others are trusted
+void flushed(uint32_t address, uint32_t size);
+// whether a fill of the game's memory can wait until something needs it there
+bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control);
+
+// a screen's picture has changed; called by present_lcd (set by the frontend)
+extern void (*show_picture)(int screen, backend::Image *image);
+
+// draws at random with both renderers, in the game's video memory (before the game starts), and
+// compares. False where they disagree more than rounding explains
+struct Check {
+    bool flat = false;  // textures, colors, transparency
+    bool solid = false; // with lighting, depth or fog
+    bool shapes = false; // the vertex programs
+};
+Check self_check(int draws);
+void leave_3d(); // draws with lighting, depth or fog go to the software rasterizer from now on
+void leave_shapes(); // the processor runs the vertex programs from now on
+
+struct Report { // since the last call
+    int shapes = 0, foggy = 0; // of the GPU's draws, those whose vertices it did too; with fog
+    int gpu_draws = 0, cpu_draws = 0, loads = 0, readbacks = 0, textures = 0, scenes = 0;
+    int checked_kb = 0, unannounced = 0; // textures read again; found changed without having been flushed
+    int fills = 0, filled = 0;           // put off; done in the end
+    long long hash_us = 0, texture_us = 0, copy_us = 0, wait_us = 0;
+    uint32_t reasons = 0; // why draws were left to the software rasterizer (bits, see renderer.cpp)
+    long long compared = 0, different = 0; // pixels, in Verify
+    int worst = 0;
+};
+Report take_report(bool by_check = false); // empty while self_check() counts, but for itself
+extern std::atomic<bool> checking;
+// Where the camera was at the last draw with fog. Yo-kai Watch 2 keeps it in the vertex programs' constant 7
+extern std::atomic<float> eye[3];
+const char *reason_name(int bit);
+
+} // namespace pica::gpu

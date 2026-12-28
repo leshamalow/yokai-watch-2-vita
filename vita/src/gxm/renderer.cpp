@@ -1,0 +1,1122 @@
+#include "renderer.h"
+
+#include "combiner.h"
+#include "shapes.h"
+#include "textures.h"
+
+#include "log.h"
+#include "memory.h"
+#include "perf_vita.h"
+#include "video/gpu/gpu.h"
+#include "video/internal.h"
+#include "video/pica.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <tuple>
+#include <vector>
+
+namespace pica {
+void set_frame_interpolation(bool) {}
+bool toggle_texture_dump() { return false; }
+void flush_software_draws(); // raster.cpp
+extern uint32_t vs_version, vs_length; // pica.cpp
+} // namespace pica
+
+namespace pica::gpu {
+Costs costs;
+void (*show_picture)(int, backend::Image *) = nullptr;
+
+namespace {
+using backend::Image;
+
+Mode mode = Mode::Off;
+Report report;
+int passes = 0, batches = 0;
+
+int64_t now_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+struct Timer { // adds the time until its end to a counter
+    long long &to;
+    int64_t from = now_us();
+    ~Timer() { to += now_us() - from; }
+};
+
+// ---- render targets ----
+
+// A render target of the game, on the GPU. Its rows are in the order of the game's memory
+struct Surface {
+    uint32_t address, width, height, format; // physical address, color format
+    Image *image;
+    bool stale = true;  // the game's memory is newer
+    bool drawn = false; // the GPU's picture is newer
+    bool cleared = false; // wholly filled with `color`, which the GPU's picture lacks yet
+    uint32_t color = 0;
+    uint32_t used = 0;
+
+    uint32_t bytes() const { return width * height * fb_bpp(format); }
+    bool overlaps(uint32_t p, uint32_t size) const { return p < address + bytes() && address < p + size; }
+};
+std::vector<std::unique_ptr<Surface>> surfaces;
+std::vector<uint32_t> rows; // for copies to and from the GPU's memory
+// the same for a depth buffer
+struct DepthBuffer {
+    uint32_t address, width, height, format;
+    backend::Depth *buffer;
+    bool stale = true, drawn = false, cleared = false;
+    float clear = 1;
+    uint8_t clear_stencil = 0;
+    uint32_t used = 0;
+
+    uint32_t bpp() const { return format == 0 ? 2 : format == 3 ? 4 : 3; }
+    uint32_t bytes() const { return width * height * bpp(); }
+    bool overlaps(uint32_t p, uint32_t size) const { return p < address + bytes() && address < p + size; }
+};
+std::vector<std::unique_ptr<DepthBuffer>> depths;
+Surface *open = nullptr;            // drawn to in the current scene
+DepthBuffer *open_depth = nullptr;  // and its depth buffer, if any
+uint32_t list = 0;       // command lists so far
+
+bool has_alpha(uint32_t format) { return format != FB_RGB8 && format != FB_RGB565; }
+
+// The game's addresses, not to be given a physical one: video memory's (0x18000000) falls among them
+uint32_t physical(uint32_t address) {
+    if (address >= mem::VRAM_BASE && address < mem::VRAM_BASE + mem::VRAM_SIZE) return address - mem::VRAM_BASE + 0x18000000;
+    if (address >= mem::LINEAR_BASE && address < mem::LINEAR_BASE + 0x08000000) return address - mem::LINEAR_BASE + 0x20000000;
+    return address;
+}
+
+void read_range(uint32_t p, uint32_t size); // before the processor reads physical memory
+
+void end_scene() {
+    if (!open) return;
+    Timer t{report.wait_us};
+    backend::end();
+    open = nullptr, open_depth = nullptr;
+}
+
+// ---- textures ----
+
+struct Cached {
+    Image *image;
+    backend::Kind kind;
+    uint32_t bytes;
+    std::vector<uint32_t> hashes; // of its memory, one for each PIECE
+    uint32_t checked, used;       // checked: the list its memory was last compared in
+    uint32_t next = 0;            // the piece to look at again
+    bool written = false;         // since then, as far as is known
+};
+std::map<std::array<uint32_t, 4>, Cached> textures; // by address, width, height and format
+
+constexpr uint32_t PIECE = 64 * 1024;
+uint32_t rechecked = 0; // bytes read in this list for textures that nothing says have changed
+
+void texture_memory_written(uint32_t p, uint32_t size) {
+    for (auto &[key, c] : textures)
+        if (p < key[0] + c.bytes && key[0] < p + size) c.written = true;
+}
+
+// ---- fills that wait ----
+
+// Every frame starts with filling its color and depth buffers, here in the game's memory: megabytes that
+// only the software rasterizer or the game itself would read. So they are noted, and done when needed
+struct Fill {
+    uint32_t p, size, value, width; // physical; bytes a pixel
+};
+std::vector<Fill> fills;
+std::vector<uint32_t> depth_buffers; // seen so far
+
+void do_fill(const Fill &f, uint32_t from, uint32_t to) { // physical, whole pixels
+    if (from >= to) return;
+    uint8_t *m = phys(from, to - from);
+    if (!m) return;
+    report.filled++;
+    if (f.width == 4) std::fill_n(reinterpret_cast<uint32_t *>(m), (to - from) / 4, f.value);
+    else if (f.width == 2) std::fill_n(reinterpret_cast<uint16_t *>(m), (to - from) / 2, uint16_t(f.value));
+    else
+        for (uint32_t i = 0; i + 3 <= to - from; i += 3) m[i] = uint8_t(f.value), m[i + 1] = uint8_t(f.value >> 8), m[i + 2] = uint8_t(f.value >> 16);
+}
+
+// the memory is about to be read, or written in part
+void settle_fills(uint32_t p, uint32_t size) {
+    for (size_t i = 0; i < fills.size();) {
+        Fill f = fills[i];
+        if (f.p >= p + size || p >= f.p + f.size) {
+            i++;
+            continue;
+        }
+        fills.erase(fills.begin() + long(i));
+        do_fill(f, f.p, f.p + f.size);
+    }
+}
+
+// the memory has been written since: only what is around it is still to be filled
+void fill_around(uint32_t p, uint32_t size) {
+    for (size_t i = 0; i < fills.size();) {
+        Fill f = fills[i];
+        if (f.p >= p + size || p >= f.p + f.size) {
+            i++;
+            continue;
+        }
+        fills.erase(fills.begin() + long(i));
+        auto whole = [&](uint32_t at) { return f.p + (at - f.p) / f.width * f.width; };
+        if (p > f.p) do_fill(f, f.p, whole(p));
+        if (p + size < f.p + f.size) do_fill(f, whole(p + size + f.width - 1), f.p + f.size);
+    }
+}
+
+// room for a new image: drops what hasn't been used for longest
+bool make_room() {
+    end_scene();
+    auto oldest = textures.end();
+    for (auto it = textures.begin(); it != textures.end(); ++it)
+        if (it->second.used != list && (oldest == textures.end() || it->second.used < oldest->second.used)) oldest = it;
+    if (oldest != textures.end()) {
+        backend::destroy(oldest->second.image);
+        textures.erase(oldest);
+        return true;
+    }
+    for (auto it = surfaces.begin(); it != surfaces.end(); ++it)
+        if (!(*it)->drawn && (*it)->used + 200 < list) {
+            backend::destroy((*it)->image);
+            surfaces.erase(it);
+            return true;
+        }
+    for (auto it = depths.begin(); it != depths.end(); ++it)
+        if (!(*it)->drawn && (*it)->used + 200 < list) {
+            backend::destroy((*it)->buffer);
+            depths.erase(it);
+            return true;
+        }
+    return false;
+}
+
+Image *create(backend::Kind kind, uint32_t w, uint32_t h) {
+    for (;;) {
+        if (Image *i = backend::create(kind, int(w), int(h))) return i;
+        if (!make_room()) return nullptr;
+    }
+}
+
+// whether a texture shows a render target, and in the same format
+bool same_format(uint32_t texture, uint32_t target) {
+    static constexpr uint32_t TARGET[5] = {FB_RGBA8, FB_RGB8, FB_RGB5A1, FB_RGB565, FB_RGBA4};
+    return texture < 5 && TARGET[texture] == target;
+}
+
+Image *texture_for(const Texture &t) {
+    for (auto &s : surfaces)
+        if (s->drawn && s->address == t.addr && s->width == t.width && s->height == t.height && same_format(t.format, s->format)) {
+            if (open == s.get()) end_scene();
+            s->used = list;
+            return s->image;
+        }
+    backend::Kind kind = !power_of_two(t.width, t.height)     ? backend::Kind::Target
+                         : t.format == 12 && backend::etc1() ? backend::Kind::Etc1
+                                                             : backend::Kind::Texture;
+    auto it = textures.find({t.addr, t.width, t.height, t.format});
+    if (it != textures.end()) {
+        // Trusted until its memory is written to. But not forever: a piece of one is read again in each list,
+        // and all of it in some 240, in case a write went unnoticed
+        Cached &c = it->second;
+        bool good = c.checked == list;
+        if (!good && !c.written && mode != Mode::Verify) {
+            good = rechecked || list - c.checked < 240 / c.hashes.size();
+            if (!good) {
+                uint32_t at = c.next * PIECE, size = std::min(PIECE, t.bytes - at);
+                read_range(t.addr + at, size);
+                Timer time{report.hash_us};
+                rechecked += size, report.checked_kb += int(size / 1024);
+                good = hash_bytes(t.data + at, size) == c.hashes[c.next];
+                if (good) c.checked = list, c.next = (c.next + 1) % uint32_t(c.hashes.size());
+            }
+        }
+        if (good) {
+            c.used = list;
+            return c.image;
+        }
+    }
+    read_range(t.addr, t.bytes); // elsewhere in something the GPU drew
+    report.checked_kb += int(t.bytes / 1024);
+    std::vector<uint32_t> hashes;
+    {
+        Timer time{report.hash_us};
+        for (uint32_t at = 0; at < t.bytes; at += PIECE) hashes.push_back(hash_bytes(t.data + at, std::min(PIECE, t.bytes - at)));
+    }
+    if (it != textures.end()) {
+        bool same = it->second.hashes == hashes, busy = it->second.used == list;
+        if (!same && !it->second.written && it->second.checked) report.unannounced++;
+        it->second.checked = it->second.used = list, it->second.hashes = std::move(hashes), it->second.written = false;
+        if (same) return it->second.image;
+        if (busy) end_scene();
+    } else {
+        Image *image = create(kind, t.width, t.height);
+        if (!image) return nullptr;
+        it = textures.emplace(std::array<uint32_t, 4>{t.addr, t.width, t.height, t.format}, Cached{image, kind, t.bytes, std::move(hashes), list, list}).first;
+    }
+    int stride;
+    uint32_t *to;
+    {
+        Timer wait{report.wait_us}; // for what still draws with the previous contents
+        to = backend::pixels(it->second.image, &stride);
+    }
+    Timer time{report.texture_us};
+    if (kind == backend::Kind::Etc1) etc1_to_gpu(t, to);
+    else if (kind == backend::Kind::Texture) texture_to_gpu(t, to);
+    else texture_to_rows(t, to, uint32_t(stride));
+    backend::written(it->second.image);
+    report.textures++, costs.textures++;
+    return it->second.image;
+}
+
+// ---- sharing with the game's memory ----
+
+Surface *surface_for(uint32_t address, uint32_t w, uint32_t h, uint32_t format) {
+    for (auto &s : surfaces)
+        if (s->address == address && s->width == w && s->height == h && s->format == format) return s.get();
+    Image *image = create(backend::Kind::Target, w, h);
+    if (!image) return nullptr;
+    surfaces.push_back(std::make_unique<Surface>(Surface{address, w, h, format, image}));
+    return surfaces.back().get();
+}
+
+void load(Surface &s) {
+    Timer t{report.copy_us};
+    settle_fills(s.address, s.bytes());
+    int stride;
+    uint32_t *to = backend::pixels(s.image, &stride);
+    if (const uint8_t *guest = phys(s.address, s.bytes())) tiles_to_rows(s.format, guest, s.width, s.height, to, uint32_t(stride));
+    backend::written(s.image);
+    report.loads++;
+}
+
+
+void compare(Surface &s, const char *when) { // Verify: the game's memory has the software rasterizer's picture
+    const uint8_t *guest = phys(s.address, s.bytes());
+    if (!guest) return;
+    static std::vector<uint32_t> want;
+    rows.resize(s.width * s.height), want.resize(rows.size());
+    backend::read(s.image, rows.data());
+    tiles_to_rows(s.format, guest, s.width, s.height, want.data(), s.width);
+    long long bad = 0;
+    int worst = 0, sum = 0;
+    for (size_t i = 0; i < rows.size(); i++) {
+        int d = 0;
+        for (int c = 0; c < 24; c += 8) d = std::max(d, std::abs(int(rows[i] >> c & 255) - int(want[i] >> c & 255)));
+        worst = std::max(worst, d), bad += d > 12, sum += d;
+    }
+    report.compared += (long long)rows.size(), report.different += bad, report.worst = std::max(report.worst, worst);
+    static int said = 0;
+    if (bad * 100 > (long long)rows.size() && said++ < 40)
+        LOG("verify: %s %08x %ux%u: %.1f%% of pixels differ, worst by %d", when, s.address, s.width, s.height,
+            100.0 * double(bad) / double(rows.size()), worst);
+}
+
+void read_back(Surface &s) {
+    if (open == &s) end_scene();
+    if (mode == Mode::Verify) return compare(s, "read back"), void(s.drawn = false), void(s.stale = true);
+    Timer t{report.copy_us};
+    rows.resize(s.width * s.height);
+    backend::read(s.image, rows.data());
+    if (uint8_t *guest = phys(s.address, s.bytes())) rows_to_tiles(s.format, rows.data(), s.width, s.width, s.height, guest);
+    s.drawn = false;
+    fill_around(s.address, s.bytes()), texture_memory_written(s.address, s.bytes());
+    report.readbacks++;
+}
+
+DepthBuffer *depth_for(uint32_t address, uint32_t w, uint32_t h, uint32_t format) {
+    for (auto &d : depths)
+        if (d->address == address && d->width == w && d->height == h && d->format == format) return d.get();
+    for (;;) {
+        if (backend::Depth *b = backend::create_depth(int(w), int(h))) {
+            depths.push_back(std::make_unique<DepthBuffer>(DepthBuffer{address, w, h, format, b}));
+            return depths.back().get();
+        }
+        if (!make_room()) return nullptr;
+    }
+}
+
+// 24 bits of depth, and stencil above, by rows; the game's are in tiles, of 16, 24 or 24 + 8 bits
+void load(DepthBuffer &d) {
+    Timer t{report.copy_us};
+    settle_fills(d.address, d.bytes());
+    rows.assign(d.width * d.height, 0);
+    if (const uint8_t *g = phys(d.address, d.bytes()))
+        for (uint32_t y = 0; y < d.height; y++)
+            for (uint32_t x = 0; x < d.width; x++) {
+                const uint8_t *p = g + tiled_index(x, y, d.width) * d.bpp();
+                uint32_t v = uint32_t(p[0]) | uint32_t(p[1]) << 8;
+                rows[y * d.width + x] = d.format == 0 ? v << 8 | v >> 8 : v | uint32_t(p[2]) << 16 | (d.format == 3 ? uint32_t(p[3]) << 24 : 0);
+            }
+    backend::write(d.buffer, rows.data());
+    report.loads++;
+}
+
+void read_back(DepthBuffer &d) {
+    if (open_depth == &d) end_scene();
+    d.drawn = false;
+    if (mode == Mode::Verify) return void(d.stale = true); // the software rasterizer's is there
+    Timer t{report.copy_us};
+    rows.resize(d.width * d.height);
+    backend::read(d.buffer, rows.data());
+    if (uint8_t *g = phys(d.address, d.bytes()))
+        for (uint32_t y = 0; y < d.height; y++)
+            for (uint32_t x = 0; x < d.width; x++) {
+                uint8_t *p = g + tiled_index(x, y, d.width) * d.bpp();
+                uint32_t v = rows[y * d.width + x];
+                if (d.format == 0) v >>= 8;
+                p[0] = uint8_t(v), p[1] = uint8_t(v >> 8);
+                if (d.format) p[2] = uint8_t(v >> 16);
+                if (d.format == 3) p[3] = uint8_t(v >> 24);
+            }
+    fill_around(d.address, d.bytes()), texture_memory_written(d.address, d.bytes());
+    report.readbacks++;
+}
+
+void read_range(uint32_t p, uint32_t size) {
+    for (auto &s : surfaces)
+        if (s->drawn && s->overlaps(p, size)) read_back(*s);
+    for (auto &d : depths)
+        if (d->drawn && d->overlaps(p, size)) read_back(*d);
+    settle_fills(p, size);
+}
+
+// writes to the game's memory by other threads, applied by the one that draws
+std::mutex written_lock;
+std::vector<std::pair<uint32_t, uint32_t>> written_ranges, flushed_ranges;
+
+void apply_writes() {
+    static std::vector<std::pair<uint32_t, uint32_t>> ranges, flushes;
+    ranges.clear(), flushes.clear();
+    {
+        std::lock_guard lk(written_lock);
+        ranges.swap(written_ranges), flushes.swap(flushed_ranges);
+    }
+    for (auto [p, size] : flushes) texture_memory_written(p, size);
+    for (auto [p, size] : ranges) texture_memory_written(p, size), fill_around(p, size);
+    for (auto [p, size] : ranges)
+        for (auto &s : surfaces)
+            if (s->overlaps(p, size)) {
+                if (open == s.get()) end_scene();
+                s->stale = true, s->drawn = s->cleared = false;
+            }
+    for (auto [p, size] : ranges)
+        for (auto &d : depths)
+            if (d->overlaps(p, size)) {
+                if (open_depth == d.get()) end_scene();
+                d->stale = true, d->drawn = d->cleared = false;
+            }
+}
+
+// ---- lookup tables ----
+
+// The game keeps rewriting the PICA's 24 tables for lighting, and one for fog, often with the same few contents. Each content is a row of
+// one picture, so a draw only needs to know which rows are its own
+constexpr int ROWS = 256;
+struct Row {
+    uint32_t hash, list;
+};
+std::vector<Row> table_rows;
+Image *tables = nullptr;
+
+uint16_t half_float(float f) {
+    uint32_t b;
+    std::memcpy(&b, &f, 4);
+    int e = int(b >> 23 & 0xFF) - 112;
+    uint32_t sign = b >> 16 & 0x8000, m = b & 0x7FFFFF;
+    if (e <= 0) return uint16_t(sign); // under 0.00006
+    return uint16_t(sign + (uint32_t(e) << 10) + ((m + 0x1000) >> 13));
+}
+
+float row_of(int table) {
+    static uint32_t version[25], row[25], content[25];
+    static bool known[25];
+    bool fog = table == 24; // 128 entries, in a format of its own, and nothing counts its changes
+    if (fog || !known[table] || version[table] != lighting_lut_version || table_rows[row[table]].hash != content[table]) { // or the row was taken
+        const uint32_t *t = fog ? fog_lut : lighting_lut[table];
+        uint32_t hash = hash_bytes(reinterpret_cast<const uint8_t *>(t), fog ? 512 : 1024), r = 0;
+        while (r < table_rows.size() && table_rows[r].hash != hash) r++;
+        if (r == table_rows.size()) {
+            int stride;
+            uint32_t *to;
+            if (r == ROWS) { // the one unused for longest
+                for (uint32_t i = r = 0; i < ROWS; i++)
+                    if (table_rows[i].list < table_rows[r].list) r = i;
+                end_scene();
+                to = backend::pixels(tables, &stride);
+            } else {
+                table_rows.push_back({});
+                to = backend::unused_pixels(tables, &stride);
+            }
+            for (int i = 0; fog && i < 128; i++)
+                to[int(r) * stride + i] = half_float(float(t[i] >> 13 & 0x7FF) / 2047.0f) | uint32_t(half_float(float(int32_t(t[i] << 19) >> 19) / 2047.0f)) << 16;
+            for (int i = 0; !fog && i < 256; i++) {
+                float step = float(t[i] >> 12 & 0x7FF) / 2047.0f;
+                to[int(r) * stride + i] = half_float(float(t[i] & 0xFFF) / 4095.0f) | uint32_t(half_float(t[i] >> 23 & 1 ? -step : step)) << 16;
+            }
+            backend::written(tables);
+            table_rows[r].hash = hash;
+        }
+        known[table] = true, version[table] = lighting_lut_version, row[table] = r, content[table] = hash;
+    }
+    table_rows[row[table]].list = list;
+    return (float(row[table]) + 0.5f) / float(ROWS);
+}
+
+// ---- the current draw ----
+
+struct Current {
+    bool skip = true;
+    Surface *surface = nullptr;
+    backend::Program *program = nullptr;
+    Combiner combiner;
+    backend::Output output;
+    DepthBuffer *depth = nullptr;
+    backend::DepthTest test;
+    backend::Sampler samplers[backend::SAMPLERS];
+    backend::Uniforms uniforms{};
+    float depth_scale, depth_offset;
+    float ax, bx, ay, by; // viewport: clip space to the target's
+    float left, right, bottom, top; // what may be drawn to, in the target's clip space
+    uint32_t cull;
+} cur;
+std::vector<backend::Vertex> vertices;
+void note_depth(uint32_t p);
+
+enum Reason { SOLID, W_BUFFER, STENCIL, LOGIC, BLEND, SCISSOR, TEXTURE, TARGET, PROGRAM, MEMORY, REASONS };
+const char *const REASON_NAMES[REASONS] = {"3D, which failed its check", "w-buffer", "stencil", "logic operation", "blending with a constant",
+                                           "scissor",  "texture", "target", "program", "memory"};
+
+struct Buffers {
+    uint32_t color, depth, w, h, format, depth_bytes;
+};
+Buffers latch_buffers() {
+    Buffers b{};
+    uint32_t dim = regs[FB_DIM], depth_format = regs[DEPTH_FORMAT] & 3;
+    b.color = (regs[COLOR_ADDR] & 0x0FFFFFFF) << 3, b.depth = (regs[DEPTH_ADDR] & 0x0FFFFFFF) << 3;
+    b.w = dim & 0x7FF, b.h = ((dim >> 12) & 0x3FF) + 1;
+    b.format = (regs[COLOR_FORMAT] >> 16) & 7;
+    b.depth_bytes = b.w * b.h * (depth_format == 0 ? 2 : depth_format == 3 ? 4 : 3);
+    return b;
+}
+
+bool blend_supported(uint32_t f) {
+    for (int shift : {16, 20, 24, 28}) {
+        uint32_t factor = f >> shift & 15;
+        if (factor >= 10 && factor != 14) return false; // the blend color, which this GPU doesn't have
+    }
+    return (f & 7) <= 4 && (f >> 8 & 7) <= 4;
+}
+
+std::map<std::tuple<Combiner, backend::Output, backend::Shape *>, backend::Program *> programs;
+
+backend::Program *program_for(const Combiner &c, const backend::Output &o, backend::Shape *shape = nullptr) {
+    auto [it, fresh] = programs.try_emplace({c, o, shape}, nullptr);
+    if (fresh) {
+        int64_t t = now_us();
+        it->second = backend::program(fragment_source(c, backend::HLSL), o, shape);
+        costs.pipelines++, costs.pipeline_ns += (now_us() - t) * 1000;
+        if (!it->second) LOG("gpu: this program can't be made, its draws stay with the processor:\n%s", fragment_source(c, backend::HLSL).c_str());
+    }
+    return it->second;
+}
+
+bool no_3d = false;
+int refuse(Reason r) {
+    report.reasons |= 1u << r;
+    return r;
+}
+
+// sets up `cur`, or says why this draw isn't for the GPU (-1: it is)
+int prepare() {
+    Buffers b = latch_buffers();
+    bool fog = (regs[TEV_BUFFER_CONFIG] & 7) == 5;
+    uint32_t dm = regs[DEPTH_COLOR_MASK];
+    bool depth_used = (regs[DEPTH_STENCIL_READ_ALLOW] || regs[DEPTH_STENCIL_WRITE_ALLOW]) && b.depth;
+    bool depth_write = (dm >> 12 & 1) && regs[DEPTH_STENCIL_WRITE_ALLOW];
+    backend::DepthTest test;
+    if (depth_used) test = {uint8_t(dm & 1 ? dm >> 4 & 7 : 1), depth_write};
+    bool uses_depth = test.compare != 1 || test.write;
+    if ((uses_depth || fog) && !(regs[DEPTHMAP_ENABLE] & 1)) return refuse(W_BUFFER);
+    if (depth_used && (regs[DEPTH_FORMAT] & 3) == 3 && (regs[STENCIL_TEST] & 1)) return refuse(STENCIL);
+    backend::Output out;
+    out.blend = regs[COLOR_OP] >> 8 & 1;
+    if (!out.blend && (regs[LOGIC_OP] & 0xF) != 3) return refuse(LOGIC);
+    if (out.blend && !blend_supported(regs[BLEND_FUNC])) return refuse(BLEND);
+    if ((regs[SCISSOR_MODE] & 3) == 1) return refuse(SCISSOR);
+    if (b.w < 8 || b.h < 8 || b.w > 1024 || b.h > 1024 || (b.w | b.h) & 7 || b.format > 4 || !regs[COLOR_WRITE_ALLOW] ||
+        !phys(b.color, b.w * b.h * fb_bpp(b.format)) || (uses_depth && ((regs[DEPTH_FORMAT] & 3) == 1 || !phys(b.depth, b.depth_bytes))))
+        return refuse(TARGET);
+
+    if (no_3d && (uses_depth || fog || !(regs[LIGHTING_OFF] & 1))) return refuse(SOLID);
+
+    flush_software_draws(); // what it still had to draw comes before this, and may be what this reads
+    Texture t[3];
+    uint32_t units = 0;
+    for (int u = 0; u < 3; u++)
+        if (t[u] = load_texture(u); t[u].data) units |= 1u << u;
+    Combiner c = latch_combiner(units);
+    for (uint32_t u = 0; u < 3; u++) {
+        if (!c.samples(int(u))) continue;
+        if (t[u].addr == b.color) return refuse(TEXTURE); // reads what it draws to
+    }
+    cur = Current{};
+    out.blend_func = out.blend ? regs[BLEND_FUNC] : 0;
+    out.mask = uint8_t(dm >> 8 & 15);
+    if (!has_alpha(b.format)) out.mask &= 7; // the target's alpha reads as 1
+    cur.program = program_for(c, out);
+    cur.combiner = c, cur.output = out;
+    if (!cur.program) return refuse(PROGRAM);
+    if (c.tables()) {
+        if (!tables) tables = create(backend::Kind::Table, 256, ROWS);
+        if (!tables) return refuse(MEMORY);
+        cur.samplers[3] = {tables, false, backend::CLAMP, backend::CLAMP};
+    }
+    latch_uniforms(c, &cur.uniforms, row_of);
+    for (int u = 0; u < 3; u++) {
+        if (!c.samples(u)) continue;
+        auto wrap = [](uint32_t m) { return (m & 3) == 2 || (m & 7) == 7 ? backend::REPEAT : (m & 7) == 3 ? backend::MIRROR : backend::CLAMP; };
+        cur.samplers[u] = {texture_for(t[u]), t[u].mag_linear, wrap(t[u].wrap_s), wrap(t[u].wrap_t)};
+        if (!cur.samplers[u].image) return refuse(MEMORY);
+    }
+    if (b.depth) note_depth(b.depth);
+    cur.surface = surface_for(b.color, b.w, b.h, b.format);
+    if (!cur.surface) return refuse(MEMORY);
+    if (uses_depth) {
+        cur.depth = depth_for(b.depth, b.w, b.h, regs[DEPTH_FORMAT] & 3);
+        if (!cur.depth) return refuse(MEMORY);
+        cur.depth->used = list, cur.test = test;
+    }
+    cur.depth_scale = f24(regs[DEPTH_SCALE]), cur.depth_offset = f24(regs[DEPTH_OFFSET]);
+
+    auto sext10 = [](uint32_t v) { return float(int32_t(v << 22) >> 22); };
+    float w = float(b.w), h = float(b.h), hw = f24(regs[VIEWPORT_WIDTH]), hh = f24(regs[VIEWPORT_HEIGHT]);
+    float vx = sext10(regs[VIEWPORT_XY] & 0x3FF), vy = sext10(regs[VIEWPORT_XY] >> 16 & 0x3FF);
+    cur.ax = 2 * hw / w, cur.bx = 2 * (hw + vx) / w - 1;
+    cur.ay = 2 * hh / h, cur.by = 2 * (hh + vy) / h - 1;
+    cur.left = cur.bottom = -1, cur.right = cur.top = 1;
+    if ((regs[SCISSOR_MODE] & 3) == 3) {
+        uint32_t lo = regs[SCISSOR_MIN], hi = regs[SCISSOR_MAX];
+        cur.left = std::max(-1.0f, 2 * float(lo & 0x3FF) / w - 1), cur.bottom = std::max(-1.0f, 2 * float(lo >> 16 & 0x3FF) / h - 1);
+        cur.right = std::min(1.0f, 2 * float((hi & 0x3FF) + 1) / w - 1), cur.top = std::min(1.0f, 2 * float((hi >> 16 & 0x3FF) + 1) / h - 1);
+    }
+    // the PICA cuts at its viewport's edges, when that is less than the target
+    if (float e = cur.bx - std::fabs(cur.ax); e > cur.left + 1e-5f) cur.left = e;
+    if (float e = cur.bx + std::fabs(cur.ax); e < cur.right - 1e-5f) cur.right = e;
+    if (float e = cur.by - std::fabs(cur.ay); e > cur.bottom + 1e-5f) cur.bottom = e;
+    if (float e = cur.by + std::fabs(cur.ay); e < cur.top - 1e-5f) cur.top = e;
+    cur.cull = regs[CULL_MODE] & 3;
+    cur.skip = !(cur.left < cur.right && cur.bottom < cur.top);
+    return -1;
+}
+
+void note_depth(uint32_t p) {
+    if (std::find(depth_buffers.begin(), depth_buffers.end(), p) == depth_buffers.end() && depth_buffers.size() < 32) depth_buffers.push_back(p);
+}
+
+// the software rasterizer is about to use the game's memory: gives back what the GPU has drawn
+void give_back() {
+    if (mode == Mode::Verify) flush_software_draws(); // for compare() to see them
+    Buffers b = latch_buffers();
+    end_scene();
+    if (b.w && b.format <= 4) {
+        uint32_t size = b.w * b.h * fb_bpp(b.format);
+        read_range(b.color, size);
+        for (auto &s : surfaces)
+            if (s->overlaps(b.color, size) || (b.depth && s->overlaps(b.depth, b.depth_bytes))) s->stale = true, s->cleared = false;
+        texture_memory_written(b.color, size);
+        if (b.depth) {
+            read_range(b.depth, b.depth_bytes), note_depth(b.depth);
+            for (auto &d : depths)
+                if (d->overlaps(b.depth, b.depth_bytes) || d->overlaps(b.color, size)) d->stale = true, d->cleared = false;
+        }
+    }
+    for (int u = 0; u < 3; u++)
+        if (Texture t = load_texture(u); t.data) read_range(t.addr, t.bytes);
+}
+
+// ---- triangles ----
+
+constexpr int PLANES = 7;
+float distance(const backend::Vertex &v, int plane) { // positions are the target's; z and w still the game's
+    const float *p = v.position;
+    switch (plane) {
+    case 0: return p[3] - 1e-5f; // in front of the eye
+    case 1: return p[0] - cur.left * p[3];
+    case 2: return cur.right * p[3] - p[0];
+    case 3: return p[1] - cur.bottom * p[3];
+    case 4: return cur.top * p[3] - p[1];
+    case 5: return -p[2];
+    default: return p[3] + p[2];
+    }
+}
+
+backend::Vertex between(const backend::Vertex &a, const backend::Vertex &b, float t) {
+    backend::Vertex r;
+    auto mix = [t](const auto &x, const auto &y, auto &to) {
+        for (size_t i = 0; i < std::size(to); i++) to[i] = x[i] + (y[i] - x[i]) * t;
+    };
+    mix(a.position, b.position, r.position), mix(a.color, b.color, r.color);
+    mix(a.tex0, b.tex0, r.tex0), mix(a.tex1, b.tex1, r.tex1), mix(a.tex2, b.tex2, r.tex2);
+    mix(a.quat, b.quat, r.quat), mix(a.view, b.view, r.view);
+    return r;
+}
+
+void emit(backend::Vertex v) {
+    // the PICA scales the depth, then keeps it between 0 and 1 where others would cut the triangle
+    float w = v.position[3], z = v.position[2] * cur.depth_scale + cur.depth_offset * w;
+    v.position[2] = std::clamp(z, 0.0f, w);
+    vertices.push_back(v);
+}
+
+// ---- LCD pictures ----
+
+struct Lcd {
+    Image *images[3] = {}; // in turn: one may be on its way to the screen
+    int next = 0, latest = -1;
+};
+std::map<uint32_t, Lcd> lcds; // by address
+std::mutex lcd_lock;
+
+} // namespace
+
+// ---- video/gpu/gpu.h ----
+
+bool init(SDL_GPUDevice *) { return false; }
+bool active() { return mode != Mode::Off; }
+bool verifying() { return mode == Mode::Verify; }
+int take_readback_count() { return 0; }
+void take_pass_counts(int *p, int *b) { *p = passes, *b = batches, passes = batches = 0; }
+
+bool start(Mode m) {
+    static bool ready = backend::init();
+    mode = ready ? m : Mode::Off;
+    return ready;
+}
+
+std::atomic<bool> checking{false};
+std::atomic<float> eye[3];
+Report take_report(bool by_check) {
+    if (checking && !by_check) return {};
+    Report r = report;
+    report = {};
+    return r;
+}
+const char *reason_name(int bit) { return bit < REASONS ? REASON_NAMES[bit] : nullptr; }
+
+void leave_3d() { no_3d = true; }
+
+static std::atomic<bool> compare_next{false};
+void compare_from_now_on() { compare_next = true; }
+
+void begin_list() {
+    apply_writes();
+    if (compare_next.exchange(false) && mode == Mode::On) { // the software rasterizer goes on from what the GPU has drawn
+        for (auto &s : surfaces)
+            if (s->drawn) read_back(*s);
+        for (auto &d : depths)
+            if (d->drawn) read_back(*d);
+        settle_fills(0, 0xF0000000);
+        mode = Mode::Verify;
+    }
+    list++, rechecked = 0;
+}
+
+bool takes_draw() {
+    apply_writes();
+    if (mode == Mode::Verify) { // the software rasterizer draws all of them
+        Buffers b = latch_buffers();
+        if (b.w && b.format <= 4) settle_fills(b.color, b.w * b.h * fb_bpp(b.format)), settle_fills(b.depth, b.depth_bytes);
+    }
+    if (prepare() < 0) {
+        report.gpu_draws++, report.foggy += cur.combiner.fog();
+        return true;
+    }
+    report.cpu_draws++;
+    give_back();
+    return false;
+}
+
+void begin_draw() { vertices.clear(); } // takes_draw() did the rest
+
+void triangle(const Vertex &v0, const Vertex &v1, const Vertex &v2) {
+    if (cur.skip) return;
+    const Vertex *from[3] = {&v0, &v1, &v2};
+    if (cur.cull == 1 || cur.cull == 2) {
+        float w0 = v0.a[POS + 3], w1 = v1.a[POS + 3], w2 = v2.a[POS + 3];
+        if (w0 > 0 && w1 > 0 && w2 > 0) { // clockwise ones are kept by mode 1, the others by mode 2
+            float x0 = v0.a[POS] / w0, y0 = v0.a[POS + 1] / w0;
+            float area = (v1.a[POS] / w1 - x0) * (v2.a[POS + 1] / w2 - y0) - (v1.a[POS + 1] / w1 - y0) * (v2.a[POS] / w2 - x0);
+            if (cur.cull == 1 ? area >= 0 : area <= 0) return;
+        }
+    }
+    backend::Vertex a[12], b[12], *in = a, *out = b;
+    for (int i = 0; i < 3; i++) {
+        const float *f = from[i]->a;
+        in[i] = {{f[POS] * cur.ax + f[POS + 3] * cur.bx, f[POS + 1] * cur.ay + f[POS + 3] * cur.by, f[POS + 2], f[POS + 3]},
+                 {f[COLOR], f[COLOR + 1], f[COLOR + 2], f[COLOR + 3]},
+                 {f[TEX0], f[TEX0 + 1], f[TEX0_W]},
+                 {f[TEX1], f[TEX1 + 1]},
+                 {f[TEX2], f[TEX2 + 1]},
+                 {f[QUAT], f[QUAT + 1], f[QUAT + 2], f[QUAT + 3]},
+                 {f[VIEW], f[VIEW + 1], f[VIEW + 2]}};
+    }
+    auto inside = [](const backend::Vertex &v) {
+        const float *p = v.position, w = p[3];
+        return w >= 1e-5f && p[0] >= cur.left * w && p[0] <= cur.right * w && p[1] >= cur.bottom * w && p[1] <= cur.top * w && p[2] <= 0 && p[2] >= -w;
+    };
+    if (inside(in[0]) && inside(in[1]) && inside(in[2])) return emit(in[0]), emit(in[1]), emit(in[2]);
+    int n = 3;
+    for (int plane = 0; plane < PLANES && n >= 3; plane++) {
+        float d[12];
+        bool cut = false;
+        for (int i = 0; i < n; i++) d[i] = distance(in[i], plane), cut |= !(d[i] >= 0);
+        if (!cut) continue;
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            if (d[i] >= 0) out[m++] = in[i];
+            if ((d[i] >= 0) != (d[j] >= 0)) out[m++] = between(in[i], in[j], d[i] / (d[i] - d[j]));
+        }
+        std::swap(in, out);
+        n = m;
+    }
+    for (int i = 1; i + 1 < n; i++) emit(in[0]), emit(in[i]), emit(in[i + 1]);
+}
+
+// makes the current draw's target and depth buffer those of the open scene
+static void open_scene() {
+    Surface &s = *cur.surface;
+    DepthBuffer *d = cur.depth;
+    if (open != &s || (d && open_depth != d)) {
+        end_scene();
+        if (s.stale && !s.cleared) load(s);
+        s.stale = false;
+        if (d && d->stale && !d->cleared) load(*d);
+        if (d) d->stale = false;
+        backend::begin(s.image, d ? d->buffer : nullptr, d && d->cleared ? &d->clear : nullptr, d ? d->clear_stencil : uint8_t(0));
+        if (d) d->cleared = false, d->drawn = true; // the fill is in the GPU's buffer only, from here
+        open = &s, open_depth = d, report.scenes++, passes++;
+        if (s.cleared) { // the fill it was waiting for
+            static backend::Program *plain = nullptr;
+            if (!plain) {
+                Combiner c;
+                c.stage[0] = c.stage[1] = 0; // the vertices' color
+                c.config = 1 | 1 << 12;
+                plain = backend::program(fragment_source(c, backend::HLSL), {});
+            }
+            backend::Vertex v[6] = {};
+            for (int i = 0; i < 6; i++) {
+                int corner = "012213"[i] - '0';
+                v[i].position[0] = corner & 1 ? 1.0f : -1.0f, v[i].position[1] = corner & 2 ? 1.0f : -1.0f;
+                v[i].position[2] = 0.5f, v[i].position[3] = 1;
+                for (int k = 0; k < 4; k++) v[i].color[k] = float(s.color >> (8 * k) & 255) / 255.0f;
+            }
+            if (plain) backend::draw(plain, cur.samplers, cur.uniforms, v, 6);
+            s.cleared = false;
+        }
+    }
+    s.drawn = true, s.used = list, batches++;
+}
+
+void end_draw() {
+    if (cur.skip || vertices.empty()) return;
+    open_scene();
+    backend::draw(cur.program, cur.samplers, cur.uniforms, vertices.data(), uint32_t(vertices.size()), cur.test);
+    vertices.clear();
+}
+
+// ---- vertices by the GPU ----
+
+static bool no_shapes = false;
+void leave_shapes() { no_shapes = true; }
+
+struct KnownShape {
+    backend::Shape *shape = nullptr;
+    uint8_t streams = 0, stream_of[12] = {}; // per attribute
+};
+
+// the program for this draw, translated if it is new
+static KnownShape *shape_for(const ShapeDraw &d, const uint8_t *streams[12]) {
+    using Layout = std::array<uint16_t, 24>; // stream and offset of each attribute, then the streams' strides
+    static std::map<std::pair<ShapeKey, Layout>, KnownShape> known;
+    static uint32_t version = ~0u, hash = 0;
+    if (version != vs_version) {
+        version = vs_version;
+        hash = hash_bytes(reinterpret_cast<const uint8_t *>(vs.code), vs_length * 4) ^ hash_bytes(reinterpret_cast<const uint8_t *>(vs.swizzle), sizeof vs.swizzle) * 31;
+    }
+    ShapeKey k;
+    k.program = hash, k.entry = regs[VS_ENTRY] & 0xFFFF, k.booleans = vs.b;
+    std::memcpy(k.loops, vs.i, sizeof k.loops);
+    k.attribute_count = uint8_t(std::min(d.attribute_count, 12u));
+    k.inputs[0] = regs[VS_INPUT_CONFIG] & 0xF, k.inputs[1] = regs[VS_INPUT_MAP_LO], k.inputs[2] = regs[VS_INPUT_MAP_HI];
+    k.outputs[0] = regs[VS_OUTPUT_MASK] & 0xFFFF, k.outputs[1] = regs[VS_OUTPUT_COUNT] & 7;
+    for (uint32_t i = 0; i < k.outputs[1]; i++) k.outputs[2 + i] = regs[VS_OUTPUT_MAP + i];
+    float a = cur.depth_offset, b = cur.depth_offset - cur.depth_scale; // the depths of z = 0 and z = -w
+    if (cur.test.compare != 1 || cur.test.write || cur.combiner.fog())
+        if (std::min(a, b) < 0 || std::max(a, b) > 1) k.options |= DEPTH_CLAMP;
+    if (cur.left > -1 || cur.right < 1 || cur.bottom > -1 || cur.top < 1) k.options |= BOUNDS;
+
+    // attributes less than a stride apart are one stream: the vertices of one array
+    KnownShape made;
+    uint32_t strides[12];
+    Layout layout{};
+    backend::Attribute attributes[12];
+    int used = 0;
+    for (uint32_t i = 0; i < k.attribute_count; i++) {
+        const auto &from = d.attributes[i];
+        if (!from.data) continue;
+        k.attributes[i] = uint8_t(1 + (from.type | (from.count - 1) << 2));
+        uint32_t s = 0;
+        for (; s < made.streams; s++)
+            if (strides[s] == from.stride && std::abs(from.data - streams[s]) < std::max<ptrdiff_t>(from.stride, 1)) break;
+        if (s == made.streams) streams[s] = from.data, strides[s] = from.stride, made.streams++;
+        streams[s] = std::min(streams[s], from.data);
+        made.stream_of[i] = uint8_t(s);
+    }
+    for (uint32_t i = 0; i < k.attribute_count; i++) {
+        const auto &from = d.attributes[i];
+        if (!from.data) continue;
+        uint32_t s = made.stream_of[i], offset = uint32_t(from.data - streams[s]);
+        if (!from.stride || offset >= from.stride) return nullptr;
+        attributes[used++] = {uint8_t(i), uint8_t(s), uint8_t(offset), uint8_t(from.type), uint8_t(from.count)};
+        layout[i] = uint16_t(s << 8 | offset);
+    }
+    for (uint32_t s = 0; s < made.streams; s++) layout[12 + s] = uint16_t(strides[s]);
+    auto [it, fresh] = known.try_emplace({k, layout}, made);
+    if (!fresh) return &it->second;
+
+    int64_t t = now_us();
+    const char *why = nullptr;
+    std::string source = shape_source(k, vs, backend::HLSL, &why);
+    uint8_t steps[12];
+    for (int s = 0; s < made.streams; s++) steps[s] = uint8_t(strides[s]);
+    if (!why) it->second.shape = backend::shape(source, attributes, used, steps, made.streams);
+    LOG("gpu: vertex program %08x at %u: %s", k.program, k.entry, why ? why : it->second.shape ? "on the GPU" : "can't be made");
+    if (!why && !it->second.shape) LOG("%s", source.c_str());
+    costs.pipelines++, costs.pipeline_ns += (now_us() - t) * 1000;
+    return &it->second;
+}
+
+bool draw_shape(const ShapeDraw &d) {
+    if (no_shapes) return false;
+    if (cur.skip) return true;
+    const uint8_t *streams[12];
+    KnownShape *k = shape_for(d, streams);
+    if (!k || !k->shape || !k->streams) return false;
+    backend::Program *program = program_for(cur.combiner, cur.output, k->shape);
+    if (!program) return false;
+
+    // which vertices, from the first to the last one used
+    uint32_t first = d.first, last = d.first + d.count - 1;
+    auto index = [&](uint32_t i) -> uint32_t { return !d.indices ? d.first + i : d.wide ? load16(d.indices + 2 * i) : d.indices[i]; };
+    if (d.indices) {
+        first = ~0u, last = 0;
+        for (uint32_t i = 0; i < d.count; i++) {
+            uint32_t v = index(i);
+            first = std::min(first, v), last = std::max(last, v);
+        }
+    }
+    if (last - first > 0xFFFF) return false;
+    static std::vector<uint16_t> list_of;
+    uint32_t topology = regs[PRIMITIVE_CONFIG] >> 8 & 3;
+    if (topology == 1 || topology == 2) { // strips and fans, as triangles
+        if (d.count < 3) return true;
+        list_of.resize((d.count - 2) * 3);
+        uint32_t two[2] = {index(0), index(1)};
+        for (uint32_t i = 2; i < d.count; i++) {
+            uint32_t v = index(i);
+            list_of[3 * i - 6] = uint16_t(two[0] - first), list_of[3 * i - 5] = uint16_t(two[1] - first), list_of[3 * i - 4] = uint16_t(v - first);
+            two[topology == 1 ? i & 1 : 1] = v;
+        }
+    } else {
+        list_of.resize(d.count / 3 * 3);
+        for (uint32_t i = 0; i < list_of.size(); i++) list_of[i] = uint16_t(index(i) - first);
+    }
+    if (list_of.empty()) return true;
+
+    static backend::ShapeUniforms u;
+    static_assert(sizeof u.c == sizeof vs.f);
+    std::memcpy(u.c, vs.f, sizeof u.c), std::memcpy(u.f, d.constant, sizeof u.f);
+    for (int i = 0; i < 3 && cur.combiner.fog() && u.c[7][1] != 0; i++) eye[i] = u.c[7][i]; // some programs leave it empty
+    u.view[0] = cur.ax, u.view[1] = cur.bx, u.view[2] = cur.ay, u.view[3] = cur.by;
+    u.range[0] = cur.depth_scale, u.range[1] = cur.depth_offset;
+    if (cur.test.compare == 1 && !cur.test.write && !cur.combiner.fog()) u.range[0] = 0, u.range[1] = 0.5f; // no depth here
+    u.bounds[0] = cur.left, u.bounds[1] = cur.right, u.bounds[2] = cur.bottom, u.bounds[3] = cur.top;
+    backend::ShapeInput in{};
+    for (int s = 0; s < k->streams; s++) in.streams[s] = nullptr;
+    for (uint32_t i = 0; i < std::min(d.attribute_count, 12u); i++)
+        if (d.attributes[i].data) in.streams[k->stream_of[i]] = streams[k->stream_of[i]] + size_t(first) * d.attributes[i].stride;
+    in.vertices = last - first + 1, in.indices = list_of.data(), in.count = uint32_t(list_of.size());
+    open_scene();
+    auto cull = cur.cull == 1 ? backend::Cull::KeepClockwise : cur.cull == 2 ? backend::Cull::KeepCounterclockwise : backend::Cull::None;
+    backend::draw(program, cur.samplers, cur.uniforms, k->shape, u, in, cur.test, cull);
+    report.shapes++;
+    return true;
+}
+
+void flush() { end_scene(); }
+
+bool memory_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {
+    if (mode == Mode::Off || !start || end <= start) return false;
+    apply_writes();
+    uint32_t p = physical(start), size = end - start;
+    texture_memory_written(p, size);
+    for (auto &s : surfaces) {
+        if (!s->overlaps(p, size)) continue;
+        if (open == s.get()) end_scene();
+        // the game's memory has been filled already
+        s->drawn = false, s->stale = true;
+        s->cleared = p <= s->address && p + size >= s->address + s->bytes() && ((control >> 8 & 3) == 2) == (s->format == FB_RGBA8);
+        uint8_t bytes[4] = {uint8_t(value), uint8_t(value >> 8), uint8_t(value >> 16), uint8_t(value >> 24)};
+        Rgba c = fb_decode(s->format, bytes);
+        s->color = uint32_t(c.r) | uint32_t(c.g) << 8 | uint32_t(c.b) << 16 | uint32_t(c.a) << 24;
+    }
+    for (auto &d : depths) {
+        if (!d->overlaps(p, size)) continue;
+        if (open_depth == d.get()) end_scene();
+        uint32_t width = control >> 8 & 3, bpp = width == 2 ? 4 : width == 0 ? 2 : 3;
+        d->drawn = false, d->stale = true;
+        d->cleared = p <= d->address && p + size >= d->address + d->bytes() && bpp == d->bpp();
+        d->clear = d->format == 0 ? float(value & 0xFFFF) / 65535.0f : float(value & 0xFFFFFF) / 16777215.0f;
+        d->clear_stencil = d->format == 3 ? uint8_t(value >> 24) : uint8_t(0);
+    }
+    return true;
+}
+
+// called before memory_fill, which tells the surfaces
+bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control) {
+    if (mode == Mode::Off) return false;
+    apply_writes();
+    Fill f{physical(start), end - start, value, (control >> 8 & 3) == 2 ? 4u : (control >> 8 & 3) == 0 ? 2u : 3u};
+    bool known = std::find(depth_buffers.begin(), depth_buffers.end(), f.p) != depth_buffers.end() ||
+                 std::any_of(surfaces.begin(), surfaces.end(), [&](auto &s) { return s->address == f.p; });
+    // what this one covers of the others is never needed; both screens are often drawn in the same memory
+    std::vector<Fill> left;
+    for (const Fill &old : fills) {
+        uint32_t end_old = old.p + old.size, end_new = f.p + f.size;
+        if (old.p >= end_new || f.p >= end_old) {
+            left.push_back(old);
+            continue;
+        }
+        if (old.p < f.p) left.push_back({old.p, f.p - old.p, old.value, old.width});
+        if (end_old > end_new) left.push_back({end_new, end_old - end_new, old.value, old.width});
+        if ((f.p - old.p) % old.width || (end_new - old.p) % old.width) { // cuts a pixel: rare enough to just do it
+            left = fills;
+            fills.clear(), std::swap(fills, left);
+            settle_fills(f.p, f.size);
+            left = fills;
+            break;
+        }
+    }
+    fills = std::move(left);
+    if (!known || f.size % f.width) return false;
+    fills.push_back(f), report.fills++;
+    return true;
+}
+
+void flushed(uint32_t address, uint32_t size) {
+    if (mode == Mode::Off || !size) return;
+    std::lock_guard lk(written_lock);
+    flushed_ranges.emplace_back(physical(address), size);
+}
+
+bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t, uint32_t, uint32_t flags) {
+    if (mode == Mode::Off) return false;
+    apply_writes();
+    end_scene();
+    uint32_t p = physical(in);
+    Surface *from = nullptr;
+    for (auto &s : surfaces)
+        if (s->drawn && s->address == p && s->width == in_w && s->height == in_h) from = s.get();
+    if (from && mode == Mode::Verify) compare(*from, "frame");
+    bool to_lcd = !(flags & 2) && !(flags & 0x20) && (flags >> 12 & 7) <= 1;
+    if (!from || !to_lcd) return false; // through the game's memory
+    uint32_t across = flags >> 24 & 3 ? 2 : 1, down = (flags >> 24 & 3) == 2 ? 2 : 1;
+    // the screens are scanned out sideways: the picture's rows are the screen's columns
+    int w = int(in_h / down), h = int(in_w / across);
+    static backend::Program *copy = nullptr;
+    if (!copy) {
+        Combiner c;
+        c.stage[0] = 3, c.stage[1] = 0xE; // texture 0's color, and a constant alpha
+        c.config = 1 | 1 << 12 | 1 << 17;
+        copy = backend::program(fragment_source(c, backend::HLSL), {});
+    }
+    Image *image = nullptr;
+    int slot;
+    {
+        std::lock_guard lk(lcd_lock);
+        Lcd &l = lcds[out];
+        slot = l.next;
+        image = l.images[slot];
+    }
+    if (!image || backend::width(image) != w || backend::height(image) != h) {
+        if (image) backend::destroy(image);
+        image = create(backend::Kind::Target, uint32_t(w), uint32_t(h));
+    }
+    if (!image || !copy) return false;
+    backend::Sampler samplers[backend::SAMPLERS];
+    samplers[0] = {from->image, across * down > 1, backend::CLAMP, backend::CLAMP}; // linear: averages the pixels it shrinks
+    backend::Uniforms u{};
+    u.k[0][3] = 1;
+    backend::Vertex v[6] = {};
+    for (int i = 0; i < 6; i++) {
+        int corner = "012213"[i] - '0';
+        bool right = corner & 1, top = corner & 2;
+        v[i].position[0] = right ? 1.0f : -1.0f, v[i].position[1] = top ? 1.0f : -1.0f;
+        v[i].position[2] = 0.5f, v[i].position[3] = 1;
+        // the program turns v around, as textures need: 1 is the first row
+        v[i].tex0[0] = top ? 1.0f : 0.0f, v[i].tex0[1] = right == !(flags & 1) ? 0.0f : 1.0f, v[i].tex0[2] = 1;
+    }
+    backend::begin(image);
+    backend::draw(copy, samplers, u, v, 6);
+    {
+        Timer t{report.wait_us};
+        backend::end();
+    }
+    passes++;
+    std::lock_guard lk(lcd_lock);
+    Lcd &l = lcds[out];
+    l.images[slot] = image, l.latest = slot, l.next = (slot + 1) % 3;
+    return mode != Mode::Verify; // Verify: the game's memory gets its picture too
+}
+
+void before_cpu_read(uint32_t address, uint32_t size) {
+    if (mode == Mode::Off || !size) return;
+    apply_writes();
+    read_range(physical(address), size);
+}
+
+void invalidate(uint32_t address, uint32_t size) {
+    if (mode == Mode::Off || !size) return;
+    {
+        std::lock_guard lk(written_lock);
+        written_ranges.emplace_back(physical(address), size);
+    }
+    if (mode == Mode::Verify) return; // the software rasterizer's own copies to the screens
+    std::lock_guard lk(lcd_lock);
+    if (auto it = lcds.find(address); it != lcds.end()) it->second.latest = -1;
+}
+
+void vblank() { perf_vita::vblanks++; }
+SDL_GPUTexture *top_frame(int *, int *) { return nullptr; }
+SDL_GPUTexture *lcd_frame(uint32_t, int *, int *) { return nullptr; }
+
+bool present_lcd(int screen, uint32_t address, void (*)(int, SDL_GPUTexture *, int, int)) {
+    if (mode == Mode::Off || !show_picture) return false;
+    std::lock_guard lk(lcd_lock);
+    auto it = lcds.find(address);
+    if (it == lcds.end() || it->second.latest < 0) return false;
+    show_picture(screen, it->second.images[it->second.latest]);
+    return mode != Mode::Verify; // then the game's memory has the other renderer's picture
+}
+
+} // namespace pica::gpu

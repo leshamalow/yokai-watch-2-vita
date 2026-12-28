@@ -20,6 +20,14 @@
 #include <mutex>
 #include <vector>
 
+#ifdef CLOCKWORK_SHARED_DRAWS
+// the Vita's GPU renderer (vita/src/gxm/renderer.h)
+namespace pica::gpu {
+void flushed(uint32_t addr, uint32_t size);
+bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control);
+} // namespace pica::gpu
+#endif
+
 namespace hle {
 namespace {
 
@@ -59,8 +67,12 @@ struct Gsp : Service {
         for (uint32_t t = 0; t < threads; t++) {
             uint8_t *q = shm(t * 0x40);
             uint8_t index = q[0], count = q[1];
+            // VBlanks keep coming while the game is too busy to read them (a long load on a slow CPU).
+            // They leave room for the end of a drawing or a transfer: games wait for each one
+            if ((irq == PDC0 || irq == PDC1) && count >= 0x10) continue;
             if (count >= 0x34) {
                 q[2] = 1; // missed
+                LOG("gsp: interrupt %d lost, the game has %d to read", int(irq), int(count));
                 continue;
             }
             q[0xC + (index + count) % 0x34] = irq;
@@ -72,6 +84,7 @@ struct Gsp : Service {
     // FrameBufferInfo: active index, left address, right address, stride, format, shown index
     void set_buffer(uint32_t screen, const uint32_t *info) {
         if (screen > 1) return;
+        if (lcd[screen].addr != info[1]) screens_changed = true;
         LOG_GPU("screen %u shows %08x (stride %u, format %u)", screen, info[1], info[3], info[4]);
         lcd[screen] = {info[1], info[3], info[4]};
     }
@@ -92,6 +105,9 @@ struct Gsp : Service {
     }
 
     uint32_t frames_rendered = 0; // display transfers to the top screen, for YW2_FPS
+    // since the screens were last handed to the frontend (under the kernel lock, as present() is)
+    bool screens_changed = true;
+    int vblanks_unchanged = 0;
     std::mutex gx_lock;
     bool draining[4] = {};
 
@@ -113,6 +129,12 @@ struct Gsp : Service {
                 pica::time_raster.exchange(0) / 5e6, pica::time_transfer.exchange(0) / 5e6);
             frames_rendered = 0;
         }
+#ifdef __vita__
+        // converting the screens 60 times a second is too much for this CPU, and the guest waits
+        // meanwhile. So only after GPU work or a swap, or twice a second in case the CPU drew them
+        if (!screens_changed && ++vblanks_unchanged < 30) return;
+        screens_changed = false, vblanks_unchanged = 0;
+#endif
         static const int widths[2] = {frontend::TOP_WIDTH, frontend::BOTTOM_WIDTH};
         for (int screen = 0; screen < 2; screen++) {
             if (!lcd[screen].addr) continue;
@@ -144,6 +166,9 @@ struct Gsp : Service {
 
     void memory_fill(uint32_t start, uint32_t value, uint32_t end, uint32_t control) {
         if (!start || end <= start) return;
+#ifdef CLOCKWORK_SHARED_DRAWS
+        if (pica::gpu::defers_fill(start, end, value, control)) return; // nobody may ever read it
+#endif
         uint32_t width = (control >> 8) & 3; // 0: 16-bit, 1/3: 24-bit, 2: 32-bit
         uint8_t *p = mem::ptr(vaddr(start)), *e = p + (end - start);
         if (width == 2) {
@@ -228,10 +253,14 @@ struct Gsp : Service {
             raise(PPF);
             break;
         case 0x05: // FlushCacheRegions: no caches here
+#ifdef CLOCKWORK_SHARED_DRAWS
+            for (int i = 1; i < 7; i += 2) pica::gpu::flushed(c[i], c[i + 1]);
+#endif
             break;
         default:
             LOG("gsp: unknown GX command %#x", c[0] & 0xFF);
         }
+        screens_changed = true;
     }
 
     void process_queue(uint32_t thread, std::unique_lock<std::mutex> &lk) {
@@ -281,6 +310,11 @@ struct Gsp : Service {
             break;
         case 0x0008: // FlushDataCache(address, size, process)
         case 0x0009: // InvalidateDataCache
+#ifdef CLOCKWORK_SHARED_DRAWS
+            pica::gpu::flushed(req.arg(0), req.arg(1));
+#endif
+            req.reply(1, 0);
+            break;
         case 0x000A: // RegisterInterruptEvents
         case 0x000B: // SetLcdForceBlack
         case 0x0010: // SetAxiConfigQoSMode

@@ -1,0 +1,371 @@
+# Portage PS Vita de Clockwork (Yo-kai Watch 2)
+
+Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), commit `118cdca`
+(13 décembre 2026), licence MIT. Travail sur la branche `vita-port` ; `master` est intacte.
+
+## État au 28 décembre 2026
+
+| Élément | État |
+|---|---|
+| Runtime (noyau, services, PICA200 logiciel, DSP) compilé et lié pour la Vita | Fait |
+| Mémoire du jeu sans les 4 Gio réservés | Fait, testé sur PC en 32 bits |
+| Code recompilé exécuté avec cette mémoire | Testé sur PC en 32 bits (programme de test, pas le jeu) |
+| Écran | Affiche l'auto-test et une première image du jeu (constaté par le joueur) ; exactitude de l'image non vérifiée |
+| Entrées du jeu, tactile, audio | Écrits et compilés, **pas encore vérifiés** |
+| Lecture d'un dump de plus de 2 Gio ou découpé | Testée sur PC (12 000 lectures au hasard, 20 Mo). Sur console, le jeu démarre depuis un dump en 59 morceaux (3,9 Go) |
+| Exécution sur une vraie Vita | **Auto-test réussi, 6 sur 6** (blocs mémoire de 64 Mio, threads, opérations ARM) |
+| Yo-kai Watch 2 (Europe, `yw2_eur`) | 32 553 fonctions. **Démarre sur console** et passe le premier chargement ; 2 images par seconde sur les logos |
+| Rendu par le GPU de la Vita | **À faire**, indispensable pour une vitesse jouable |
+
+## 1. Audit des projets existants
+
+| Projet | Nature | Utilisable ici ? |
+|---|---|---|
+| [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork) | Recompilation statique ARM vers C + runtime C++20/SDL3. *Psychic Specters* est le jeu le plus testé (version USA ; l'Europe est reconnue mais récente) | **Oui, retenu** |
+| [ChaconMoon/yw2-decompiled](https://github.com/ChaconMoon/yw2-decompiled) | Décompilation « matching » | Non : 164 fonctions sur 18 225 (0,9 %), ne produit pas de jeu |
+| [rorodev6/yokai-watch-2-pc-releases](https://github.com/rorodev6/yokai-watch-2-pc-releases) | Portage PC en bêta | Non : source fermée, tous droits réservés |
+| [Mujaca/3DS-Recomp-Core](https://github.com/Mujaca/3DS-Recomp-Core), [any3ds](https://github.com/mohammed-hajwani/any3ds), [3ds-nx](https://github.com/Olmectron/3ds-nx) | Recompilateurs 3DS génériques | Non nécessaires, Clockwork cible déjà ce jeu |
+| [Grarak/azahar](https://github.com/Grarak/azahar) | Émulateur 3DS sur Vita, exécute le code ARM11 **nativement** grâce à un plugin noyau | Alternative directe (section 6) |
+
+Séparation logique / backend dans Clockwork : bonne. Le code du jeu ne touche au reste que par
+`runtime/include/recomp.h`. SDL n'apparaît que dans `frontend/`, `video/gpu/`, `video/upscale.cpp`
+et `game_code.cpp`. Un rendu logiciel de secours existe. Sur 38 fichiers du cœur, 33 compilent
+pour la Vita sans aucune modification.
+
+## 2. Points bloquants de la Vita
+
+| Point | Constat | Réponse |
+|---|---|---|
+| Espace d'adressage 32 bits | Clockwork réserve 4 Gio et calcule `base + adresse` | Table d'une entrée par Mio (`recomp_page`) vers quelques blocs contigus |
+| RAM | Environ 365 Mo avec `ATTRIBUTE2=12` | Budget ci-dessous |
+| JIT | Inutile : le code est traduit à l'avance | - |
+| Fichiers de plus de 2 Gio | `off_t` fait 32 bits sur Vita, `std::ifstream` ne peut pas s'y déplacer | `BigFile`, sur `sceIoPread` (64 bits) |
+| Taille des fichiers sur carte | FAT32 limite à 4 Gio ; un dump complet de *Psychic Specters* les atteint | Dump découpé en morceaux (`.000`, `.001`...), lus comme un seul fichier |
+| SDL_GPU | N'existe pas sur Vita | Remplacé par `gxm/` (`sceGxm`), 2D pour l'instant |
+| Processeur | Le C recompilé garde les registres 3DS en mémoire : plus lent que du code ARM natif | À mesurer sur console avant d'aller plus loin |
+| Double écran | 400x240 et 320x240 | Trois dispositions (section 4) |
+
+### Mémoire
+
+| Poste | Mo |
+|---|---|
+| Tas de l'application (`_newlib_heap_size_user`) | 96 |
+| Tas du jeu + tas linéaire (2 x 64, le jeu choisit la répartition) | 128 |
+| Mémoire partagée, VRAM, pile, pages système | 16 |
+| Code et données du jeu dans la mémoire 3DS, `.bss` compris | 9 |
+| Code recompilé (eboot, mesuré) | 26 |
+| **Total** | **275**, plus les piles des threads |
+
+Mesuré sur `yw2_eur` : 6,0 Mio de code 3DS donnent 25 Mio de code Vita (facteur 4,2). Le programme de
+test, trop petit, laissait croire à 2,8.
+
+## 3. Modifications du code d'origine
+
+Neuf fichiers seulement. Sans `RECOMP_PAGED_MEMORY` ni `__vita__`, le comportement PC est
+identique, sauf la file d'interruptions de `gsp.cpp` et la durée des lectures dans `fs.cpp`.
+
+| Fichier | Modification | Raison |
+|---|---|---|
+| `runtime/include/recomp.h` | Accès mémoire via `RECOMP_HOST(a)` ; variante paginée si `RECOMP_PAGED_MEMORY` | Pas de réservation de 4 Gio possible |
+| `runtime/src/dump.h` | Alias `HostFile` : `BigFile` sur Vita, `std::ifstream` ailleurs | Dumps de plus de 2 Gio |
+| `runtime/src/dump.cpp` | `std::ifstream` remplacé par `HostFile` | Idem |
+| `runtime/src/video/pica.cpp` | Si `CLOCKWORK_SHARED_DRAWS`, propose chaque dessin à la puce avant de calculer ses sommets | Rendu GXM |
+| `runtime/src/video/raster.cpp` | Si `CLOCKWORK_SHARED_DRAWS`, chaque dessin va à la puce, au processeur, ou aux deux pour comparer | Rendu GXM progressif |
+| `runtime/src/hle/fs.cpp` | **Sur PC aussi**, une lecture du RomFS laisse tourner les autres fils du jeu et dure autant que sur la console | Voir « Décor manquant » |
+| `runtime/src/hle/gsp.cpp` | Sur Vita, écrans reconvertis seulement après un changement ; **sur PC aussi**, les VBlanks non lus ne remplissent plus la file d'interruptions | Voir « Vitesse » et « Plantages » |
+| `runtime/src/log.h`, `runtime/src/log.cpp` | Sur Vita, `LOG` appelle `log_line` ; les messages d'erreur passent par `LOG` | stdio sans verrou, voir « Plantages » |
+
+## 4. Couche Vita (`vita/src`)
+
+| Fichier | Remplace | Contenu |
+|---|---|---|
+| `memory_paged.cpp` | `memory.cpp` | Blocs contigus et table `recomp_page` |
+| `frontend_vita.cpp` | `frontend/` | `sceDisplay`, `sceCtrl`, `sceTouch`, `sceAudioOut` (32 728 vers 48 000 Hz) |
+| `main_vita.cpp` | `main.cpp`, lanceur | Horloges, journal, choix du dump, auto-test sans jeu |
+| `platform_vita.cpp` | `platform.cpp` | Données dans `ux0:data/clockwork` |
+| `game_code_vita.cpp` | `game_code.cpp` | Code du jeu lié dans l'eboot |
+| `gxm/renderer.*` | `video/gpu/gpu.cpp` | Rendu par la puce : surfaces, profondeur, textures, copies vers les écrans |
+| `gxm/combiner.*` | `gpu/shaders/pica.frag` | Un programme par réglage de couleurs du jeu |
+| `gxm/lights.*` | `video/lighting.cpp` | Éclairage par pixel, dans ces mêmes programmes |
+| `gxm/shapes.*` | `video/shader.cpp` | Programmes de sommets du jeu, traduits en Cg |
+| `gxm/textures.*` | - | Textures 3DS vers l'ordre de la puce, tous formats |
+| `gxm/backend.h`, `gxm/backend_gxm.cpp` | - | Ce que le rendu demande à une puce, et sa version `sceGxm` |
+| `gxm/selfcheck.cpp` | - | Dessins au hasard comparés au rendu logiciel, au lancement |
+| `stdio_vita.*` | (rien) | Journal écrit depuis son propre thread ; `fopen` et `fclose` utilisables par plusieurs threads |
+| `perf_vita.cpp` | (rien) | Nombre de cœurs annoncé au moteur, relevé de vitesse dans le journal toutes les 5 s |
+| `net_stub.cpp` | `net/air.cpp`, `net/online.cpp` | Pas de multijoueur |
+| `gxm/device.*` | - | Démarrage de la puce graphique, mémoire, cibles de dessin, affichage. Vérifié sur console avec la mire |
+| `gxm/compiler.cpp` | - | Compile les programmes graphiques (Cg) sur la console avec `libshacccg.suprx`, puis les garde dans `ux0:data/clockwork/shaders` |
+| `big_file.*` | - | Flux de lecture 64 bits, dump entier ou découpé |
+| `selftest.*` | - | Vérifications sans jeu |
+
+Commandes : Cercle/Croix/Triangle/Carré = A/B/X/Y, stick gauche = Circle Pad, L/R, croix, Start et
+Select directs. L'écran du bas répond au tactile. Toucher ailleurs change la disposition : les deux
+écrans, celui du haut seul, celui du bas seul.
+
+Limite connue : un accès égaré du jeu à une page non allouée **dans** un bloc existant ne plante pas,
+contrairement à la version PC.
+
+## 5. Compiler et tester
+
+VitaSDK utilisé : `sdk-snapshot-20261226.1046.1` (GCC 15.2). Il faut aussi CMake 3.24+, Ninja et Rust.
+
+```powershell
+# VPK d'auto-test, sans jeu
+cmake -S vita -B C:\cwv -G Ninja; ninja -C C:\cwv
+# un jeu, depuis votre propre dump déchiffré
+powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "<dump.3ds>" -VitaSdk "<VitaSDK>"
+```
+
+Sur un PC à 8 threads avec 6 compilations en parallèle, le jeu entier a pris 28 minutes (260 Mo de C,
+moins de 300 Mo de RAM par compilation).
+
+Sur la console : installer le VPK avec VitaShell et copier le dump dans `ux0:data/clockwork/dump/`.
+Le journal est `ux0:data/clockwork/log.txt`. Un écran rouge foncé signale une erreur fatale. Pour le
+VPK d'auto-test, chaque barre verte est un test réussi.
+
+Tests sur PC (`vita/tests`), avec les Build Tools de Visual Studio :
+
+1. `make_demo.py <dossier>` compile un petit programme 3DS (ARM, Thumb, VFP) ;
+2. `recomp emit <dossier> <C généré>` le traduit ;
+3. `run_host_test.bat <build> <C généré> <dossier>\code.bin` l'exécute en 32 bits et compare à la
+   version native.
+
+Résultat : 6 auto-tests sur 6, et 32 résultats sur 32 identiques. `big_file_test.cpp` vérifie à part la
+lecture d'un dump découpé, y compris avec un morceau manquant ou incomplet. `log_test.cpp` vérifie que
+8 threads peuvent écrire ensemble dans le journal : 32 000 lignes, aucune abîmée.
+
+Piège rencontré : le recompilateur ne reconnaît pas une forme de table de sauts propre aux GCC récents.
+Le programme de test utilise donc celle d'armcc (`table.S`), le compilateur des jeux 3DS.
+
+### Rendu 2D par la puce
+
+Ce que la puce ne prend pas va au rendu logiciel, et les deux se passent l'image par la mémoire du jeu. Pour revenir au rendu logiciel : maintenir **L** au lancement, ou
+`gpu=off` dans `ux0:data/clockwork/settings.ini`. Au lancement, des dessins au hasard sont comparés au rendu
+logiciel ; au-delà d'un sur cinq de faux, la puce est abandonnée d'elle-même.
+
+Vérifié sur PC, avec Direct3D (WARP) à la place de `sceGxm` (`headless.exe ... gpu=verify check=200`) : 198 dessins au hasard
+sur 200 conformes, et au plus 0,23 % de pixels différents à l'écran (écart de plus de 12 sur 255) sur le début du jeu.
+
+Premier essai sur console (vidéo du joueur) : l'écran-titre est correct, à 8 images par seconde. Relevé ensuite sur PC
+pour cet écran : 3,5 Mo de textures relus par image pour détecter un changement, et 2 Mo de remplissages que personne
+ne lit. D'où deux règles :
+
+- Une texture n'est relue que si le jeu a vidé le cache du processeur sur sa mémoire (`FlushDataCache`, commande GX 5),
+  comme il doit le faire pour la puce de la 3DS, ou si une copie y a écrit. En mode `verify`, toutes sont relues quand
+  même : aucun changement non signalé sur trois parcours. Par prudence, quelques-unes sont relues à chaque liste.
+- Un remplissage de mémoire attend que le rendu logiciel ou le jeu en ait besoin. Dans les menus, aucun n'est fait.
+
+Le journal de cet essai a montré plus grave : sur l'écran-titre, le jeu passait de 14 à 2,5 images par seconde avec
+des cœurs au repos. **C'était l'écriture du journal** : deux lignes par image, 16 à 180 ms chacune selon l'humeur de
+la carte mémoire. Les VBlanks perdus pendant les lignes écrites sous le verrou du noyau donnent la même durée. Le journal
+s'écrit donc désormais depuis son propre thread, et n'a plus de ligne par image.
+
+Autres corrections du même relevé : facteurs de mélange à 1 pour minimum et maximum, que `sceGxm` exige (les 2 dessins
+de contrôle refusés sur 60 ; les 58 autres sont conformes), et la puce n'est plus attendue à chaque scène (4,5 ms), seulement
+quand le processeur touche une image qu'elle utilise.
+
+Effet mesuré sur console : **60 images par seconde sur l'écran-titre**, 60 dessins de contrôle conformes sur 60. Première
+scène 3D : 6,8 images par seconde, soit 147 ms par image, dont 75 ms pour 4 000 sommets, 54 ms de dessin logiciel et
+15 ms de copies entre la puce et le jeu. Un sommet 3D coûte 18 µs malgré les threads d'aide, contre 4 à 8 en 2D.
+
+Contenu de la 3D, relevé sur PC par trois parcours au hasard (la scène la plus lourde a 52 dessins, 27 000 triangles et
+12 000 sommets par image) : éclairage à 1 ou 2 lampes sans ombre ni relief, test de profondeur, test alpha ; ni brouillard,
+ni stencil, ni W-buffer, ni geometry shader. 13 réglages de couleurs et 4 programmes de sommets, de 24 à 132 instructions,
+avec des branches simples et des palettes de matrices.
+
+### Rendu 3D par la puce
+
+La puce fait aussi l'éclairage (`gxm/lights.*`, un programme par réglage), le test et l'écriture de profondeur. Restent au
+rendu logiciel : stencil, W-buffer, opérations logiques, mélange avec une couleur constante. Pour les sommets,
+voir plus bas.
+
+- Les 24 tables de lumière du jeu sont rangées par contenu dans une seule image de 256 lignes : changer de table ne
+  demande ni attente ni nouvel envoi.
+- Un tampon de profondeur est gardé d'une scène à l'autre, et rendu au jeu si le rendu logiciel en a besoin.
+
+Vérifié sur PC (Direct3D) : 394 dessins au hasard sur 400, dont 176 des 180 éclairés ; profondeur exacte. Dans le jeu,
+aucun dessin laissé au processeur, et 0,05 à 0,07 % de pixels différents à l'écran dans les deux scènes 3D atteintes,
+dont une de 52 dessins et 18 000 sommets. `headless.exe ... gpu=on compare=<s>` commence la comparaison en cours de route.
+
+Au lancement, 100 dessins sont contrôlés. Si ceux avec lumière ou profondeur sont faux, seule la 3D revient au processeur.
+Sur console : écran de choix du personnage correct, modèle 3D compris (vidéo du joueur) ; 100 dessins de contrôle
+conformes sur 100. D'après le journal, **13 images par seconde** contre 6,8. (Le compteur affiché, 19-20, compte les
+rafraîchissements des deux écrans.) Les sommets, 840 ms par seconde, font alors 95 % du travail de dessin.
+
+### Sommets par la puce
+
+`gxm/shapes.*` traduit en Cg les programmes de sommets que le jeu charge : un par programme, disposition des données et
+valeurs booléennes ou de boucle, connues d'avance. Appels et boucles sont dépliés. Un saut qui dépend du sommet n'est pas
+traduit, et le dessin garde alors l'interpréteur ; aucun cas rencontré. Les données des sommets sont copiées à chaque dessin,
+car la puce ne lit pas la mémoire du jeu. Les plans de coupe de la PICA deviennent des distances de coupe (`CLP0` à `CLP5`).
+
+Vérifié sur PC (Direct3D) : 200 formes de contrôle sur 200 (types, tableaux, bandes, éventails, faces cachées, coupe derrière
+l'œil) ; dans le jeu, tous les sommets par la puce, et au plus 0,14 % de pixels différents à l'écran.
+
+Au lancement, 25 formes sont contrôlées ; si elles sont fausses, le processeur reprend les sommets et la puce garde le reste.
+
+Sur console : aucun défaut visible du choix du personnage jusqu'à la rue (quatre vidéos du joueur), 100 dessins et 25 formes
+de contrôle conformes. D'après le journal, en images du jeu par seconde et en temps par image :
+
+| Lieu | Images/s | Dessin | Le reste, attentes comprises |
+|---|---|---|---|
+| Choix du personnage | 60 | 3 ms | 14 ms |
+| Chambre | 57 | 5 ms | 12 ms |
+| Maison | 32 à 46 | 9 à 12 ms, dont 4 à 7 de textures relues | 14 à 19 ms |
+| **Rue** | **1,2** | **792 ms** | 40 ms |
+
+Dans la rue, 19 dessins par image sont refusés par la puce, tous pour la même raison : **le brouillard**, absent des autres
+lieux. Ils passent par le rendu logiciel, avec 54 ms de copies en plus. Les chargements n'y sont pour rien.
+
+### Brouillard par la puce
+
+Calculé dans les programmes de couleurs, à partir de la profondeur et d'une table de 128 pas rangée avec celles de lumière.
+Au passage, le bord des textures filtrées est devenu exact (la rue l'utilise presque partout), et le contrôle de démarrage
+n'est plus faussé par le relevé périodique, qui remettait ses compteurs à zéro.
+
+Vérifié sur PC : 599 dessins sur 600, 150 formes sur 150. **Dans la vraie rue**, atteinte par des promenades au hasard à partir
+d'une copie de la sauvegarde du joueur (`headless.exe ... compare=fog`, `<s>:w<degrés>,<durée>` pour marcher) : aucun dessin
+refusé, 0,2 à 0,4 % de pixels différents à l'écran, surtout au bord des feuillages découpés. **Sur console** : la rue passe de
+1,2 à 24-27 images par seconde, rien n'est laissé au processeur, aucun plantage ; image correcte sur la vidéo du joueur.
+
+Coût attendu dans la rue, d'après le relevé sur PC et le facteur 6 : 27 à 30 ms de calcul du jeu, environ 10 ms de textures
+relues (1,1 Mo par image), et la copie de 23 000 sommets. Soit 20 à 25 images par seconde.
+
+### Textures relues pour rien
+
+Relevé sur console dans la rue : 300 ms par seconde à revérifier des textures qui n'avaient pas changé. Cause : pour savoir si
+une écriture touchait une texture, sa taille était comptée à 4 octets par point, alors que les formats du jeu en prennent 0,5 à
+3. Elle débordait sur ses voisines. La taille exacte est maintenant gardée avec chaque texture. La relecture de sécurité (au cas
+où une écriture passerait inaperçue) se fait par morceaux de 64 Ko, un par liste au plus, au lieu d'une texture entière.
+
+Sur PC, dans la rue : de 1 137 à environ 54 Ko relus par image. En mode comparaison, où tout est relu à chaque liste, aucun
+changement n'a échappé au suivi. **Sur console** : les vérifications passent de 300 à environ 15 ms par seconde, et la rue tourne
+le plus souvent entre 28 et 47 images par seconde.
+
+### Décor manquant (zones grises où l'on tombe)
+
+Signalé par le joueur en vidéo ; c'est le ticket 24 du projet d'origine, sans correction à ce jour. Ni le portage ni le rendu par
+la puce n'y sont pour quelque chose : le rendu logiciel montre le même vide.
+
+La ville est découpée en tuiles (`data/map/t101g00/t101gLC.xc`), quatre en mémoire à la fois. Le jeu rend la mémoire d'une
+ancienne tuile sur son fil principal, à l'image suivante. Or la simulation gardait le verrou du noyau pendant une lecture du
+RomFS : aucun autre fil ne tournait, et la nouvelle tuile était préparée avant que l'ancienne soit rendue. La plus lourde
+(`t101g56`, le quartier de la maison) ne trouvait plus de place ; le jeu ignore cette erreur et marque la tuile « installée ».
+
+Correction dans `runtime/src/hle/fs.cpp` (fichier du projet d'origine) : une lecture du RomFS laisse tourner les autres fils et
+dure au moins aussi longtemps que sur la console (582 778 ns + 94 ns par octet, valeurs mesurées par les auteurs de Citra).
+
+Vérifié sur PC depuis la sauvegarde du joueur : 4 vides sur 4 passages avant, 0 sur 4 après, puis 12 entrées dans la tuile en
+allers-retours sans aucun vide, entre 20 et 35 images par seconde. **Confirmé sur console** : le joueur est revenu à pied dans
+la rue de la maison, décor complet (journal du 28 décembre, 23 h 19).
+
+Outils ajoutés à `headless.exe` : `roam=<s>` marche seul (`goal=<x>,<z>` : étapes, `seed=<n>`), `slowfog=<n>`, et la part de
+l'écran sans détail (`plain`). La position de la caméra est aussi dans le journal de la console.
+
+### Rejouer un problème de la console sur PC
+
+`vita\tests\run_headless.bat <dossier> <C généré> yw2_eur` compile le jeu pour PC, en 32 bits, avec la mémoire
+et le dessin logiciel de la Vita, sans fenêtre. Puis `headless.exe <dump> <dossier de données> <secondes>
+[slow=<n>] [<seconde>:<boutons>]`. `slow` ralentit le seul code du jeu, pour retrouver les délais d'un
+processeur lent. Quand le jeu ne dessine plus, l'outil liste ce que ses threads attendent. Sur console, le
+même relevé va dans `ux0:data/clockwork/threads.txt` après 10 à 15 s sans image.
+
+À vitesse normale, le jeu passe ses logos, crée sa sauvegarde et anime l'écran suivant, avec du son.
+
+### Mire de la puce graphique
+
+`cmake -S vita/tests/gpu -B build-gpu -G Ninja`, puis `ninja -C build-gpu` : une application à part
+(`CLKW00003`), sans aucun contenu du jeu. Elle dessine huit panneaux, les relit et les compare aux valeurs attendues :
+dégradé, couleurs, texture, transparence, profondeur, texture dans l'ordre de la puce, ETC1, dessin dans une texture.
+Elle mesure ensuite le temps d'un écran 400x240 transparent et d'un maillage de 9 000 triangles. Résultats :
+`ux0:data/clockwork/gpu_test.txt`.
+
+Premier essai sur console : 7 panneaux justes sur 8, 60 images par seconde.
+
+| Mesure | Puce graphique | Processeur, 3 cœurs |
+|---|---|---|
+| Écran 400x240 texturé et transparent | 0,165 ms | 150 à 300 ms |
+| Maillage de 8 978 triangles et 4 624 sommets | 0,28 ms | non mesuré |
+| Compiler un programme (une seule fois) | 85 ms environ | - |
+
+Ce que la mire a appris pour la suite :
+
+- `sceGxmVshInitialize` est accepté, donc les textures ETC1 sont lues directement par la puce.
+- Textures « swizzled » : ordre de Morton avec **y en premier** (la 3DS met x en premier, par tuiles de 8x8).
+- ETC1 : deux mots de 32 bits petit-boutistes, **couleurs d'abord** (la 3DS met les indices d'abord). Le septième
+  panneau était faux pour cette raison ; l'ordre retenu redonne par le calcul les 16 valeurs lues. Mire corrigée,
+  pas encore relancée.
+
+### Envoyer le dump par Wi-Fi
+
+`python vita\tools\send_dump.py <IP> <dump.3ds> yw2_eur.3ds`, avec le FTP de VitaShell ouvert. VitaShell
+efface tout fichier dont l'envoi est coupé, d'où les morceaux de 64 Mio : relancer la commande reprend au
+morceau perdu. Mesuré : environ 1 Mo/s ; plusieurs envois simultanés ralentissent.
+
+### Plantages rencontrés sur console
+
+| Symptôme | Cause | Correction |
+|---|---|---|
+| C2-12828-1 au lancement ; journal : `Enable multithreading to use std::thread` | libstdc++ ne référence les fonctions pthread que faiblement : l'éditeur de liens ne les extrait pas de `libpthread.a` et ne signale rien | `--whole-archive pthread`, plus `check_weak.cmake`, qui fait échouer la compilation si une fonction manque |
+| Plantage au démarrage du jeu, dans `memmove` appelé par `fprintf` ; journal tronqué | La newlib de VitaSDK n'a aucun verrou dans stdio (`__sfp_lock_acquire` est vide) : deux threads écrivaient ensemble dans `stderr` | Journal écrit ligne par ligne sous verrou, `fopen` et `fclose` aussi (`stdio_vita.cpp`). `malloc` et les descripteurs, eux, sont protégés |
+| Image figée vers 20 s, cœurs au repos, pas de plantage | Un thread du jeu qui charge longtemps sans appel système n'est jamais interrompu. Les VBlanks remplissent la file GSP (52 places), et les interruptions de fin de dessin (P3D) et de copie (PPF) sont perdues : le jeu les attend sans fin | Un VBlank n'est plus ajouté au-delà de 16 signaux en attente. Reproduit puis corrigé sur PC avec `headless.cpp` et `slow=10` |
+| (trouvé au passage) `sceUserMainThreadStackSize` supprimé par `--gc-sections` | Seul le chargeur de la Vita lit ce symbole | `--undefined=sceUserMainThreadStackSize`, vérifié par le même contrôle |
+
+### Vitesse
+
+Corrigé d'après la lecture du code :
+
+- **Un seul cœur dessinait.** `std::thread::hardware_concurrency()` passe par `sysconf`, qui ne connaît pas
+  le nombre de processeurs sur Vita, et renvoie 0. Remplacé à l'édition de liens (`--wrap`) par une
+  version qui donne 3 threads au dessin. Ces threads ont une priorité un cran plus basse, pour ne pas
+  retarder les horloges de l'image et du son.
+- **Tous les threads avaient la priorité la plus basse** (191, celle d'un `std::thread` sur Vita). Désormais : son
+  64, mesures 96, horloges et affichage 128, jeu 159, aides au dessin 160.
+- **Les deux écrans étaient reconvertis à chaque VBlank**, verrou du noyau tenu. `gsp.cpp` ne le fait
+  plus, sur Vita, qu'après un travail du GPU ou un changement d'image, ou deux fois par seconde.
+
+Mesures :
+
+| Quoi | Où | Résultat |
+|---|---|---|
+| Dessiner un rectangle plein écran | Vita, 3 cœurs | 150 à 300 ms en haut, 70 ms en bas ; 2 images par seconde sur les logos |
+| Calcul du jeu hors dessin, scène 3D du début | PC, code non optimisé | 1,5 ms par image (thread principal) + 0,7 ms (son) |
+| Même charge (chargement initial) | les deux | 11,5 s sur Vita, 1,85 s sur PC : facteur 6 environ |
+| **Calcul du jeu hors dessin, estimé** | Vita | **environ 14 ms par image**, pour 33 ms disponibles à 30 images par seconde |
+| Sommets calculés par le processeur | Vita | 4 à 8 µs chacun en 2D, 18 µs en 3D |
+| Contenu d'une image, menus et scène 3D du début | PC | 30 dessins, 8 500 triangles, 5 réglages de couleurs et 3 programmes de sommets en tout |
+| Mélange du son et horloges | Vita | un tiers d'un cœur |
+
+L'estimation repose sur un seul facteur de conversion et sur le début du jeu. Ville et combats ne sont pas mesurés.
+`headless.exe` les relève avec `profile=<s>` (puis `profile.py`) et `draws=<s>`.
+
+Reste à faire : interrompre un thread du jeu qui calcule longtemps, comme le fait la 3DS. Sans cela, image et
+son s'arrêtent pendant les chargements.
+
+Le journal contient toutes les 5 secondes une ligne `perf at` (images affichées, mémoire, occupation de chaque
+thread), une ligne `game:` (images du jeu, sommets, dessin logiciel) et une ligne `gpu:` (travail de la puce).
+
+Le C généré, le VPK et le dossier `extracted` dérivent du jeu : ne pas les ajouter au dépôt ni les
+distribuer.
+
+## 6. Suite, dans l'ordre
+
+1. ~~Auto-test sur console~~ : fait, 6 sur 6.
+2. ~~Premier démarrage du jeu~~ : fait, une image s'affiche.
+3. ~~Mesurer la part du processeur hors rendu~~ : environ 14 ms par image estimés, le rendu GPU a donc un sens.
+4. ~~Rendu GXM, base~~ : fait. Demande `libshacccg.suprx`, à fournir par le joueur depuis sa console et jamais
+   distribué avec le port.
+5. ~~Rendu GXM, 2D~~ : fait, écran-titre à 60 images par seconde. Point de décision franchi.
+6. ~~Rendu GXM, 3D~~ : fait, sommets compris.
+7. ~~Brouillard par la puce~~ : fait, confirmé sur console.
+8. ~~Textures relues~~ : fait, confirmé sur console.
+9. ~~Décor manquant~~ : fait, confirmé sur console.
+10. Chargements qui figent l'image, puis mesure des combats.
+
+### Alternative : l'émulateur Azahar pour Vita
+
+Le processeur de la Vita comprend directement le code de la 3DS. Le portage de Grarak en profite, avec
+un rendu GPU déjà écrit. Pour ce processeur, c'est structurellement plus rapide que de passer par du C.
+Aucun retour sur Yo-kai Watch 2 n'a été trouvé. Son code est sous GPL : en reprendre une partie ici
+imposerait la GPL à l'ensemble.

@@ -1,0 +1,366 @@
+// Replaces runtime/src/frontend: screen, input and sound through the Vita's own libraries.
+//
+// Layouts (tap outside the bottom screen's picture to change):
+//   0  both: top at 640x384 on the left, bottom at its own 320x240 on the right (960 wide exactly)
+//   1  top screen alone at 800x480
+//   2  bottom screen alone at 640x480
+#include "frontend_vita.h"
+
+#include "frontend/frontend.h"
+#include "frontend/settings.h"
+#include "game_code.h"
+#include "gxm/renderer.h"
+#include "gxm/screen.h"
+#include "log.h"
+#include "perf_vita.h"
+#include "platform.h"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstring>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <psp2/apputil.h>
+#include <psp2/audioout.h>
+#include <psp2/ctrl.h>
+#include <psp2/display.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/system_param.h>
+#include <psp2/touch.h>
+
+namespace {
+constexpr int WIDTH = 960, HEIGHT = 544;
+constexpr uint32_t FB_BYTES = 2 * 1024 * 1024; // 960x544x4 rounded up to 256 KiB, as CDRAM blocks need
+
+struct Rect {
+    int x, y, w, h; // w == 0: hidden
+};
+constexpr int LAYOUTS = 3;
+constexpr Rect LAYOUT[LAYOUTS][2] = {
+    {{0, 80, 640, 384}, {640, 152, 320, 240}},
+    {{80, 32, 800, 480}, {0, 0, 0, 0}},
+    {{0, 0, 0, 0}, {160, 32, 640, 480}},
+};
+std::atomic<int> layout{0};
+
+uint32_t *buffers[2];
+int back = 0;
+
+// the latest frame of each screen, copied by present() and drawn by the display thread
+struct Frame {
+    std::vector<uint32_t> pixels;
+    int w = 0, h = 0;
+    backend::Image *image = nullptr; // drawn by the GPU, instead of the pixels
+    uint32_t serial = 0;             // changes with the pixels
+};
+Frame pending[2];
+bool fresh = false;
+bool gpu_screen = false;          // the GPU fills the screen: display_loop_gpu
+std::atomic<bool> stopped{false}; // status_screen has the screen
+std::mutex frame_lock;
+std::condition_variable frame_ready;
+
+void show(int index) {
+    SceDisplayFrameBuf fb{};
+    fb.size = sizeof fb;
+    fb.base = buffers[index];
+    fb.pitch = WIDTH;
+    fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
+    fb.width = WIDTH, fb.height = HEIGHT;
+    sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
+}
+
+// nearest-neighbour; rows are built in cached memory because display memory is slow to touch
+void draw(const Frame &f, const Rect &r, uint32_t *to) {
+    if (!r.w || !f.w) return;
+    static uint32_t row[WIDTH];
+    int last = -1;
+    for (int y = 0; y < r.h; y++) {
+        int sy = y * f.h / r.h;
+        if (sy != last) {
+            const uint32_t *src = f.pixels.data() + size_t(sy) * size_t(f.w);
+            uint32_t step = uint32_t((uint64_t(f.w) << 16) / uint32_t(r.w)), u = 0;
+            for (int x = 0; x < r.w; x++, u += step) row[x] = src[u >> 16] | 0xFF000000u;
+            last = sy;
+        }
+        std::memcpy(to + size_t(r.y + y) * WIDTH + r.x, row, size_t(r.w) * 4);
+    }
+}
+
+void display_loop() {
+    perf_vita::set_priority(128);
+    Frame shown[2];
+    int cleared[2] = {-1, -1}; // the layout each buffer's borders were cleared for
+    for (;;) {
+        {
+            std::unique_lock lk(frame_lock);
+            frame_ready.wait(lk, [] { return fresh; });
+            fresh = false;
+            for (int s = 0; s < 2; s++) shown[s] = pending[s];
+        }
+        int l = layout;
+        if (cleared[back] != l) std::memset(buffers[back], 0, FB_BYTES), cleared[back] = l;
+        for (int s = 0; s < 2; s++) draw(shown[s], LAYOUT[l][s], buffers[back]);
+        show(back);
+        back ^= 1;
+        sceDisplayWaitVblankStart(); // the other buffer is off the screen from here
+    }
+}
+
+// from the GPU renderer: a picture that stays valid for its next two
+void show_gpu_picture(int screen, backend::Image *image) {
+    perf_vita::frames[screen]++;
+    {
+        std::lock_guard lk(frame_lock);
+        pending[screen].image = image;
+        fresh = true;
+    }
+    frame_ready.notify_one();
+}
+
+void display_loop_gpu() {
+    perf_vita::set_priority(128);
+    constexpr int TURNS = 4; // the GPU may still be reading the last ones
+    static backend::Image *pictures[2][TURNS];
+    int turn[2] = {0, 0};
+    uint32_t copied[2] = {0, 0};
+    static Frame shown[2];
+    for (;;) {
+        {
+            std::unique_lock lk(frame_lock);
+            frame_ready.wait(lk, [] { return fresh; });
+            fresh = false;
+            for (int s = 0; s < 2; s++) {
+                shown[s].image = pending[s].image;
+                if (!pending[s].image && pending[s].serial != shown[s].serial) shown[s] = pending[s];
+            }
+        }
+        if (stopped) return;
+        screen::Picture out[2];
+        int count = 0;
+        for (int s = 0; s < 2; s++) {
+            const Rect &r = LAYOUT[layout][s];
+            Frame &f = shown[s];
+            backend::Image *image = f.image;
+            if (!r.w || (!image && !f.w)) continue;
+            if (!image) { // drawn by the processor
+                if (copied[s] != f.serial) {
+                    turn[s] = (turn[s] + 1) % TURNS;
+                    backend::Image *&p = pictures[s][turn[s]];
+                    if (!p) p = backend::create(backend::Kind::Target, f.w, f.h);
+                    if (!p || backend::width(p) != f.w || backend::height(p) != f.h) continue;
+                    int stride;
+                    uint32_t *to = backend::pixels(p, &stride);
+                    for (int y = 0; y < f.h; y++) std::memcpy(to + y * stride, f.pixels.data() + y * f.w, size_t(f.w) * 4);
+                    copied[s] = f.serial;
+                }
+                image = pictures[s][turn[s]];
+            }
+            out[count++] = {image, r.x, r.y, r.w, r.h};
+        }
+        screen::show(out, count); // waits for the screen when it is ahead
+    }
+}
+
+// ---- audio: the DSP's 32728 Hz to the main port's 48000 Hz ----
+
+constexpr uint32_t RING = 8192; // frames, a power of two: a quarter of a second
+constexpr int GRAIN = 512, DSP_RATE = 32728, OUT_RATE = 48000;
+int16_t ring[RING][2];
+std::atomic<uint32_t> ring_write{0}, ring_read{0};
+
+void audio_loop() {
+    perf_vita::set_priority(64);
+    int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, GRAIN, OUT_RATE, SCE_AUDIO_OUT_MODE_STEREO);
+    if (port < 0) {
+        LOG("audio: sceAudioOutOpenPort failed (%#x); no sound", port);
+        return;
+    }
+    static int16_t out[2][GRAIN][2];
+    constexpr uint32_t STEP = uint32_t((uint64_t(DSP_RATE) << 16) / OUT_RATE);
+    uint32_t frac = 0;
+    for (int b = 0;; b ^= 1) {
+        uint32_t r = ring_read.load(std::memory_order_relaxed), w = ring_write.load(std::memory_order_acquire);
+        for (int i = 0; i < GRAIN; i++) {
+            if (w - r < 2) { // ran dry
+                out[b][i][0] = out[b][i][1] = 0;
+                continue;
+            }
+            for (int c = 0; c < 2; c++) {
+                int a = ring[r % RING][c], z = ring[(r + 1) % RING][c];
+                out[b][i][c] = int16_t(a + (((z - a) * int(frac >> 1)) >> 15));
+            }
+            frac += STEP;
+            r += frac >> 16, frac &= 0xFFFF;
+        }
+        ring_read.store(r, std::memory_order_release);
+        sceAudioOutOutput(port, out[b]); // waits for the previous grain
+    }
+}
+
+int system_language() { // the 3DS's code for the console's language
+    SceAppUtilInitParam init{};
+    SceAppUtilBootParam boot{};
+    sceAppUtilInit(&init, &boot);
+    int l = 0;
+    sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &l);
+    switch (l) {
+    case SCE_SYSTEM_PARAM_LANG_FRENCH: return 2;
+    case SCE_SYSTEM_PARAM_LANG_GERMAN: return 3;
+    case SCE_SYSTEM_PARAM_LANG_ITALIAN: return 4;
+    case SCE_SYSTEM_PARAM_LANG_SPANISH: return 5;
+    default: return 1;
+    }
+}
+
+bool inside(const Rect &r, int x, int y) { return r.w && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+} // namespace
+
+namespace frontend {
+
+Settings &settings() {
+    static Settings s;
+    return s;
+}
+void Settings::reset_controls() {
+    for (int i = 0; i < CONTROL_COUNT; i++) keys[i] = 0, pad[i] = PAD_NONE; // fixed controls: see input()
+}
+// settings.ini: "language=1..5" (English, French, German, Italian, Spanish) and "gpu=off" (see gpu_mode)
+void Settings::load() {
+    language = system_language();
+    std::ifstream in(platform::data_dir() / "settings.ini");
+    for (std::string line; std::getline(in, line);)
+        if (line.rfind("language=", 0) == 0) language = std::clamp(std::atoi(line.c_str() + 9), 1, 5);
+}
+
+Input input() {
+    Input in;
+    SceCtrlData pad{};
+    sceCtrlPeekBufferPositive(0, &pad, 1);
+    static constexpr struct {
+        uint32_t vita, ctr;
+    } MAP[] = { // face buttons by position, as on the PC version
+        {SCE_CTRL_CIRCLE, BTN_A}, {SCE_CTRL_CROSS, BTN_B},   {SCE_CTRL_TRIANGLE, BTN_X}, {SCE_CTRL_SQUARE, BTN_Y},
+        {SCE_CTRL_LTRIGGER, BTN_L}, {SCE_CTRL_RTRIGGER, BTN_R}, {SCE_CTRL_START, BTN_START}, {SCE_CTRL_SELECT, BTN_SELECT},
+        {SCE_CTRL_UP, BTN_UP},    {SCE_CTRL_DOWN, BTN_DOWN}, {SCE_CTRL_LEFT, BTN_LEFT},  {SCE_CTRL_RIGHT, BTN_RIGHT},
+    };
+    for (auto &m : MAP)
+        if (pad.buttons & m.vita) in.buttons |= m.ctr;
+    auto axis = [](int v) {
+        v -= 128;
+        if (std::abs(v) < 20) return int16_t(0);
+        return int16_t(std::clamp(v * 156 / 120, -156, 156));
+    };
+    in.circle_x = axis(pad.lx);
+    in.circle_y = int16_t(-axis(pad.ly)); // up is positive on the 3DS
+
+    SceTouchData touch{};
+    sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
+    static std::atomic<bool> tapped{false};
+    bool outside = false;
+    if (touch.reportNum > 0) {
+        int x = touch.report[0].x / 2, y = touch.report[0].y / 2; // the panel reports 1920x1088
+        const Rect &r = LAYOUT[layout][1];
+        if (inside(r, x, y)) {
+            in.touching = true;
+            in.touch_x = uint16_t((x - r.x) * BOTTOM_WIDTH / r.w);
+            in.touch_y = uint16_t((y - r.y) * SCREEN_HEIGHT / r.h);
+        } else outside = true;
+    }
+    if (outside && !tapped.exchange(true)) layout = (layout + 1) % LAYOUTS;
+    if (!touch.reportNum) tapped = false;
+    return in;
+}
+
+void present(int screen, const uint8_t *rgba, int width, int height) {
+    perf_vita::frames[screen]++;
+    {
+        std::lock_guard lk(frame_lock);
+        Frame &f = pending[screen];
+        f.w = width, f.h = height;
+        f.pixels.resize(size_t(width) * size_t(height));
+        std::memcpy(f.pixels.data(), rgba, f.pixels.size() * 4);
+        f.image = nullptr, f.serial++;
+        fresh = true;
+    }
+    frame_ready.notify_one();
+}
+
+void present_gpu(int, SDL_GPUTexture *, int, int) {}
+
+void play_audio(const int16_t *samples, int frames) {
+    uint32_t w = ring_write.load(std::memory_order_relaxed), r = ring_read.load(std::memory_order_acquire);
+    if (w - r + uint32_t(frames) > RING) return; // the speaker is behind: drop this one
+    for (int i = 0; i < frames; i++, w++) ring[w % RING][0] = samples[2 * i], ring[w % RING][1] = samples[2 * i + 1];
+    ring_write.store(w, std::memory_order_release);
+}
+
+} // namespace frontend
+
+namespace frontend_vita {
+
+static pica::gpu::Mode read_gpu_mode() {
+    SceCtrlData pad{};
+    sceCtrlPeekBufferPositive(0, &pad, 1);
+    if (pad.buttons & SCE_CTRL_LTRIGGER) return pica::gpu::Mode::Off;
+    std::ifstream in(platform::data_dir() / "settings.ini");
+    auto mode = pica::gpu::Mode::On;
+    for (std::string line; std::getline(in, line);) {
+        if (line.rfind("gpu=off", 0) == 0) mode = pica::gpu::Mode::Off;
+        if (line.rfind("gpu=verify", 0) == 0) mode = pica::gpu::Mode::Verify;
+    }
+    return mode;
+}
+
+pica::gpu::Mode gpu_mode() {
+    static const auto mode = read_gpu_mode(); // as things were at the start
+    return mode;
+}
+
+void init() {
+    for (auto &b : buffers) {
+        SceUID id = sceKernelAllocMemBlock("clockwork_fb", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, FB_BYTES, nullptr);
+        void *base = nullptr;
+        if (id < 0 || sceKernelGetMemBlockBase(id, &base) < 0) fatal("no memory for the display (%#x)", id);
+        b = static_cast<uint32_t *>(base);
+        std::memset(b, 0, FB_BYTES);
+    }
+    show(0), back = 1;
+    sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
+    sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+    frontend::settings().load();
+    if (game_code::linked() && gpu_mode() != pica::gpu::Mode::Off) {
+        gpu_screen = pica::gpu::start(pica::gpu::Mode::On);
+        LOG("gpu: %s", gpu_screen ? "ready" : "not available, the processor draws");
+    }
+    pica::gpu::show_picture = show_gpu_picture;
+    std::thread(gpu_screen ? display_loop_gpu : display_loop).detach();
+    std::thread(audio_loop).detach();
+}
+
+void status_screen(uint32_t background, const bool *ok, int count) {
+    if (gpu_screen && !stopped.exchange(true)) sceKernelDelayThread(100000); // the pictures on their way
+    std::vector<uint32_t> px(size_t(WIDTH) * HEIGHT, background | 0xFF000000u);
+    for (int i = 0; i < count; i++)
+        for (int y = 40 + i * 48; y < 72 + i * 48 && y < HEIGHT; y++)
+            std::fill_n(px.data() + size_t(y) * WIDTH + 80, 800, ok[i] ? 0xFF40C040u : 0xFF3030E0u);
+    std::memcpy(buffers[0], px.data(), px.size() * 4);
+    std::memcpy(buffers[1], px.data(), px.size() * 4);
+    show(0);
+}
+
+void wait_button() {
+    SceCtrlData pad{};
+    do sceKernelDelayThread(50000), sceCtrlPeekBufferPositive(0, &pad, 1);
+    while (pad.buttons);
+    do sceKernelDelayThread(50000), sceCtrlPeekBufferPositive(0, &pad, 1);
+    while (!pad.buttons);
+}
+
+} // namespace frontend_vita

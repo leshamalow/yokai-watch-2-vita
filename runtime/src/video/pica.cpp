@@ -5,6 +5,10 @@
 #include "gpu/gpu.h"
 
 #include "log.h"
+#ifdef CLOCKWORK_SHARED_DRAWS
+#include "gxm/renderer.h"
+#include "gxm/shapes.h"
+#endif
 #include "memory.h"
 
 #include <chrono>
@@ -104,6 +108,18 @@ Workers &workers() {
     static Workers w;
     return w;
 }
+
+#ifdef CLOCKWORK_SHARED_DRAWS
+} // namespace
+// The Vita's GPU renderer may run the vertex program too (vita/src/gxm/shapes.h)
+namespace gpu {
+bool draw_shape(const ShapeDraw &d);
+}
+bool gpu_has_draw();   // raster.cpp: the current draw is the GPU's
+void gpu_drew_shape(); // and it needs no triangles
+uint32_t vs_version = 0, vs_length = 0; // changes with the vertex program; how much of its memory was ever written
+namespace {
+#endif
 
 // ---- uniform and program uploads ----
 
@@ -478,6 +494,27 @@ void draw(bool indexed) {
         }
     }
 
+#ifdef CLOCKWORK_SHARED_DRAWS
+    if (n && gpu_has_draw()) {
+        gpu::ShapeDraw d{};
+        for (int i = 0; i < 12; i++) {
+            const AttrSource &a = loader.attrs[i];
+            d.attributes[i] = {(loader.fixed_mask >> i) & 1 ? nullptr : a.data, a.stride, a.type, a.count};
+        }
+        d.attribute_count = loader.attr_count, d.constant = fixed_attr;
+        d.indices = indices, d.wide = wide, d.first = regs[VERTEX_OFFSET], d.count = n;
+        if (gpu::draw_shape(d)) {
+            gpu_drew_shape();
+            if (!gpu::verifying()) {
+                time_vertices += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t_shade).count();
+                vertex_count += n;
+                deferring = false;
+                count_draw(!(regs[LIGHTING_OFF] & 1) || (regs[DEPTH_COLOR_MASK] & 1));
+                return;
+            }
+        }
+    }
+#endif
     float w = 1.0f; // of the last vertex: perspective (3D) draws have w != 1
     auto index_at = [&](uint32_t i) {
         return indexed ? (wide ? load16(indices + 2 * i) : indices[i]) : regs[VERTEX_OFFSET] + i;
@@ -629,6 +666,9 @@ int write(uint32_t id, uint32_t value, uint32_t mask) {
             write_float_uniform(value);
         } else if (id >= VS_CODE_DATA && id < VS_CODE_DATA + 8) {
             uint32_t &at = regs[VS_CODE_INDEX];
+#ifdef CLOCKWORK_SHARED_DRAWS
+            vs_version += vs.code[at & 4095] != value, vs_length = std::max(vs_length, (at & 4095) + 1);
+#endif
             vs.code[at & 4095] = value;
             at = (at & ~0xFFFu) | ((at + 1) & 0xFFF);
         } else if (id >= LIGHTING_LUT_DATA && id < LIGHTING_LUT_DATA + 8) {
@@ -643,6 +683,9 @@ int write(uint32_t id, uint32_t value, uint32_t mask) {
             at = (at & ~0x7Fu) | ((at + 1) & 0x7F);
         } else if (id >= VS_SWIZZLE_DATA && id < VS_SWIZZLE_DATA + 8) {
             uint32_t &at = regs[VS_SWIZZLE_INDEX];
+#ifdef CLOCKWORK_SHARED_DRAWS
+            vs_version += vs.swizzle[at & 127] != value;
+#endif
             vs.swizzle[at & 127] = value;
             at = (at & ~0x7Fu) | ((at + 1) & 0x7F);
         }

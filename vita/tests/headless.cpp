@@ -1,0 +1,454 @@
+// Runs a game on a PC the way the Vita does (32-bit, paged guest memory, software rasterizer), with no
+// window, to look into what goes wrong on the console. Build and run it with run_headless.bat.
+//   headless <dump> <data folder> <seconds> [gpu=on|verify] [compare=<s>] [check=<draws>] [slow=<n>] [profile=<s>] [draws=<s>] [<second>:<button bits in hex> ...]
+// gpu: draw with vita/src/gxm on Direct3D, or with both renderers and compare
+// (compare: from second s on); check: random draws first.
+// <second>:w<degrees>,<length> holds the stick that way (0: right, 90: up). compare=fog, slowfog=<n>: from the
+// first fog on. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
+// to each goal=<x>,<z> given
+// Presses last 0.3 s. slow: the game's own code is held up n ms for each ms or two it runs, to get the
+// timing of a slow processor, while the clocks and the drawing keep their pace. profile: from second s on,
+// notes where each guest thread is, 500 times a second, in <data folder>\profile.txt (see profile.py).
+// draws: at second s, lists the draws of 8 frames in <data folder>\draws<s> (numbers only, no pictures).
+// Says every 5 s whether the game still draws; when it stops, lists its threads and writes what they
+// last did to <data folder>\recent.txt.
+#include "frontend/frontend.h"
+#include "frontend/games.h"
+#include "frontend/settings.h"
+#include "dump.h"
+#include "game_code.h"
+#include "gxm/renderer.h"
+#include "kernel/kernel.h"
+#include "loader.h"
+#include "log.h"
+#include "memory.h"
+#include "mods.h"
+#include "perf_vita.h"
+#include "platform.h"
+#include "video/pica.h"
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <cstdlib>
+#include <map>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <windows.h>
+#include <mmsystem.h>
+
+namespace {
+std::filesystem::path data;
+std::string dump_path;
+const auto started = std::chrono::steady_clock::now();
+double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); }
+struct Press {
+    double at;
+    uint32_t buttons;
+    double angle = 0, walk = 0; // seconds of the stick, or 0
+};
+std::atomic<bool> compare_at_fog{false};
+std::atomic<int> slow_at_fog{0};
+int roam_from = 0;
+std::atomic<int> heading{-1}; // of roam(), in eighths of a turn
+std::atomic<uint32_t> roam_buttons{0};
+std::vector<std::pair<double, double>> goals;
+std::vector<Press> presses;
+std::atomic<uint32_t> picture[2]; // a hash of each screen's latest picture
+std::atomic<int> lit[2];          // how many of its pixels in 100 aren't black
+std::atomic<int> plain{0}, most_plain{0}; // how much of the top screen in 100 has no detail at all
+std::atomic<long long> samples{0};
+std::atomic<bool> audible{false};
+
+pica::gpu::Mode gpu_mode = pica::gpu::Mode::Off;
+int check_draws = 0, compare_from = 0;
+std::vector<uint32_t> from_gpu[2]; // Verify: each screen's picture, to compare with the other renderer's
+std::atomic<long long> screen_pixels{0}, screen_different{0};
+
+void note_picture(int screen, const uint8_t *rgba, int width, int height) {
+    int pixels = width * height;
+    uint32_t h = 2166136261u;
+    int n = 0;
+    for (int i = 0; i < pixels * 4; i += 4) {
+        uint32_t c = rgba[i] | rgba[i + 1] << 8 | rgba[i + 2] << 16;
+        h = (h ^ c) * 16777619u, n += c != 0;
+    }
+    picture[screen] = h, lit[screen] = n * 100 / pixels;
+    if (screen) return;
+    // squares of 16 by 16 without any detail: nothing is drawn there, or next to nothing
+    int blocks = 0, empty = 0;
+    for (int y = 0; y + 16 <= height; y += 16)
+        for (int x = 0; x + 16 <= width; x += 16) {
+            int low[3] = {255, 255, 255}, high[3] = {0, 0, 0};
+            for (int n = 0; n < 256; n++)
+                for (int c = 0; c < 3; c++) {
+                    int v = rgba[4 * ((y + n / 16) * width + x + n % 16) + c];
+                    low[c] = std::min(low[c], v), high[c] = std::max(high[c], v);
+                }
+            blocks++, empty += high[0] - low[0] < 8 && high[1] - low[1] < 8 && high[2] - low[2] < 8;
+        }
+    plain = blocks ? empty * 100 / blocks : 0, most_plain = std::max(most_plain.load(), plain.load());
+}
+
+void shown(int screen, backend::Image *image) {
+    auto &p = from_gpu[screen];
+    p.resize(size_t(backend::width(image)) * backend::height(image));
+    backend::read(image, p.data());
+    if (gpu_mode == pica::gpu::Mode::Verify) return; // frontend::present comes next
+    perf_vita::frames[screen]++;
+    note_picture(screen, reinterpret_cast<uint8_t *>(p.data()), backend::width(image), backend::height(image));
+}
+
+LONG WINAPI on_crash(EXCEPTION_POINTERS *e) {
+    auto *r = e->ExceptionRecord;
+    std::fprintf(stderr, "crash %08lx at %p, access to %p\n", r->ExceptionCode, r->ExceptionAddress,
+                 r->NumberParameters > 1 ? reinterpret_cast<void *>(r->ExceptionInformation[1]) : nullptr);
+    std::fflush(stderr);
+    std::_Exit(3);
+}
+
+// guest threads and the host threads they run on, as slow_down() needs them: added to, never removed
+struct Host {
+    std::atomic<kernel::Thread *> guest{nullptr};
+    HANDLE handle = nullptr;
+} hosts[64];
+std::atomic<int> host_count{0};
+
+// called from game_code::functions(), which every guest thread goes through to find its entry point
+void register_host() {
+    thread_local bool done = false;
+    if (done) return;
+    done = true;
+    int i = host_count++;
+    if (i >= 64) return;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &hosts[i].handle, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    hosts[i].guest = kernel::k().current;
+}
+
+void slow_down(int factor);
+
+// CPU time of each guest thread since the last call, in ms per second or per frame: what the game costs
+// besides drawing. The thread that waits for the GPU's interrupts (7 in these games) also draws
+void report_cpu(double seconds, uint64_t frames) {
+    static uint64_t before[64];
+    std::string line;
+    for (int i = 0; i < 64 && i < host_count; i++) {
+        FILETIME a, b, k, u;
+        if (!hosts[i].guest || !GetThreadTimes(hosts[i].handle, &a, &b, &k, &u)) continue;
+        uint64_t now = (uint64_t(k.dwHighDateTime) << 32 | k.dwLowDateTime) + (uint64_t(u.dwHighDateTime) << 32 | u.dwLowDateTime);
+        double ms = double(now - before[i]) / 1e4;
+        before[i] = now;
+        char one[64];
+        std::snprintf(one, sizeof one, " %d:%.0f", i + 1, ms);
+        if (ms >= 1) line += one;
+    }
+    static int64_t raster = 0, vertices = 0, count = 0;
+    int64_t r = pica::time_raster, v = pica::time_vertices, c = pica::vertex_count;
+    pica::SceneInfo s = pica::scene_info();
+    double f = double(frames ? frames : 1);
+    LOG("  cpu ms in %.1f s by guest thread:%s", seconds, line.c_str());
+    LOG("  a frame: raster %.1f ms, %.0f vertices in %.2f ms; top %d draws (%d 3D), bottom %d", double(r - raster) / 1e6 / f,
+        double(c - count) / f, double(v - vertices) / 1e6 / f, s.top_draws, s.top_3d_draws, s.bottom_draws);
+    raster = r, vertices = v, count = c;
+    if (gpu_mode == pica::gpu::Mode::Off) return;
+    pica::gpu::Report g = pica::gpu::take_report();
+    if (g.foggy)
+        if (int slow = slow_at_fog.exchange(0)) std::thread(slow_down, slow).detach(), LOG("fog: slow from here on");
+    if (g.foggy && compare_at_fog.exchange(false)) {
+        gpu_mode = pica::gpu::Mode::Verify;
+        pica::gpu::compare_from_now_on();
+        LOG("fog: comparing the two renderers from here on");
+    }
+    std::string why;
+    for (int i = 0; const char *name = pica::gpu::reason_name(i); i++)
+        if (g.reasons >> i & 1) why += std::string(" ") + name;
+    LOG("  gpu: %d draws (%d with their vertices, %d with fog), %d left to the processor (%s ), %d loads, %d readbacks, %d textures; a frame: textures %.2f + %.2f ms, copies %.2f ms, waits %.2f ms",
+        g.gpu_draws, g.shapes, g.foggy, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.textures, double(g.hash_us) / 1000 / f, double(g.texture_us) / 1000 / f,
+        double(g.copy_us) / 1000 / f, double(g.wait_us) / 1000 / f);
+    LOG("  plain: %d%% of the top screen, %d%% at most; camera at %.0f %.0f %.0f", plain.load(), most_plain.exchange(0), pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
+    LOG("  textures read again: %.0f KB a frame, %d changed without notice; fills put off: %d, done: %d", double(g.checked_kb) / f, g.unannounced, g.fills, g.filled);
+    if (gpu_mode == pica::gpu::Mode::Verify)
+        LOG("  verify: %.3f%% of %lld target pixels differ, worst by %d; %.3f%% of %lld on the screens", 100.0 * double(g.different) / double(g.compared ? g.compared : 1),
+            g.compared, g.worst, 100.0 * double(screen_different) / double(screen_pixels ? screen_pixels.load() : 1), screen_pixels.load());
+    screen_pixels = screen_different = 0;
+}
+
+void profile(double from) {
+    timeBeginPeriod(1);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    while (seconds() < from) Sleep(10);
+    uint64_t first = pica::scene_info().serial;
+    std::vector<uint32_t> samples; // thread, address, thread, address...
+    samples.reserve(8000000);
+    double end = seconds() + 20;
+    while (seconds() < end) {
+        Sleep(2);
+        for (int i = 0; i < 64 && i < host_count; i++) {
+            if (!hosts[i].guest || SuspendThread(hosts[i].handle) == DWORD(-1)) continue;
+            CONTEXT c{};
+            c.ContextFlags = CONTEXT_CONTROL;
+            BOOL got = GetThreadContext(hosts[i].handle, &c);
+            ResumeThread(hosts[i].handle);
+            if (got && samples.size() + 2 <= samples.capacity()) samples.push_back(uint32_t(i + 1)), samples.push_back(c.Eip);
+        }
+    }
+    uint64_t frames = pica::scene_info().serial - first;
+    if (std::FILE *f = std::fopen((data / "profile.txt").string().c_str(), "w")) {
+        std::fprintf(f, "frames %llu seconds 20\n", (unsigned long long)frames);
+        for (size_t i = 0; i < samples.size(); i += 2) std::fprintf(f, "%u %x\n", samples[i], samples[i + 1]);
+        std::fclose(f);
+    }
+    LOG("profile written, %llu frames", (unsigned long long)frames);
+}
+
+// The guest thread that is running is suspended most of the time. It may be holding a lock: nothing here
+// may take one meanwhile
+void slow_down(int factor) {
+    timeBeginPeriod(1);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    for (;;) {
+        Sleep(1);
+        kernel::Thread *t = kernel::k().current;
+        HANDLE h = nullptr;
+        for (Host &host : hosts)
+            if (t && host.guest == t) h = host.handle; // the latest: an ended thread's address may be used again
+        if (!h || SuspendThread(h) == DWORD(-1)) continue;
+        Sleep(DWORD(factor));
+        ResumeThread(h);
+    }
+}
+
+// Walks by the camera's position: to each goal in turn, around the walls it runs into, then wherever it
+// hasn't been yet
+void roam(unsigned seed) {
+    constexpr int SIDE = 512; // squares of 8 by 8, the game's (0, 0) in the middle
+    static uint8_t wall[SIDE][SIDE], seen[SIDE][SIDE];
+    static int16_t far_[SIDE][SIDE]; // steps to the goal
+    while (seconds() < roam_from) Sleep(50);
+    std::minstd_rand random(seed);
+    auto square = [](float v) { return std::clamp(int(std::floor(v / 8)) + SIDE / 2, 1, SIDE - 2); };
+    static const int DX[8] = {1, 1, 0, -1, -1, -1, 0, 1}, DZ[8] = {0, -1, -1, -1, 0, 1, 1, 1};
+    float x = pica::gpu::eye[0], z = pica::gpu::eye[2];
+    size_t next = 0;
+    double goal[2] = {}, wandering = 0;
+    bool wander = true;
+    int still = 0;
+    while (true) {
+        Sleep(200);
+        float nx = pica::gpu::eye[0], nz = pica::gpu::eye[2];
+        float moved = std::hypot(nx - x, nz - z);
+        x = nx, z = nz;
+        if (plain >= 8) LOG("roam: %.1f s, %d%% plain at %.0f %.0f", seconds(), plain.load(), x, z);
+        int cx = square(x), cz = square(z), h = heading;
+        for (int a = -2; a <= 2; a++)
+            for (int b = -2; b <= 2; b++) seen[std::clamp(cz + a, 0, SIDE - 1)][std::clamp(cx + b, 0, SIDE - 1)] = 1;
+        still = h >= 0 && moved < 1.5f ? still + 1 : 0;
+        if (still >= 2) wall[cz + DZ[h]][cx + DX[h]] = 1; // the first time may be the way it turns
+        roam_buttons = still > 12 && still & 1 ? 2 : 0; // someone is talking. B goes on, and doesn't start again
+        if (still > 40) std::memset(wall, 0, sizeof wall), still = 0;
+        bool there = std::hypot(goal[0] - x, goal[1] - z) < 24;
+        if (wander && next < goals.size()) goal[0] = goals[next].first, goal[1] = goals[next].second, wander = false, next++, wandering = seconds();
+        else if (there || seconds() - wandering > (wander ? 8 : 40)) {
+            LOG("roam: %.1f s, %s %.0f %.0f, at %.0f %.0f", seconds(), there ? "reached" : "gave up", goal[0], goal[1], x, z);
+            if (next < goals.size()) goal[0] = goals[next].first, goal[1] = goals[next].second, next++;
+            else { // the nearest of a few places it hasn't seen
+                double best = 1e9;
+                for (int i = 0; i < 40; i++) {
+                    double gx = x + double(random() % 800) - 400, gz = z + double(random() % 800) - 400, d = std::hypot(gx - x, gz - z);
+                    if (!seen[square(float(gz))][square(float(gx))] && d < best) best = d, goal[0] = gx, goal[1] = gz;
+                }
+                wander = true;
+            }
+            wandering = seconds();
+        }
+        // how far each square is from the goal, by what is known of the walls
+        std::memset(far_, 0x7F, sizeof far_);
+        std::vector<std::pair<int, int>> line{{square(float(goal[0])), square(float(goal[1]))}};
+        far_[line[0].second][line[0].first] = 0;
+        for (size_t i = 0; i < line.size() && far_[cz][cx] == 0x7F7F; i++)
+            for (int d = 0; d < 8; d++) {
+                int sx = line[i].first + DX[d], sz = line[i].second + DZ[d];
+                if (sx < 1 || sz < 1 || sx > SIDE - 2 || sz > SIDE - 2 || wall[sz][sx] || far_[sz][sx] != 0x7F7F) continue;
+                far_[sz][sx] = int16_t(far_[line[i].second][line[i].first] + 1), line.push_back({sx, sz});
+            }
+        int best = 0x7FFF, way = int(random() % 8);
+        for (int d = 0; d < 8; d++) {
+            int f = far_[cz + DZ[d]][cx + DX[d]] * 4 + (d & 1) + (d == h ? 0 : 1);
+            if (!wall[cz + DZ[d]][cx + DX[d]] && f < best) best = f, way = d;
+        }
+        heading = way;
+    }
+}
+
+void game_main() {
+    open_dump(dump_path);
+    const frontend::KnownDump *known = frontend::find_dump(dump().program_id());
+    if (!known) fatal("not a game Clockwork knows");
+    mods::apply(dump(), known->game, dump().program_id());
+    mem::init();
+    static GameImage game = load_game();
+    kernel::init(game);
+    if (check_draws) {
+        pica::gpu::Check good = pica::gpu::self_check(check_draws);
+        if (!good.flat || !good.solid) LOG("the GPU renderer fails its self-check");
+        if (!good.solid || std::getenv("NO_3D")) pica::gpu::leave_3d(); // NO_3D: to try that
+        if (!good.shapes) LOG("and the vertex programs");
+        if (!good.shapes || std::getenv("NO_SHAPES")) pica::gpu::leave_shapes();
+    }
+    pica::gpu::show_picture = shown;
+    pica::gpu::start(gpu_mode);
+    kernel::run(game);
+}
+} // namespace
+
+namespace perf_vita {
+std::atomic<int> vblanks{0}, frames[2];
+}
+
+namespace game_code {
+bool linked() { return true; }
+const RecompEntry *functions() {
+    register_host();
+    return clockwork_linked_functions;
+}
+size_t function_count() { return *clockwork_linked_function_count; }
+bool load_module(const std::string &, std::string *) { return false; }
+} // namespace game_code
+
+namespace platform {
+std::filesystem::path data_dir() { return data; }
+std::filesystem::path state_dir() { return data; }
+std::filesystem::path game_dir(uint64_t program_id) {
+    char id[17];
+    std::snprintf(id, sizeof id, "%016llx", (unsigned long long)program_id);
+    return data / "games" / id;
+}
+int instance_slot() { return 0; }
+uint64_t console_id() { return 0x1234000123456789ull; }
+} // namespace platform
+
+namespace frontend {
+Settings &settings() {
+    static Settings s;
+    return s;
+}
+void Settings::reset_controls() {}
+void Settings::load() { language = 2; } // French, as on the console this was written for
+Input input() {
+    Input in;
+    double s = seconds();
+    in.buttons |= roam_buttons;
+    if (int h = heading; h >= 0) in.circle_x = int16_t(150 * std::cos(h * 0.7853982)), in.circle_y = int16_t(150 * std::sin(h * 0.7853982));
+    for (auto &p : presses)
+        if (p.walk > 0 && s >= p.at && s < p.at + p.walk) in.circle_x = int16_t(150 * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(150 * std::sin(p.angle / 57.2958));
+        else if (p.walk == 0 && s >= p.at && s < p.at + 0.3) in.buttons |= p.buttons;
+    return in;
+}
+void present(int screen, const uint8_t *rgba, int width, int height) {
+    perf_vita::frames[screen]++;
+    note_picture(screen, rgba, width, height);
+    auto &g = from_gpu[screen];
+    if (g.size() != size_t(width) * height) return;
+    auto *p = reinterpret_cast<const uint8_t *>(g.data());
+    int bad = 0;
+    for (int i = 0; i < width * height * 4; i += 4)
+        bad += std::abs(p[i] - rgba[i]) > 12 || std::abs(p[i + 1] - rgba[i + 1]) > 12 || std::abs(p[i + 2] - rgba[i + 2]) > 12;
+    screen_pixels += width * height, screen_different += bad;
+    g.clear();
+}
+void present_gpu(int, SDL_GPUTexture *, int, int) {}
+void play_audio(const int16_t *s, int frames) {
+    samples += frames;
+    for (int i = 0; i < 2 * frames; i++)
+        if (s[i]) audible = true;
+}
+} // namespace frontend
+
+int main(int argc, char **argv) {
+    if (argc < 4) return std::puts("headless <dump> <data folder> <seconds> [<second>:<buttons> ...]"), 2;
+    dump_path = argv[1], data = argv[2];
+    double limit = std::atof(argv[3]);
+    int slow = 0, profile_from = 0;
+    unsigned seed = 1;
+    std::vector<int> draws_at;
+    for (int i = 4; i < argc; i++) {
+        if (std::sscanf(argv[i], "slow=%d", &slow) == 1 || std::sscanf(argv[i], "profile=%d", &profile_from) == 1) continue;
+        if (int s; std::sscanf(argv[i], "draws=%d", &s) == 1) {
+            draws_at.push_back(s);
+            continue;
+        }
+        if (!std::strcmp(argv[i], "gpu=on") || !std::strcmp(argv[i], "gpu=verify")) {
+            gpu_mode = argv[i][4] == 'o' ? pica::gpu::Mode::On : pica::gpu::Mode::Verify;
+            continue;
+        }
+        if (std::sscanf(argv[i], "check=%d", &check_draws) == 1 || std::sscanf(argv[i], "compare=%d", &compare_from) == 1) continue;
+        if (std::sscanf(argv[i], "roam=%d", &roam_from) == 1 || std::sscanf(argv[i], "seed=%u", &seed) == 1) continue;
+        if (double gx, gz; std::sscanf(argv[i], "goal=%lf,%lf", &gx, &gz) == 2) {
+            goals.push_back({gx, gz});
+            continue;
+        }
+        if (int n; std::sscanf(argv[i], "slowfog=%d", &n) == 1) {
+            slow_at_fog = n;
+            continue;
+        }
+        if (!std::strcmp(argv[i], "compare=fog")) {
+            compare_at_fog = true;
+            continue;
+        }
+        if (double at, angle, length; std::sscanf(argv[i], "%lf:w%lf,%lf", &at, &angle, &length) == 3) {
+            presses.push_back({at, 0, angle, length});
+            continue;
+        }
+        char *end;
+        double at = std::strtod(argv[i], &end);
+        presses.push_back({at, uint32_t(std::strtoul(end + 1, nullptr, 16))});
+    }
+    std::filesystem::create_directories(data);
+    SetUnhandledExceptionFilter(on_crash);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    log_cfg::init();
+    frontend::settings().load();
+    std::thread(game_main).detach();
+    if (slow) std::thread(slow_down, slow).detach();
+    if (roam_from) std::thread(roam, seed).detach();
+    if (profile_from) std::thread(profile, profile_from).detach();
+
+    uint64_t serial = 0, reported = 0;
+    double last_report = 0, last_drawn = 0;
+    bool listed = false;
+    while (seconds() < limit) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        double now = seconds();
+        if (uint64_t s = pica::scene_info().serial; s != serial) serial = s, last_drawn = now, listed = false;
+        if (compare_from && now >= compare_from) {
+            gpu_mode = pica::gpu::Mode::Verify, compare_from = 0;
+            pica::gpu::compare_from_now_on();
+            LOG("comparing the two renderers from here on");
+        }
+        if (!draws_at.empty() && now >= draws_at.front()) {
+            auto dir = data / ("draws" + std::to_string(draws_at.front()));
+            std::filesystem::create_directories(dir);
+            pica::request_draw_burst(dir.string(), 8);
+            draws_at.erase(draws_at.begin());
+        }
+        if (now - last_report >= 5) {
+            LOG("at %.0f s: frame %llu, last one %.1f s ago, %d vblanks, pictures %08x (%d%% lit) %08x (%d%% lit), sound %s", now,
+                (unsigned long long)serial, now - last_drawn, perf_vita::vblanks.exchange(0), picture[0].load(), lit[0].load(),
+                picture[1].load(), lit[1].load(), audible.exchange(false) ? "yes" : "no");
+            report_cpu(now - last_report, serial - reported);
+            last_report = now, reported = serial;
+        }
+        if (!listed && now - last_drawn > 4) {
+            LOG("the game stopped drawing at %.1f s", last_drawn);
+            kernel::dump_threads(stderr);
+            log_cfg::save_recent((data / "recent.txt").string().c_str());
+            listed = true;
+        }
+    }
+    kernel::dump_threads(stderr);
+    std::_Exit(0);
+}
