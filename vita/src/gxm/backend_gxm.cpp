@@ -492,19 +492,19 @@ namespace screen {
 void show(const Picture *pictures, int count) {
     using namespace backend;
     static Program *copy = program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0 : TEXUNIT0) : COLOR {\n"
-                                   "    return float4(tex2D(tex0, at0.xy).rgb, 1.0f);\n}\n", {});
-    static Program *black = program("float4 main() : COLOR { return float4(0.0f, 0.0f, 0.0f, 1.0f); }\n", {});
-    constexpr int SLOTS = 8, EACH = 6 * 3; // no waiting for the GPU here: some frames' vertices are in use
+                                   "    return float4(tex2D(tex0, at0.xy).rgb * color.rgb, color.a);\n}\n", {true, 0x76760000});
+    static Program *plain = program("float4 main(float4 color : TEXCOORD0) : COLOR { return color; }\n", {true, 0x76760000});
+    constexpr int SLOTS = 8, EACH = 6 * 5; // no waiting for the GPU here: some frames' vertices are in use
     static auto *vertices = static_cast<Vertex *>(gxm::alloc(gxm::Memory::Main, SLOTS * EACH * sizeof(Vertex)));
     static int slot = 0;
-    if (!copy || !black || !vertices) return;
+    if (!copy || !plain || !vertices) return;
     {
         std::lock_guard lk(gpu_lock);
         if (!gxm::begin_frame()) return;
         set_up();
         Vertex *to = vertices + slot * EACH;
         slot = (slot + 1) % SLOTS;
-        auto quad = [&](Program *p, const Sampler *s, float x, float y, float w, float h) {
+        auto quad = [&](Program *p, const Sampler *s, float x, float y, float w, float h, float light, float alpha) {
             Vertex v[6] = {};
             for (int i = 0; i < 6; i++) {
                 int corner = "012213"[i] - '0';
@@ -512,16 +512,19 @@ void show(const Picture *pictures, int count) {
                 v[i].position[0] = 2 * (x + (right ? w : 0)) / gxm::WIDTH - 1, v[i].position[1] = 1 - 2 * (y + (bottom ? h : 0)) / gxm::HEIGHT;
                 v[i].position[2] = 0.5f, v[i].position[3] = 1;
                 v[i].tex0[0] = right, v[i].tex0[1] = bottom, v[i].tex0[2] = 1;
+                v[i].color[0] = v[i].color[1] = v[i].color[2] = light, v[i].color[3] = alpha;
             }
             std::memcpy(to, v, sizeof v);
             draw_now(p, s, Uniforms{}, to, 6);
             to += 6;
         };
-        quad(black, nullptr, 0, 0, gxm::WIDTH, gxm::HEIGHT);
+        quad(plain, nullptr, 0, 0, gxm::WIDTH, gxm::HEIGHT, 0, 1);
         for (int i = 0; i < count && i < 2; i++) {
             Sampler s[SAMPLERS];
             s[0] = {pictures[i].image, true, CLAMP, CLAMP};
-            quad(copy, s, float(pictures[i].x), float(pictures[i].y), float(pictures[i].width), float(pictures[i].height));
+            const Picture &q = pictures[i];
+            if (q.framed) quad(plain, nullptr, q.x - 2, q.y - 2, q.width + 4, q.height + 4, 0, 0.7f * q.alpha);
+            quad(copy, s, q.x, q.y, q.width, q.height, q.light, q.alpha);
         }
         gxm::end_frame_scene();
         scene++;

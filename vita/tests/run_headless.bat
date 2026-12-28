@@ -26,7 +26,7 @@ rem from its own folder: with full paths the command line can get too long
 cd /d "%RT%\src"
 cl %FLAGS% /O2 /std:c++20 /EHsc /W1 /I"%RT%\src" /I"%RT%\include" /I"%HERE%..\src" /Fo"%OUT%\\" /c audio\dsp_hle.cpp dump.cpp hle\apt.cpp hle\cecd.cpp hle\cfg.cpp hle\dsp.cpp hle\err.cpp hle\frd.cpp hle\fs.cpp hle\gsp.cpp hle\hid.cpp hle\offline.cpp hle\ptm.cpp hle\service.cpp hle\soc.cpp hle\srv.cpp hle\stubs.cpp hle\uds.cpp hle\y2r.cpp kernel\kernel.cpp kernel\svc.cpp level5.cpp loader.cpp log.cpp mods.cpp video\lighting.cpp video\pica.cpp video\raster.cpp video\shader.cpp video\texture.cpp video\transfer.cpp video\widescreen.cpp || exit /b 1
 cd /d "%HERE%..\src"
-cl %FLAGS% /O2 /std:c++20 /EHsc /W1 /I"%RT%\src" /I"%RT%\include" /I. /Fo"%OUT%\\" /c ..\tests\headless.cpp memory_paged.cpp net_stub.cpp gxm\renderer.cpp gxm\combiner.cpp gxm\lights.cpp gxm\shapes.cpp gxm\textures.cpp gxm\selfcheck.cpp ..\tests\backend_d3d11.cpp || exit /b 1
+cl %FLAGS% /O2 /std:c++20 /EHsc /W1 /I"%RT%\src" /I"%RT%\include" /I. /Fo"%OUT%\\" /c ..\tests\headless.cpp memory_paged.cpp net_stub.cpp gxm\renderer.cpp gxm\combiner.cpp gxm\lights.cpp gxm\shapes.cpp gxm\textures.cpp layout.cpp gxm\selfcheck.cpp ..\tests\backend_d3d11.cpp || exit /b 1
 cd /d "%OUT%"
 link /nologo /out:headless.exe /map /dynamicbase:no /LARGEADDRESSAWARE /STACK:16777216 *.obj game\*.obj ws2_32.lib winmm.lib d3d11.lib d3dcompiler.lib dxguid.lib || exit /b 1
 echo built %OUT%\headless.exe

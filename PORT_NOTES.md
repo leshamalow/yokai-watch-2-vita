@@ -263,6 +263,36 @@ la rue de la maison, décor complet (journal du 28 décembre, 23 h 19).
 Outils ajoutés à `headless.exe` : `roam=<s>` marche seul (`goal=<x>,<z>` : étapes, `seed=<n>`), `slowfog=<n>`, et la part de
 l'écran sans détail (`plain`). La position de la caméra est aussi dans le journal de la console.
 
+
+### Affichage sur un seul écran
+
+L'écran du haut remplit la Vita (907 x 544) et celui du bas se place selon ce que le jeu montre. Le modèle demandé,
+`Okxmir/YKW3-PC-Releases`, ne publie ni code ni capture : seulement des programmes, non téléchargés, et des notes de version, qui
+décrivent un écran unique, une mini-carte, des menus côte à côte et un contact gardé quand le doigt sort de la zone. Le code
+réutilisé est celui de Clockwork lui-même (`runtime/src/frontend/sdl.cpp`, licence MIT) : mêmes scènes, autres tailles.
+
+| Le jeu montre | Écran du bas |
+|---|---|
+| Exploration | Mini-carte en haut à droite. La toucher l'agrandit, toucher à côté la réduit |
+| Scène, film | Absent |
+| Yo-kai Pad (menu principal et sous-menus) | Côte à côte, 480 de large chacun |
+| Autre menu sans rien en haut | Aussi grand que possible, sur le fond assombri |
+| Combat | Commandes en bas à droite, 407 x 305 |
+| Deux écrans utiles | Côte à côte |
+
+Stick droit : bas = grand écran du bas (ou retour), haut = le cacher (ou retour), gauche et droite = autre disposition pour ce type
+de scène, retenue dans `ux0:data/clockwork/layouts.txt` (`field=map`, `menu=side`... ; `classic` = ancienne disposition ;
+effacer le fichier rend les réglages d'origine).
+
+- `vita/src/layout.{h,cpp}` : scènes, positions, transitions, tactile. Rien de propre à la Vita.
+- Le Yo-kai Pad est reconnu à deux textures présentes derrière tous ses menus ; d'après les seuls nombres de dessins, sa première
+  page passait pour un combat.
+- Le reste du dessin est dans `screen::show` (transparence, fond assombri, liseré).
+
+Vérifié sur PC avec `vita/tests/run_layout_test.bat` (géométrie, conversions tactiles, changements de scène), puis dans le jeu avec
+`headless.exe ... <s>:t<x>,<y>,<durée>` (un doigt sur l'écran de la Vita) et `scenes` : mini-carte agrandie puis bouton « Menu
+principal » touché, menu ouvert, sous-menu ouvert au doigt, retour. Sur console : **pas encore essayé**.
+
 ### Rejouer un problème de la console sur PC
 
 `vita\tests\run_headless.bat <dossier> <C généré> yw2_eur` compile le jeu pour PC, en 32 bits, avec la mémoire
@@ -361,6 +391,7 @@ distribuer.
 7. ~~Brouillard par la puce~~ : fait, confirmé sur console.
 8. ~~Textures relues~~ : fait, confirmé sur console.
 9. ~~Décor manquant~~ : fait, confirmé sur console.
+9 bis. ~~Affichage sur un seul écran~~ : fait, à essayer sur console.
 10. Chargements qui figent l'image, puis mesure des combats.
 
 ### Alternative : l'émulateur Azahar pour Vita

@@ -4,8 +4,9 @@
 // gpu: draw with vita/src/gxm on Direct3D, or with both renderers and compare
 // (compare: from second s on); check: random draws first.
 // <second>:w<degrees>,<length> holds the stick that way (0: right, 90: up). compare=fog, slowfog=<n>: from the
-// first fog on. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
+// first fog on. scenes: lists what layout.h goes by. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
 // to each goal=<x>,<z> given
+// <second>:t<x>,<y>,<length> is a finger on the Vita's screen, 960 by 544.
 // Presses last 0.3 s. slow: the game's own code is held up n ms for each ms or two it runs, to get the
 // timing of a slow processor, while the clocks and the drawing keep their pace. profile: from second s on,
 // notes where each guest thread is, 500 times a second, in <data folder>\profile.txt (see profile.py).
@@ -18,6 +19,7 @@
 #include "dump.h"
 #include "game_code.h"
 #include "gxm/renderer.h"
+#include "layout.h"
 #include "kernel/kernel.h"
 #include "loader.h"
 #include "log.h"
@@ -33,6 +35,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <map>
+#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -58,6 +61,15 @@ std::atomic<int> heading{-1}; // of roam(), in eighths of a turn
 std::atomic<uint32_t> roam_buttons{0};
 std::vector<std::pair<double, double>> goals;
 std::vector<Press> presses;
+struct Tap { // of a finger on the Vita's screen, through the arrangement of the screens (layout.h)
+    double at;
+    float x, y;
+    double length;
+};
+std::vector<Tap> taps;
+bool list_scenes = false;
+layout::Director director;
+std::mutex director_lock;
 std::atomic<uint32_t> picture[2]; // a hash of each screen's latest picture
 std::atomic<int> lit[2];          // how many of its pixels in 100 aren't black
 std::atomic<int> plain{0}, most_plain{0}; // how much of the top screen in 100 has no detail at all
@@ -346,6 +358,30 @@ Input input() {
     for (auto &p : presses)
         if (p.walk > 0 && s >= p.at && s < p.at + p.walk) in.circle_x = int16_t(150 * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(150 * std::sin(p.angle / 57.2958));
         else if (p.walk == 0 && s >= p.at && s < p.at + 0.3) in.buttons |= p.buttons;
+    layout::Finger finger;
+    for (auto &t : taps)
+        if (s >= t.at && s < t.at + t.length) finger = {true, t.x, t.y};
+    std::lock_guard lk(director_lock);
+    if (director.follow(pica::scene_info(), s)) LOG("layout: %.1f s, %s scene, %s", s, layout::SCENE_NAMES[director.scene()], layout::KIND_NAMES[director.kind()]);
+    if (list_scenes) { // what tells the scenes apart: the draws, and which textures the bottom screen has
+        pica::SceneInfo i = pica::scene_info();
+        static std::string last;
+        static uint64_t since = 0;
+        char line[80];
+        std::snprintf(line, sizeof line, "%d draws, %d 3D; bottom %d, %zu textures:", i.top_draws, i.top_3d_draws, i.bottom_draws, i.bottom_textures.size());
+        std::string now = line;
+        for (uint64_t x : i.bottom_textures) std::snprintf(line, sizeof line, " %08x", uint32_t(x ^ x >> 32)), now += line;
+        if (now != last) last = now, since = i.serial;
+        else if (since && i.serial > since + 20) since = 0, LOG("scene at %.1f s: %s", s, now.c_str());
+    }
+    static bool was_down = false;
+    layout::Kind before = director.kind();
+    layout::Touch t = director.touch(finger, s);
+    if (finger.down != was_down) {
+        was_down = finger.down;
+        if (finger.down) LOG("layout: %.1f s, finger at %.0f %.0f, %s: %s %d %d, then %s", s, finger.x, finger.y, layout::KIND_NAMES[before], t.down ? "the game gets" : "not for the game", t.x, t.y, layout::KIND_NAMES[director.kind()]);
+    }
+    in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
     return in;
 }
 void present(int screen, const uint8_t *rgba, int width, int height) {
@@ -395,8 +431,16 @@ int main(int argc, char **argv) {
             slow_at_fog = n;
             continue;
         }
+        if (!std::strcmp(argv[i], "scenes")) {
+            list_scenes = true;
+            continue;
+        }
         if (!std::strcmp(argv[i], "compare=fog")) {
             compare_at_fog = true;
+            continue;
+        }
+        if (Tap t{0, 0, 0, 0.15}; std::sscanf(argv[i], "%lf:t%f,%f,%lf", &t.at, &t.x, &t.y, &t.length) >= 3) {
+            taps.push_back(t);
             continue;
         }
         if (double at, angle, length; std::sscanf(argv[i], "%lf:w%lf,%lf", &at, &angle, &length) == 3) {

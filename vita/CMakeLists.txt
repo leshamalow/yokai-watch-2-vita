@@ -79,6 +79,7 @@ add_executable(eboot
     src/gxm/selfcheck.cpp
     src/gxm/shapes.cpp
     src/gxm/textures.cpp
+    src/layout.cpp
     src/main_vita.cpp
     src/memory_paged.cpp
     src/net_stub.cpp

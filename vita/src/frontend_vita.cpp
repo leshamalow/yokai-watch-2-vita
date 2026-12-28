@@ -1,9 +1,7 @@
 // Replaces runtime/src/frontend: screen, input and sound through the Vita's own libraries.
 //
-// Layouts (tap outside the bottom screen's picture to change):
-//   0  both: top at 640x384 on the left, bottom at its own 320x240 on the right (960 wide exactly)
-//   1  top screen alone at 800x480
-//   2  bottom screen alone at 640x480
+// The two screens are arranged by layout.h, for what the game is showing. Touching a small bottom screen
+// makes it large; the right stick does the same and more (see input()).
 #include "frontend_vita.h"
 
 #include "frontend/frontend.h"
@@ -11,6 +9,7 @@
 #include "game_code.h"
 #include "gxm/renderer.h"
 #include "gxm/screen.h"
+#include "layout.h"
 #include "log.h"
 #include "perf_vita.h"
 #include "platform.h"
@@ -19,7 +18,9 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -29,6 +30,7 @@
 #include <psp2/audioout.h>
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/system_param.h>
@@ -38,16 +40,24 @@ namespace {
 constexpr int WIDTH = 960, HEIGHT = 544;
 constexpr uint32_t FB_BYTES = 2 * 1024 * 1024; // 960x544x4 rounded up to 256 KiB, as CDRAM blocks need
 
-struct Rect {
-    int x, y, w, h; // w == 0: hidden
-};
-constexpr int LAYOUTS = 3;
-constexpr Rect LAYOUT[LAYOUTS][2] = {
-    {{0, 80, 640, 384}, {640, 152, 320, 240}},
-    {{80, 32, 800, 480}, {0, 0, 0, 0}},
-    {{0, 0, 0, 0}, {160, 32, 640, 480}},
-};
-std::atomic<int> layout{0};
+layout::Director director;
+std::mutex director_lock;
+double seconds() { return double(sceKernelGetProcessTimeWide()) / 1e6; }
+
+// where the pictures go now, after what the game has drawn
+layout::View arrange() {
+    pica::SceneInfo scene = pica::scene_info();
+    std::lock_guard lk(director_lock);
+    double now = seconds();
+    if (director.follow(scene, now)) LOG("layout: %s scene, %s", layout::SCENE_NAMES[director.scene()], layout::KIND_NAMES[director.kind()]);
+    return director.view(now);
+}
+
+// the player's arrangements, in a file of their own. The card is slow: not on a thread that draws
+std::filesystem::path choices_path() { return platform::data_dir() / "layouts.txt"; }
+void save_choices(std::string lines) {
+    std::thread([lines = std::move(lines)] { std::ofstream(choices_path()) << lines; }).detach();
+}
 
 uint32_t *buffers[2];
 int back = 0;
@@ -76,9 +86,12 @@ void show(int index) {
     sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
 }
 
-// nearest-neighbour; rows are built in cached memory because display memory is slow to touch
-void draw(const Frame &f, const Rect &r, uint32_t *to) {
-    if (!r.w || !f.w) return;
+// nearest-neighbour, opaque; rows are built in cached memory because display memory is slow to touch
+void draw(const Frame &f, const layout::Rect &place, uint32_t *to) {
+    struct {
+        int x, y, w, h;
+    } r = {int(place.x), int(place.y), int(place.w), int(place.h)};
+    if (!r.w || !r.h || !f.w) return;
     static uint32_t row[WIDTH];
     int last = -1;
     for (int y = 0; y < r.h; y++) {
@@ -96,7 +109,7 @@ void draw(const Frame &f, const Rect &r, uint32_t *to) {
 void display_loop() {
     perf_vita::set_priority(128);
     Frame shown[2];
-    int cleared[2] = {-1, -1}; // the layout each buffer's borders were cleared for
+    layout::View drawn[2]; // each buffer's arrangement: its borders are cleared when it changes
     for (;;) {
         {
             std::unique_lock lk(frame_lock);
@@ -104,9 +117,9 @@ void display_loop() {
             fresh = false;
             for (int s = 0; s < 2; s++) shown[s] = pending[s];
         }
-        int l = layout;
-        if (cleared[back] != l) std::memset(buffers[back], 0, FB_BYTES), cleared[back] = l;
-        for (int s = 0; s < 2; s++) draw(shown[s], LAYOUT[l][s], buffers[back]);
+        layout::View v = arrange();
+        if (!(drawn[back] == v)) std::memset(buffers[back], 0, FB_BYTES), drawn[back] = v;
+        for (int s = 0; s < 2; s++) draw(shown[s], v.screen[s], buffers[back]);
         show(back);
         back ^= 1;
         sceDisplayWaitVblankStart(); // the other buffer is off the screen from here
@@ -144,8 +157,9 @@ void display_loop_gpu() {
         if (stopped) return;
         screen::Picture out[2];
         int count = 0;
+        layout::View v = arrange();
         for (int s = 0; s < 2; s++) {
-            const Rect &r = LAYOUT[layout][s];
+            const layout::Rect &r = v.screen[s];
             Frame &f = shown[s];
             backend::Image *image = f.image;
             if (!r.w || (!image && !f.w)) continue;
@@ -162,7 +176,7 @@ void display_loop_gpu() {
                 }
                 image = pictures[s][turn[s]];
             }
-            out[count++] = {image, r.x, r.y, r.w, r.h};
+            out[count++] = {image, r.x, r.y, r.w, r.h, s ? v.alpha : 1, s ? 1 : v.light, s == 1};
         }
         screen::show(out, count); // waits for the screen when it is ahead
     }
@@ -218,8 +232,6 @@ int system_language() { // the 3DS's code for the console's language
     default: return 1;
     }
 }
-
-bool inside(const Rect &r, int x, int y) { return r.w && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
 } // namespace
 
 namespace frontend {
@@ -262,19 +274,26 @@ Input input() {
 
     SceTouchData touch{};
     sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
-    static std::atomic<bool> tapped{false};
-    bool outside = false;
-    if (touch.reportNum > 0) {
-        int x = touch.report[0].x / 2, y = touch.report[0].y / 2; // the panel reports 1920x1088
-        const Rect &r = LAYOUT[layout][1];
-        if (inside(r, x, y)) {
-            in.touching = true;
-            in.touch_x = uint16_t((x - r.x) * BOTTOM_WIDTH / r.w);
-            in.touch_y = uint16_t((y - r.y) * SCREEN_HEIGHT / r.h);
-        } else outside = true;
+    layout::Finger finger;
+    if (touch.reportNum > 0) finger = {true, touch.report[0].x / 2.0f, touch.report[0].y / 2.0f}; // the panel reports 1920x1088
+    // The right stick, which the first 3DS doesn't have, arranges the screens: down for the bottom one
+    // large, up for the top one alone, left and right for another arrangement
+    int x = int(pad.rx) - 128, y = int(pad.ry) - 128;
+    std::lock_guard lk(director_lock);
+    static bool pushed = false;
+    auto flick = layout::Flick::None;
+    if (std::max(std::abs(x), std::abs(y)) < 50) pushed = false;
+    else if (!pushed && std::max(std::abs(x), std::abs(y)) > 95) {
+        pushed = true;
+        if (std::abs(x) > std::abs(y)) flick = x > 0 ? layout::Flick::Right : layout::Flick::Left;
+        else flick = y > 0 ? layout::Flick::Down : layout::Flick::Up;
     }
-    if (outside && !tapped.exchange(true)) layout = (layout + 1) % LAYOUTS;
-    if (!touch.reportNum) tapped = false;
+    if (director.flick(flick, seconds())) {
+        LOG("layout: %s for %s scenes from now on", layout::KIND_NAMES[director.kind()], layout::SCENE_NAMES[director.scene()]);
+        save_choices(director.choices());
+    }
+    layout::Touch t = director.touch(finger, seconds());
+    in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
     return in;
 }
 
@@ -335,6 +354,7 @@ void init() {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     frontend::settings().load();
+    if (std::ifstream in(choices_path()); in) director.choose({std::istreambuf_iterator<char>(in), {}});
     if (game_code::linked() && gpu_mode() != pica::gpu::Mode::Off) {
         gpu_screen = pica::gpu::start(pica::gpu::Mode::On);
         LOG("gpu: %s", gpu_screen ? "ready" : "not available, the processor draws");
