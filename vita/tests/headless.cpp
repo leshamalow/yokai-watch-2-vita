@@ -9,6 +9,7 @@
 // to each goal=<x>,<z> given
 // search: after the last goal, A here and around it until the game shows something else than the map; +<second>:...
 // then counts from there, and battle+<second>:<buttons> from the battle that follows. sweep: from there on, the stick takes the Yo-kai Lens to what is hidden.
+// +<second>:w<degrees>,<length>[,<how far, of 156>] is the stick, after the last goal.
 // <second>:t<x>,<y>,<length> is a finger on the Vita's screen, 960 by 544.
 // Presses last 0.3 s. slow: the game's own code is held up n ms for each ms or two it runs, to get the
 // timing of a slow processor, while the clocks and the drawing keep their pace. profile: from second s on,
@@ -64,6 +65,7 @@ struct Press {
     double at;
     uint32_t buttons;
     double angle = 0, walk = 0; // seconds of the stick, or 0
+    double reach = 150;         // how far it is pushed
 };
 std::atomic<bool> compare_at_fog{false};
 bool compare_at_stencil = false;
@@ -194,6 +196,8 @@ void shown(int screen, backend::Image *image) {
     if (!screen && pica::gpu::is_layer(image)) return void(cards_image = image);
     latest_image[screen] = image;
     if (!screen && compose_wanted > 0) compose_now();
+    // BLIND: hardly any looking at the pictures, which is faster. But now and then: until then Direct3D keeps all it has been given
+    if (static const bool blind = std::getenv("BLIND"); blind && perf_vita::frames[screen]++ % 16) return;
     auto &p = from_gpu[screen];
     p.resize(size_t(backend::width(image)) * backend::height(image));
     backend::read(image, p.data());
@@ -299,7 +303,7 @@ void report_cpu(double seconds, uint64_t frames) {
     pica::gpu::Report g = pica::gpu::take_report();
     if ((g.stencils || g.reasons & 4) && !stencil_seen.exchange(true)) {
         LOG("STENCIL from about %.1f s on", ::seconds());
-        found = ::seconds();
+        if (!halt) found = ::seconds(); // else it is when the player came to a halt
         if (compare_at_stencil) {
             gpu_mode = pica::gpu::Mode::Verify;
             pica::gpu::compare_from_now_on();
@@ -316,8 +320,8 @@ void report_cpu(double seconds, uint64_t frames) {
     std::string why;
     for (int i = 0; const char *name = pica::gpu::reason_name(i); i++)
         if (g.reasons >> i & 1) why += std::string(" ") + name;
-    LOG("  gpu: %d draws (%d with their vertices, %d with fog, %d with a stencil), %d left to the processor (%s ), %d loads, %d readbacks, %d copies by itself, %d textures; a frame: textures %.2f + %.2f ms, copies %.2f ms, waits %.2f ms",
-        g.gpu_draws, g.shapes, g.foggy, g.stencils, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.copied, g.textures, double(g.hash_us) / 1000 / f, double(g.texture_us) / 1000 / f,
+    LOG("  gpu: %d draws (%d with their vertices, %d with fog, %d with a stencil), %d left to the processor (%s ), %d left out, %d loads, %d readbacks, %d copies by itself, %d textures; a frame: textures %.2f + %.2f ms, copies %.2f ms, waits %.2f ms",
+        g.gpu_draws, g.shapes, g.foggy, g.stencils, g.cpu_draws, why.c_str(), g.left_out, g.loads, g.readbacks, g.copied, g.textures, double(g.hash_us) / 1000 / f, double(g.texture_us) / 1000 / f,
         double(g.copy_us) / 1000 / f, double(g.wait_us) / 1000 / f);
     LOG("  plain: %d%% of the top screen, %d%% at most; camera at %.0f %.0f %.0f", plain.load(), most_plain.exchange(0), pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
     LOG("  vertices: %d of %d draws with those of earlier pictures, %d of them changed without notice", g.kept, g.shapes, g.stale_meshes);
@@ -385,6 +389,10 @@ void watch_lens(uint32_t width, bool stencil, const float (*c)[4]) {
     if (c[3][2] != -1) return; // flat
     if (width == 72) {
         lens_at[0] = c[0][2] * 0.3f, lens_at[1] = c[1][2] * 0.3f; // it magnifies 3.33 times
+        // LENS_TRACE: a line a picture, for its speed
+        static const bool trace = std::getenv("LENS_TRACE");
+        static uint64_t traced = 0;
+        if (uint64_t now = pica::scene_info().frames; trace && now != traced) traced = now, LOG("glass %.3f %llu: %.4f %.4f", seconds(), (unsigned long long)now, lens_at[0].load(), lens_at[1].load());
         if (found > 0 && !hidden_seen.exchange(true)) LOG("lens: %.1f s, something is hidden here", seconds());
     } else if (width == 480 && stencil) {
         // LENS_SLOW=<ms>: as if this draw took that long, which it did on the console while the processor made it
@@ -587,7 +595,10 @@ Input input() {
     if (int h = heading; h >= 0) in.circle_x = int16_t(150 * std::cos(h * 0.7853982)), in.circle_y = int16_t(150 * std::sin(h * 0.7853982));
     if (stick[0] != 0 || stick[1] != 0) in.circle_x = int16_t(stick[0]), in.circle_y = int16_t(stick[1]);
     for (auto &p : after)
-        if (found > 0 && s >= found + p.at && s < found + p.at + 0.3) in.buttons |= p.buttons;
+        if (double t = s - found - p.at; found > 0 && t >= 0) {
+            if (p.walk > 0 && t < p.walk) in.circle_x = int16_t(p.reach * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(p.reach * std::sin(p.angle / 57.2958));
+            else if (p.walk == 0 && t < 0.3) in.buttons |= p.buttons;
+        }
     for (auto &p : in_battle)
         if (battle > 0 && s >= battle + p.at && s < battle + p.at + 0.3) in.buttons |= p.buttons;
     for (auto &p : presses)
@@ -623,7 +634,7 @@ Input input() {
         else if (since && i.serial > since + 20) since = 0, LOG("scene at %.1f s: %s", s, now.c_str());
     }
     uint32_t held = in.buttons;
-    if (director.act(&in, finger)) LOG("layout: %.1f s, SELECT or a finger, %s screen", s, layout::SCREEN_NAMES[director.shown()]);
+    if (director.act(&in, finger, s)) LOG("layout: %.1f s, SELECT or a finger, %s screen", s, layout::SCREEN_NAMES[director.shown()]);
     static uint32_t kept_back = 0;
     if (uint32_t k = held & ~in.buttons & ~uint32_t(BTN_SELECT); k != kept_back)
         if (kept_back = k) LOG("layout: %.1f s, buttons %x are not for the game", s, k);
@@ -742,6 +753,10 @@ int main(int argc, char **argv) {
         }
         if (Tap t{0, 0, 0, 0.15}; std::sscanf(argv[i], "battle+%lf:t%f,%f,%lf", &t.at, &t.x, &t.y, &t.length) >= 3) {
             taps_in_battle.push_back(t);
+            continue;
+        }
+        if (double at, angle, length, far_ = 150; argv[i][0] == '+' && std::sscanf(argv[i], "+%lf:w%lf,%lf,%lf", &at, &angle, &length, &far_) >= 3) {
+            after.push_back({at, 0, angle, length, far_});
             continue;
         }
         if (double at; std::sscanf(argv[i], "battle+%lf:", &at) == 1) {

@@ -53,7 +53,7 @@ static bool stick(Director &d) {
     Input in;
     in.circle_x = 100;
     d.act(&in, {});
-    return in.circle_x == 100;
+    return in.circle_x > 90; // the lens takes it in its own way
 }
 static Touch touch(Director &d, Finger f) {
     Input in;
@@ -292,6 +292,50 @@ int main() {
     check(h.shown() == BOTTOM, "for as long as the battle lasts");
     select(h), sight.orders = false, see(2.7);
     check(h.shown() == BOTTOM, "the fight chosen before an order doesn't hide it");
+
+    // the Yo-kai Lens: the stick starts and stops softly, a finger anywhere on the picture takes the lens along
+    Director l;
+    for (map = false, watch = true; l.scene() != LENS && now < 1e6;) play(l, 40, 38, 2, 1, 0.1);
+    watch = false;
+    check(l.shown() == TOP && l.overlay() == hud::NONE, "the lens is on the top screen, alone");
+    double at = 100;
+    auto lens = [&](int x, int y, Finger f) {
+        Input in;
+        in.circle_x = int16_t(x), in.circle_y = int16_t(y);
+        l.act(&in, f, at += 1.0 / 60);
+        return in;
+    };
+    lens(0, 0, {});
+    int first = lens(156, 0, {}).circle_x, last = first;
+    bool rises = true;
+    for (int i = 0; i < 30; i++) {
+        int x = lens(156, 0, {}).circle_x;
+        rises &= x >= last, last = x;
+    }
+    check(first > 43 && first < 90 && rises && last > 148 && last <= 156, "pushed all the way: slow at first, then as fast as the game goes");
+    for (int i = 0; i < 30; i++) last = lens(70, 0, {}).circle_x;
+    check(last > 45 && last < 100, "pushed a little: slowly, but it moves");
+    for (int i = 0; i < 30; i++) lens(110, 110, {});
+    Input aslant = lens(110, 110, {});
+    check(std::abs(aslant.circle_x - aslant.circle_y) <= 1 && aslant.circle_x > 100, "aslant: as fast, in the same direction");
+    for (int i = 0; i < 12; i++) aslant = lens(0, 0, {});
+    check(!aslant.circle_x && !aslant.circle_y, "let go: it stops in a fifth of a second");
+    Input in = lens(0, 0, {true, 700, 100});
+    check(in.touching && in.touch_x == 160 && in.touch_y == 120, "a finger comes down: the lens doesn't jump");
+    int before = 160;
+    bool steady = true;
+    for (int i = 1; i <= 60; i++) in = lens(0, 0, {true, 700 - 4.0f * float(i), 100 + 2.0f * float(i)}), steady &= in.touch_x <= before && before - in.touch_x <= 3, before = in.touch_x;
+    for (int i = 0; i < 20; i++) in = lens(0, 0, {true, 460, 220});
+    check(steady && std::abs((160 - in.touch_x) * 1.556f * WIDTH / 400 - 240) < 5 && std::abs((in.touch_y - 120) * 1.556f * HEIGHT / 240 - 120) < 5, "the lens goes as far as the finger does");
+    bool still = true;
+    for (int i = 0; i < 40; i++) still &= lens(0, 0, {true, 460 + (i % 2 ? 0.8f : -0.8f), 220}).touch_x == in.touch_x;
+    check(still, "a finger that rests leaves it still");
+    check(!lens(0, 0, {}).touching, "lifted");
+    in = lens(0, 0, {true, 100, 500});
+    check(in.touch_x == 160 && in.touch_y == 120, "and down elsewhere: from where the lens is");
+    lens(0, 0, {}), select(l);
+    check(l.shown() == BOTTOM && !stick(l) && touch(l, {true, 480, 272}).x == 160, "SELECT: the bottom screen, touched as it is");
+
     Director off;
     off.choose("hud=off"), off.see(sight, now), explore(off, 1);
     check(off.shown() == TOP && off.overlay() == hud::NONE, "hud=off: whole screens only");

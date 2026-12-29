@@ -32,7 +32,7 @@ void request_draw_burst(const std::string &dir, int frames);
 // adds a line to the draw log being recorded (the renderer's own decisions)
 void draw_log_note(const char *line);
 // a screen's frame is finished (its display transfer): `height` 400 top, 320 bottom
-void scene_frame_done(uint32_t height);
+void scene_frame_done(uint32_t height, bool again = false); // again: the same picture, for the other eye
 
 // GX commands from gsp::Gpu (addresses are guest virtual)
 void run_command_list(uint32_t addr, uint32_t size);

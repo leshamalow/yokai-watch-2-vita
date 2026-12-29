@@ -207,9 +207,13 @@ void draw_now(Program *p, const Sampler *samplers, const Uniforms &uniforms, con
     if (sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count) < 0) failures++;
 }
 
+gxm::Work work_of(const Image *i) { // the game's screens are on their side until they are copied to the LCD's
+    return i->height == 400 ? gxm::TOP : i->height == 320 ? gxm::BOTTOM : i->height == 240 ? gxm::COPY : gxm::SMALL;
+}
+
 // a new scene on the same target, once the GPU is done with everything: the ring starts over
 void restart() {
-    gxm::end();
+    gxm::end(work_of(drawing));
     sceGxmFinish(gxm::context());
     finished = scene++, ring_at = 0;
     drawing->scene = scene;
@@ -546,7 +550,7 @@ void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms
 }
 
 void end() {
-    gxm::end();
+    gxm::end(work_of(drawing));
     scene++;
     drawing = nullptr, drawing_depth = nullptr;
     gpu_lock.unlock();
@@ -587,12 +591,13 @@ void show(const compose::Piece *pieces, int count, backend::Image *const picture
             std::memcpy(to + compose::VERTICES, v, sizeof v);
             draw_now(plain, nullptr, u, to + compose::VERTICES, 6);
         }
+        static Program *whole_only = compose::plain_program();
         for (int i = 0; i < draws; i++) {
             Image *image = pictures[batches[i].source];
             Sampler s[SAMPLERS];
             s[0] = {image, true, CLAMP, CLAMP};
             compose::uniforms(image, &u);
-            draw_now(program, s, u, to + batches[i].first, batches[i].count);
+            draw_now(batches[i].whole && whole_only ? whole_only : program, s, u, to + batches[i].first, batches[i].count);
         }
         gxm::end_frame_scene();
         scene++;

@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -505,6 +506,23 @@ void apply_writes() {
             }
 }
 
+// ---- the right eye ----
+
+// Yo-kai Watch 2 draws what is seen through the Yo-kai Lens once for each eye, even with the 3D turned all the way down: the right
+// one's picture goes to a framebuffer that is never shown. That was half of the GPU's work there. So what leads to such a
+// picture is left out, once one has come: everything between the left one's and it, but for the bottom screen's
+struct Eyes {
+    bool left = false, right = false; // whose picture is done, since the bottom screen's
+    bool twice = false;               // the last time there were both, and the right one's framebuffer has never been shown
+    bool dropped = false;             // the transfer that comes now is of a picture that hasn't been drawn
+} eyes;
+std::atomic<uint32_t> shown_tops[8]; // framebuffers that have been on the top screen
+std::atomic<uint32_t> shown_count{0};
+bool was_shown(uint32_t address) {
+    return std::any_of(std::begin(shown_tops), std::end(shown_tops), [=](auto &a) { return a == address; });
+}
+bool leaving_out() { return eyes.twice && eyes.left && !eyes.right; }
+
 // ---- lookup tables ----
 
 // The game keeps rewriting the PICA's 24 tables for lighting, and one for fog, often with the same few contents. Each content is a row of
@@ -849,7 +867,35 @@ void begin_list() {
     tidy_meshes();
 }
 
+void top_shows(uint32_t address) {
+    if (address && !was_shown(address)) shown_tops[shown_count++ % std::size(shown_tops)] = address;
+}
+
+bool for_right_eye(uint32_t in_h, uint32_t out, uint32_t flags) {
+    static const bool keep = std::getenv("KEEP_RIGHT_EYE"); // to compare
+    eyes.dropped = leaving_out(); // even a copy that stays in tiles: a texture for that picture
+    if (flags & 0x22) return false;
+    if (in_h == 320) {
+        if (eyes.left && !eyes.right) eyes.twice = false;
+        eyes.left = eyes.right = eyes.dropped = false;
+        return false;
+    }
+    if (in_h != 400) return false;
+    if (eyes.left && !was_shown(out)) {
+        eyes.right = true, eyes.twice = mode == Mode::On && !keep;
+        return true;
+    }
+    if (eyes.left && !eyes.right) eyes.twice = false;
+    eyes.left = was_shown(out), eyes.right = false;
+    return false;
+}
+
 bool takes_draw() {
+    if (leaving_out() && (regs[FB_DIM] >> 12 & 0x3FF) + 1 != 320) {
+        cur = Current{}; // skipped
+        report.left_out++;
+        return true;
+    }
     apply_writes();
     if (mode == Mode::Verify) { // the software rasterizer draws all of them
         Buffers b = latch_buffers();
@@ -1391,6 +1437,7 @@ static bool copy_picture(Surface &from, Surface *to, uint32_t x, uint32_t y, uin
 // power of two, by lines of tiles
 bool texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_width, uint32_t out_gap) {
     if (mode != Mode::On) return false;
+    if (leaving_out()) return true;
     apply_writes();
     Surface *from = nullptr;
     for (auto &s : surfaces)
@@ -1409,6 +1456,7 @@ bool texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uin
 
 bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h, uint32_t flags) {
     if (mode == Mode::Off) return false;
+    if (eyes.dropped) return true;
     apply_writes();
     end_scene();
     uint32_t p = physical(in);

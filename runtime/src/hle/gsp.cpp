@@ -26,6 +26,7 @@
 namespace pica::gpu {
 void flushed(uint32_t addr, uint32_t size);
 bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control);
+void top_shows(uint32_t addr);
 } // namespace pica::gpu
 #endif
 
@@ -92,6 +93,9 @@ struct Gsp : Service {
         if (lcd[screen].addr != info[1]) screens_changed = true;
         LOG_GPU("screen %u shows %08x (stride %u, format %u)", screen, info[1], info[3], info[4]);
         lcd[screen] = {info[1], info[3], info[4]};
+#ifdef CLOCKWORK_SHARED_DRAWS
+        if (screen == 0) pica::gpu::top_shows(info[1]); // the left eye's; info[2] is the right one's
+#endif
     }
 
     // games queue framebuffer swaps in shared memory (0x200 + thread * 0x80, one 0x40-byte

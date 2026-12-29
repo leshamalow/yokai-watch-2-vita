@@ -763,7 +763,7 @@ void request_draw_burst(const std::string &dir, int frames) {
     draw_log_state = 1;
 }
 
-void scene_frame_done(uint32_t height) {
+void scene_frame_done(uint32_t height, bool again) {
     if (height == 400) anchored.clear(), centered.clear();
     if (height == 400 && draw_log_state) {
         std::lock_guard lk(draw_log_lock);
@@ -791,7 +791,7 @@ void scene_frame_done(uint32_t height) {
         scene_published.top_draws = scene_building.top_draws;
         scene_published.top_3d_draws = scene_building.top_3d_draws;
         scene_building.top_draws = scene_building.top_3d_draws = 0;
-        scene_published.frames++;
+        scene_published.frames += !again;
     } else if (height == 320) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_textures = std::move(scene_building.bottom_textures);

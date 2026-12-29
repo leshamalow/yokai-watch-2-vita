@@ -2,8 +2,10 @@
 
 #include "log.h"
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <map>
 
 #include <psp2/display.h>
@@ -112,6 +114,7 @@ bool init() {
         if (!ok("sceGxmInitialize", sceGxmInitialize(&p))) return false;
     }
     if (!create_context() || !create_patcher()) return false;
+    *sceGxmGetNotificationRegion() = 0;
     for (int i = 0; i < BUFFERS; i++)
         if (!make_target(&screen[i], WIDTH, HEIGHT) || !ok("sceGxmSyncObjectCreate", sceGxmSyncObjectCreate(&sync[i]))) return false;
     return true;
@@ -195,7 +198,22 @@ static bool begin_scene(Target &t, SceGxmSyncObject *fragment_sync, SceGxmDepthS
 }
 
 void begin(Target &t, SceGxmDepthStencilSurface *depth) { begin_scene(t, nullptr, depth); }
-void end() { ok("sceGxmEndScene", sceGxmEndScene(ctx, nullptr, nullptr)); }
+
+// The GPU notes the number of each scene it is done with
+const char *const WORK_NAMES[WORKS] = {"top screen", "bottom screen", "small pictures", "copies", "the console's screen"};
+static std::atomic<uint32_t> ended{0};
+static std::atomic<uint8_t> works[256];
+void end(Work work) {
+    uint32_t number = ended + 1;
+    works[number % std::size(works)] = uint8_t(work);
+    SceGxmNotification note{sceGxmGetNotificationRegion(), number};
+    ok("sceGxmEndScene", sceGxmEndScene(ctx, nullptr, &note));
+    ended = number;
+}
+Work busy_with() {
+    uint32_t last = ended, done = *sceGxmGetNotificationRegion();
+    return done == last ? WORKS : Work(works[(done + 1) % std::size(works)].load());
+}
 
 bool begin_frame() { return begin_scene(screen[back], sync[back]); }
 

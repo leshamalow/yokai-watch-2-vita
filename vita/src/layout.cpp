@@ -1,6 +1,7 @@
 #include "layout.h"
 
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 
 namespace layout {
@@ -117,7 +118,39 @@ void Director::flip() {
     finger_ = finger_ == FREE ? FREE : IGNORED;
 }
 
-bool Director::act(frontend::Input *in, Finger f) {
+// ---- the lens ----
+
+// as measured in the game: below 43 of 156 the stick does nothing, then each 15.4 more is a pixel a picture, to 7 of them
+constexpr float STILL = 43, A_PIXEL = 15.4f, FASTEST = 7;
+constexpr float PEN = 1.556f; // how many of the top screen's pixels the lens goes for each of the finger's on the bottom one
+
+static float towards(double *at, double now, float seconds) { // how much of the way is done since `at`, when most takes that long
+    float dt = float(std::clamp(now - *at, 0.0, 0.1));
+    *at = now;
+    return now > 0 ? 1 - std::exp(-dt / seconds) : 1;
+}
+
+void LensHand::stick(frontend::Input *in, double now) {
+    float x = in->circle_x, y = in->circle_y, r = std::hypot(x, y);
+    float t = std::clamp((r - 20) / 130, 0.0f, 1.0f), speed = FASTEST * t * std::sqrt(t); // finer near the middle
+    float share = towards(&stick_at_, now, speed > 0 ? 0.06f : 0.03f);
+    x_ += ((r > 0 ? speed * x / r : 0) - x_) * share, y_ += ((r > 0 ? speed * y / r : 0) - y_) * share;
+    float now_ = std::hypot(x_, y_), push = now_ < 0.15f ? 0 : (STILL + A_PIXEL * now_) / now_;
+    in->circle_x = int16_t(std::clamp(x_ * push, -156.0f, 156.0f)), in->circle_y = int16_t(std::clamp(y_ * push, -156.0f, 156.0f));
+}
+
+void LensHand::finger(frontend::Input *in, Finger f, double now) {
+    if (!down_) down_ = true, from_ = f, pen_x_ = 160, pen_y_ = 120, told_x_ = 160, told_y_ = 120, finger_at_ = now;
+    float share = towards(&finger_at_, now, 0.03f);
+    pen_x_ += (160 + (f.x - from_.x) * 400 / WIDTH / PEN - pen_x_) * share, pen_y_ += (120 + (f.y - from_.y) * 240 / HEIGHT / PEN - pen_y_) * share;
+    // a finger that rests isn't quite still: a pixel only changes once most of the next one is there
+    if (std::fabs(pen_x_ - float(told_x_)) > 0.65f) told_x_ = int(std::lround(pen_x_));
+    if (std::fabs(pen_y_ - float(told_y_)) > 0.65f) told_y_ = int(std::lround(pen_y_));
+    in->touching = true;
+    in->touch_x = uint16_t(std::clamp(told_x_, 1, 318)), in->touch_y = uint16_t(std::clamp(told_y_, 1, 238));
+}
+
+bool Director::act(frontend::Input *in, Finger f, double now) {
     using namespace frontend;
     Screen before = shown();
     uint32_t held = in->buttons, pressed = held & ~held_;
@@ -126,7 +159,10 @@ bool Director::act(frontend::Input *in, Finger f) {
 
     in->touching = false;
     uint32_t by_finger = 0;
+    bool lens = scene_ == LENS && shown() == TOP;
     if (!f.down) finger_ = FREE;
+    else if (finger_ == FREE && lens) finger_ = LENS_FINGER;
+    else if (finger_ == LENS_FINGER && !lens) finger_ = IGNORED;
     else if (finger_ == FREE) { // what is it on?
         finger_ = IGNORED;
         const Rect whole = view_of(BOTTOM).place;
@@ -141,6 +177,8 @@ bool Director::act(frontend::Input *in, Finger f) {
             if (finger_ == GAME && spot_.other) flip();
         }
     }
+    if (finger_ == LENS_FINGER) hand_.finger(in, f, now);
+    else hand_.lift();
     if (finger_ == GAME && spot_.button) by_finger = spot_.button;
     else if (finger_ == GAME) { // it may slide off: the game keeps it, at the edge
         const compose::Box &p = spot_.place, &t = spot_.touches;
@@ -154,6 +192,7 @@ bool Director::act(frontend::Input *in, Finger f) {
     stale_ = (stale_ | ~allowed) & held;
     in->buttons = (held & ~stale_) | by_finger;
     if (!all_act()) in->circle_x = in->circle_y = 0;
+    if (lens && shown() == TOP) hand_.stick(in, now);
     return shown() != before;
 }
 

@@ -13,7 +13,8 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
         const Piece &p = pieces[i];
         const backend::Image *image = pictures[p.source];
         if (!image || p.to.w <= 0 || p.to.h <= 0 || p.alpha <= 0) continue;
-        if (!draws || batches[draws - 1].source != p.source) batches[draws++] = {p.source, at, 0};
+        bool whole = !i && p.source == TOP && p.to.w >= WIDTH && p.to.h >= HEIGHT && p.radius == 0 && p.ring == 0 && p.alpha == 1 && p.turn == 0;
+        if (!draws || batches[draws - 1].source != p.source || batches[draws - 1].whole) batches[draws++] = {p.source, at, 0, whole};
         // pieces are given for the game's 400 or 320 by 240, whatever size the picture was drawn at
         float w = p.source == TOP || p.source == CARDS ? 400 : p.source == BOTTOM ? 320 : float(backend::width(image)), h = p.source == MARKS ? float(backend::height(image)) : 240;
         float scale = std::max(p.to.w / std::max(p.from.w, 1e-3f) * w / float(backend::width(image)), 1.0f);
@@ -37,7 +38,18 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
     return draws;
 }
 
-// Colors come multiplied by their alpha. Enlarged, a pixel stays one, and only its edge is mixed with the next
+// Enlarged, a pixel stays one, and only its edge is mixed with the next. k0: the picture's size, and 1 over it
+static const char *const PLACE = "    float2 place = at0.xy * k0.xy - 0.5f, whole = floor(place);\n"
+                                 "    place = (whole + saturate((place - whole - 0.5f) * at0.z + 0.5f) + 0.5f) * k0.zw;\n";
+
+backend::Program *plain_program() {
+    std::string sampler = backend::HLSL ? " : register(s0)" : " : TEXUNIT0", result = backend::HLSL ? "SV_Target" : "COLOR";
+    static backend::Program *made = backend::program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0" + sampler + ", uniform float4 k0) : " + result + " {\n" + PLACE +
+                                                     "    return float4(tex2D(tex0, place).rgb, 1.0f);\n}\n", {});
+    return made;
+}
+
+// Colors come multiplied by their alpha
 backend::Program *program() {
     static backend::Program *made = nullptr;
     static bool tried = false;
@@ -46,8 +58,7 @@ backend::Program *program() {
     std::string sampler = backend::HLSL ? " : register(s0)" : " : TEXUNIT0", result = backend::HLSL ? "SV_Target" : "COLOR";
     made = backend::program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, float2 at : TEXCOORD2, float2 reach : TEXCOORD3, float4 edge : TEXCOORD4,\n"
                             "    uniform sampler2D tex0" + sampler + ", uniform float4 k0) : " + result + " {\n"
-                            "    float2 place = at0.xy * k0.xy - 0.5f, whole = floor(place);\n"
-                            "    place = (whole + saturate((place - whole - 0.5f) * at0.z + 0.5f) + 0.5f) / k0.xy;\n"
+                            + PLACE +
                             "    float4 t = tex2D(tex0, place);\n"
                             "    float2 q = abs(at) - reach + edge.x;\n"
                             "    float outside = length(max(q, float2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - edge.x;\n" // how far, in pixels
@@ -65,6 +76,9 @@ backend::Program *simple_program() {
     return made;
 }
 
-void uniforms(const backend::Image *picture, backend::Uniforms *u) { u->k[0][0] = float(backend::width(picture)), u->k[0][1] = float(backend::height(picture)); }
+void uniforms(const backend::Image *picture, backend::Uniforms *u) {
+    u->k[0][0] = float(backend::width(picture)), u->k[0][1] = float(backend::height(picture));
+    u->k[0][2] = 1 / u->k[0][0], u->k[0][3] = 1 / u->k[0][1];
+}
 
 } // namespace compose

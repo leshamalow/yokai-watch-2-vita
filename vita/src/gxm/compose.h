@@ -29,12 +29,14 @@ constexpr int PIECES = 72; // at most, in one picture
 struct Batch {
     Source source;
     uint32_t first, count; // vertices
+    bool whole = false;    // one picture all over the console's screen, for plain_program()
 };
 constexpr int VERTICES = 6 * PIECES;
 // writes the vertices; how many draws they make
 int build(const Piece *pieces, int count, const backend::Image *const pictures[SOURCES], backend::Vertex *to, Batch batches[PIECES]);
 // the program for them; what it blends with is what is there already
 backend::Program *program();
+backend::Program *plain_program(); // the same without shapes nor blending, for half a million pixels each time; or null
 backend::Program *simple_program(); // a whole screen and nothing else, should the compiler not like that one
 void uniforms(const backend::Image *picture, backend::Uniforms *u);
 

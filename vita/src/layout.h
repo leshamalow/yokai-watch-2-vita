@@ -49,6 +49,23 @@ struct Finger {
     float x = 0, y = 0;
 };
 
+// What moves the Yo-kai Lens over the top screen. The game takes a fixed step a picture, all or nothing, from the stick, and a finger
+// on the bottom screen, which isn't shown. Here both end up alike: the lens starts and stops softly, and never jumps
+class LensHand {
+public:
+    void stick(frontend::Input *in, double now);
+    void finger(frontend::Input *in, Finger f, double now); // anywhere: the lens goes as far as the finger does
+    void lift() { down_ = false; }
+
+private:
+    float x_ = 0, y_ = 0;           // the speed the lens has now, in the top screen's pixels a picture
+    double stick_at_ = 0, finger_at_ = 0;
+    bool down_ = false;
+    Finger from_;                   // where the finger came down
+    float pen_x_ = 0, pen_y_ = 0;   // where the game's is, and what it was told
+    int told_x_ = 0, told_y_ = 0;
+};
+
 // Follows the game and the player. One thread at a time
 class Director {
 public:
@@ -60,7 +77,8 @@ public:
     // them that act on what is shown, and with the bottom screen's touches. SELECT shows the other screen and is never the game's.
     // A button held down since before its screen was shown only counts once it is pressed again; a finger stays with what it was
     // put on until it is lifted. True: another screen
-    bool act(frontend::Input *in, Finger finger);
+    // `now`: for the lens
+    bool act(frontend::Input *in, Finger finger, double now = 0);
 
     Scene scene() const { return scene_; }
     Screen shown() const { return chosen_[scene_] ? Screen(chosen_[scene_] - 1) : home(); }
@@ -90,7 +108,8 @@ private:
     double since_ = 0;
     uint64_t serial_ = 0;
     uint32_t held_ = 0, stale_ = 0; // stale: held since before the game could have them
-    enum { FREE, GAME, IGNORED } finger_ = FREE; // whom the finger that is down belongs to
+    enum { FREE, GAME, LENS_FINGER, IGNORED } finger_ = FREE; // whom the finger that is down belongs to
+    LensHand hand_;
 
 public:
     Director();

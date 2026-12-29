@@ -7,6 +7,7 @@
 #include "perf_vita.h"
 
 #include "big_file.h"
+#include "gxm/device.h"
 #include "gxm/renderer.h"
 #include "kernel/kernel.h"
 #include "log.h"
@@ -103,6 +104,8 @@ void check_stall() {
     }
 }
 
+std::atomic<int> looks{0}, seen_at[gxm::WORKS]; // at what the GPU is doing, by watch_gpu()
+
 void report(uint64_t elapsed) {
     double s = double(elapsed) / 1e6;
     SceKernelFreeMemorySizeInfo free{};
@@ -145,18 +148,36 @@ void report(uint64_t elapsed) {
     std::string why;
     for (int i = 0; const char *name = pica::gpu::reason_name(i); i++)
         if (g.reasons >> i & 1) why += std::string(" ") + name;
-    LOG("gpu: %d draws (%d with their vertices, %d with fog, %d with a stencil) in %d scenes, %d left to the processor (%s ), %d loads, %d readbacks, %d copies by itself, %d textures (%d KB read again, %d changed without notice), "
+    LOG("gpu: %d draws (%d with their vertices, %d with fog, %d with a stencil) in %d scenes, %d left to the processor (%s ), %d left out, %d loads, %d readbacks, %d copies by itself, %d textures (%d KB read again, %d changed without notice), "
         "%d fills of %d done; ms a second: checking textures %.0f, converting them %.0f, copies %.0f, waiting for the GPU %.0f",
-        g.gpu_draws, g.shapes, g.foggy, g.stencils, g.scenes, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.copied, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
+        g.gpu_draws, g.shapes, g.foggy, g.stencils, g.scenes, g.cpu_draws, why.c_str(), g.left_out, g.loads, g.readbacks, g.copied, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
         double(g.copy_us) / 1000 / s, double(g.wait_us) / 1000 / s);
     LOG("gpu: %d draws with earlier pictures' vertices, %d of them changed without notice", g.kept, g.stale_meshes);
     if (int n = backend::take_failures()) LOG("gpu: %d draws REFUSED by sceGxm", n);
+    if (int all = looks.exchange(0)) {
+        std::string line;
+        int busy = 0;
+        for (int i = 0; i < gxm::WORKS; i++) {
+            int n = seen_at[i].exchange(0) * 1000 / all;
+            busy += n, line += std::string(i ? ", " : "") + gxm::WORK_NAMES[i] + " " + std::to_string(n);
+        }
+        LOG("gpu: busy %d ms a second: %s", busy, line.c_str());
+    }
     if (g.foggy) LOG("camera at %.0f %.0f %.0f", pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
     if (g.compared) LOG("verify: %.3f%% of %lld pixels differ, worst by %d", 100.0 * double(g.different) / double(g.compared), g.compared, g.worst);
+}
+void watch_gpu() {
+    set_priority(96);
+    for (;;) {
+        sceKernelDelayThread(2000);
+        if (gxm::Work w = gxm::busy_with(); w < gxm::WORKS) seen_at[w]++;
+        looks++;
+    }
 }
 } // namespace
 
 void start() {
+    if (pica::gpu::active()) std::thread(watch_gpu).detach();
     std::thread([] {
         set_priority(96);
         uint64_t last = sceKernelGetProcessTimeWide();

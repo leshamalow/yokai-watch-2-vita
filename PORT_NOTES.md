@@ -13,8 +13,8 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Vitesse dans la rue | **16 à 30 vraies images par seconde, le plus souvent au-dessus de 23** (console, 29 décembre au matin), contre 10 à 17 la veille |
 | Sauvegarde | Celle du jeu fini est en place et se charge, confirmé sur console |
 | Un seul écran | Image du haut sur toute la Vita, avec les signes utiles de l'écran du bas autour (exploration, combat, résultats) ; **SELECT** montre l'écran du bas entier. **Exploration confirmée sur console**, 30 images par seconde ; combat et résultats vérifiés sur PC seulement |
-| Loupe Yo-kai | **Confirmé sur console** (29 décembre, 11 h 30) : stencil conforme, 25 sur 25, Yo-kai attrapé. Le plus souvent 18 à 30 images par seconde, un creux à 8 |
-| Combats | **Confirmé sur console** : combat lancé par la loupe, gagné, retour dans la rue. 18 à 29 images par seconde |
+| Loupe Yo-kai | Marche sur console (29 décembre, 11 h 30) : stencil conforme, Yo-kai attrapé. **Lente, 17 à 19 vraies images par seconde** (journal de 14 h 35) : cause trouvée et corrigée depuis, voir « Lenteur de la loupe ». Gain à mesurer sur console |
+| Combats | **Confirmé sur console** : combats lancés par la loupe, gagnés, résultats, retour dans la rue. 28 à 30 images par seconde (journal de 14 h 35) |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Multijoueur | Non porté |
 
@@ -362,6 +362,14 @@ Exploration :
 | Tourner la caméra | coins de la mini-carte | L et R (ensemble : recentrer) | sur L ou R |
 | Carte entière | mini-carte, en bas à gauche | SELECT | sur la mini-carte |
 
+Loupe :
+
+| Action | Touche de la Vita | Au doigt |
+|---|---|---|
+| Déplacer la loupe | Stick | glisser n'importe où sur l'image |
+| Attraper un insecte, ferrer un poisson | Rond (A) | toucher l'image |
+| Refermer | Croix (B) | - |
+
 Combat :
 
 | Signe | Place | Touche de la Vita | Au doigt |
@@ -455,6 +463,40 @@ Recherche faite sur PC, en attribuant chaque pixel différent entre les deux ren
 
 Les artefacts vus par le joueur n'ont pas pu être observés directement : rien d'anormal sur ses vidéos. Pour la suite, une vidéo de
 l'endroit et le journal (qui donne la position) permettraient de les rejouer sur PC.
+
+### Lenteur de la loupe Yo-kai
+
+**Symptôme** (console, 29 décembre) : tout ralentit dès que la loupe est ouverte, curseur compris, au stick comme au doigt.
+
+**Mesure** (journal de 14 h 35) : le fil de dessin attend la puce 440 ms par seconde, contre 13 dans la rue. Le journal annonçait 34 à
+38 « vraies » images par seconde ; il en comptait deux par pas du jeu. Le jeu ne faisait en fait que **17 à 19 pas par seconde**, pour 30 visés.
+
+**Cause.** Dans la loupe, le jeu dessine l'écran du haut **une fois pour chaque œil**, relief éteint ou non : le décor vu dans le verre
+(72 x 120), sa copie, puis toute la scène en 480 x 400. L'image de l'œil droit part dans une mémoire que l'écran ne montre jamais. Dans la rue et en
+combat, il n'en dessine qu'une. La moitié du travail de la puce était donc perdue. Ni le HUD (absent de cette vue), ni une relecture de
+pixels (0 dans le journal), ni une allocation n'étaient en cause.
+
+Le curseur, lui, avance d'une distance fixe par pas du jeu, 7 pixels au plus. À 17 pas par seconde, il allait presque deux fois moins vite.
+
+**Corrections.**
+
+- **L'image de l'œil droit n'est plus dessinée** (`Eyes`, `for_right_eye`, `renderer.cpp`). Elle est reconnue à son adresse, jamais donnée à
+  l'écran (`top_shows`, `gsp.cpp`), et sautée à partir de la deuxième fois. Si le jeu montre un jour cette adresse, ou s'arrête d'en
+  dessiner deux, rien n'est plus sauté dès l'image suivante. `KEEP_RIGHT_EYE=1` la garde, pour comparer.
+- **L'écran de la Vita n'est plus recomposé pour rien** : l'image était annoncée 60 fois par seconde, et recomposée autant, alors que le jeu en
+  fait 30. Une image déjà montrée est ignorée (`show_gpu_picture`).
+- **Composition plus légère** : l'image du haut, un demi-million de pixels, passe par un programme sans coins, liseré ni mélange (`plain_program`).
+  Les signes gardent le leur. Vaut partout, pas seulement dans la loupe.
+- **Stick et doigt harmonisés** (`LensHand`, `layout.cpp`). Le jeu ne réagit pas sous 43 (sur 156) puis ajoute un pixel par tranche de
+  15,4 : le stick répond maintenant dès qu'il bouge, avec une course plus fine près du centre, et la vitesse monte et descend en 0,06 et 0,03 s. **Le doigt marche
+  directement sur l'image** : il fallait jusqu'ici afficher l'écran du bas. La loupe avance exactement d'autant que lui, sans sauter à l'endroit
+  touché ; un doigt posé ne la fait pas trembler. Un simple toucher reste un toucher pour le jeu (attraper un insecte).
+
+**Sur PC** : 55 dessins par pas au lieu de 110 ; 21,7 pas par seconde au lieu de 15,1 à charge égale. Avec les réglages de la console (`GPU_ASIDE`, `GPU_SLOW=45`),
+aucune image grise sur 1 198. Glissement de 216 pixels au doigt : 88 pixels du jeu, pour 90 demandés. **Sur console : pas encore mesuré.**
+
+**Mesure ajoutée au journal** : `gpu: busy <n> ms a second: top screen ..., small pictures ..., the console's screen ...`. La puce note la fin de
+chaque scène, et un fil regarde toutes les 2 ms à laquelle elle en est.
 
 ### Blocage dans la loupe Yo-kai, avant un combat
 
@@ -631,7 +673,8 @@ distribuer.
 10. ~~Vitesse dans la rue~~ : mesurée, 16 à 30 images par seconde.
 11. ~~Loupe Yo-kai~~, ~~combats~~ : confirmés sur console.
 12. HUD autour de l'image : fait, à essayer sur console.
-13. Ce qui fige encore l'image pendant les chargements, et le creux à 8 images par seconde en entrant dans la loupe.
+13. ~~Lenteur de la loupe~~ : corrigée, à mesurer sur console.
+14. Ce qui fige encore l'image pendant les chargements.
 
 ### Alternative : l'émulateur Azahar pour Vita
 

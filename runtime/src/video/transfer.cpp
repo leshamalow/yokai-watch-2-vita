@@ -15,6 +15,7 @@
 // the Vita's GPU renderer (vita/src/gxm/renderer.cpp)
 namespace pica::gpu {
 bool texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_width, uint32_t out_gap);
+bool for_right_eye(uint32_t in_h, uint32_t out, uint32_t flags);
 }
 #endif
 
@@ -71,7 +72,11 @@ void display_transfer(uint32_t in, uint32_t out, uint32_t in_dims, uint32_t out_
     uint32_t in_w = in_dims & 0xFFFF, in_h = in_dims >> 16;
     uint32_t out_w = out_dims & 0xFFFF, out_h = out_dims >> 16;
     uint32_t in_fmt = (flags >> 8) & 7, out_fmt = (flags >> 12) & 7, scale = (flags >> 24) & 3;
+#ifdef CLOCKWORK_SHARED_DRAWS
+    scene_frame_done(in_h, gpu::for_right_eye(in_h, out, flags));
+#else
     scene_frame_done(in_h);
+#endif
     if (flags & 8) {
         LOG("pica: display transfer in raw-copy mode is not supported");
         return;

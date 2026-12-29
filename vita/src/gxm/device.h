@@ -58,7 +58,11 @@ bool make_target(Target *t, int width, int height);
 // the same in memory of the caller's: `stride` rounded up to 64 pixels, 4 bytes each
 bool make_target(Target *t, int width, int height, uint32_t *pixels);
 void begin(Target &t, SceGxmDepthStencilSurface *depth = nullptr); // null: one that isn't kept
-void end();
+// what a scene is for: the GPU's time is told apart by it, in the log
+enum Work { TOP, BOTTOM, SMALL, COPY, SCREEN, WORKS };
+extern const char *const WORK_NAMES[WORKS];
+void end(Work work = SCREEN);
+Work busy_with(); // now, or WORKS for nothing. Any thread
 
 // the same for the screen: end_frame() shows what was drawn since begin_frame()
 bool begin_frame();

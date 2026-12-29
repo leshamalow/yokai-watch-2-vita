@@ -22,6 +22,11 @@ bool verifying();
 void flushed(uint32_t address, uint32_t size);
 // whether a fill of the game's memory can wait until something needs it there
 bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control);
+// The top screen shows this framebuffer from now on
+void top_shows(uint32_t address);
+// for transfer.cpp, before each display transfer: whether it is of the picture just done, once more for the right eye, which
+// nobody sees. From the second time on such a picture isn't drawn at all
+bool for_right_eye(uint32_t in_h, uint32_t out, uint32_t flags);
 
 // a screen's picture has changed; called by present_lcd (set by the frontend)
 extern void (*show_picture)(int screen, backend::Image *image);
@@ -55,6 +60,7 @@ struct Report { // since the last call
     int checked_kb = 0, unannounced = 0; // textures read again; found changed without having been flushed
     int fills = 0, filled = 0;           // put off; done in the end
     int copied = 0;                      // pictures copied by the GPU itself
+    int left_out = 0;                    // draws for the right eye
     long long hash_us = 0, texture_us = 0, copy_us = 0, wait_us = 0;
     uint32_t reasons = 0; // why draws were left to the software rasterizer (bits, see renderer.cpp)
     long long compared = 0, different = 0, patches = 0; // pixels, in Verify; `patches`: different like all around them

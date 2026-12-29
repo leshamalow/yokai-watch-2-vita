@@ -131,12 +131,12 @@ void display_loop() {
 
 // from the GPU renderer: a picture that stays valid for its next two
 void show_gpu_picture(int screen, backend::Image *image) {
-    perf_vita::frames[screen]++;
     bool cards = screen == 0 && pica::gpu::is_layer(image);
     {
         std::lock_guard lk(frame_lock);
-        if (screen == 0 && cards) pending_cards = image, pending[0].count++;
-        else pending[screen].image = image, pending[screen].count++;
+        backend::Image *&latest = cards ? pending_cards : pending[screen].image;
+        // told at each refresh of the screen, sixty times a second: only half of the pictures are new
+        if (latest != image) latest = image, pending[screen].count++, perf_vita::frames[screen]++;
         fresh = true;
     }
     frame_ready.notify_one();
@@ -297,7 +297,7 @@ Input input() {
     if (touch.reportNum > 0) finger = {true, touch.report[0].x / 2.0f, touch.report[0].y / 2.0f}; // the panel reports 1920x1088
     // only what acts on what is shown
     std::lock_guard lk(director_lock);
-    if (director.act(&in, finger)) { // at once, without waiting for the game's next picture
+    if (director.act(&in, finger, seconds())) { // at once, without waiting for the game's next picture
         LOG("layout: SELECT or a finger, %s screen", layout::SCREEN_NAMES[director.shown()]);
         std::lock_guard frame(frame_lock);
         fresh = true, frame_ready.notify_one();
