@@ -233,6 +233,11 @@ void reacquire_cpu(std::unique_lock<std::mutex> &lk, Thread *t);
 void yield(std::unique_lock<std::mutex> &lk);
 // wakes the current thread after `ns` with RESULT_TIMEOUT unless its wait ends first
 void arm_wait_timeout(Thread *t, int64_t ns);
+// The game may be in the middle of an exclusive load and store, which nothing but other guest threads respects,
+// when the kernel's side wants to change the same memory. This runs `fn` while no guest code does: at once in a
+// call to the kernel, or with every thread waiting, and else in the running thread's next call. Lock held
+void when_guest_stops(std::function<void()> fn);
+void guest_stops(), guest_goes_on(); // for calls to the kernel, and threads that begin and end
 // runs `fn` under the kernel lock after `ns` nanoseconds
 void schedule_timer(uint64_t ns, std::function<void()> fn);
 // runs `fn` every `ns` on a fixed schedule (late runs catch up rather than drift; after a

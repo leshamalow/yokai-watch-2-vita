@@ -78,10 +78,12 @@ void thread_main(std::shared_ptr<Thread> t) {
     wait_until_current(t.get(), lk);
     RecompFn fn = lookup(t->entry);
     if (!fn) fatal("thread entry %08x was not recompiled", t->entry);
+    guest_goes_on();
     lk.unlock();
     fn(&t->ctx);
     // returning from the entry function ends the thread
     lk.lock();
+    guest_stops();
     exit_current_thread(lk);
 }
 } // namespace
@@ -224,6 +226,25 @@ void yield(std::unique_lock<std::mutex> &lk) {
     switch_to(next);
     wait_until_current(cur, lk);
 }
+
+// Threads only change hands in calls to the kernel, so one flag does for all of them
+static bool guest_running = false;
+static std::vector<std::function<void()>> stopped_work;
+
+void when_guest_stops(std::function<void()> fn) {
+    if (stopped_work.empty() && !guest_running) return fn();
+    stopped_work.push_back(std::move(fn));
+}
+
+void guest_stops() {
+    guest_running = false;
+    if (stopped_work.empty()) return;
+    std::vector<std::function<void()>> work;
+    work.swap(stopped_work);
+    for (auto &fn : work) fn();
+}
+
+void guest_goes_on() { guest_running = true; }
 
 void schedule_timer(uint64_t ns, std::function<void()> fn) {
     uint64_t due = ticks() + ns_to_ticks(ns);
@@ -375,6 +396,7 @@ void run(const GameImage &game) {
     RecompFn fn = lookup(game.entry);
     if (!fn) fatal("entry point %08x was not recompiled", game.entry);
     LOG("starting main thread at %08x", game.entry);
+    guest_goes_on();
     lk.unlock();
     fn(&main->ctx);
     LOG("main thread returned from its entry point");

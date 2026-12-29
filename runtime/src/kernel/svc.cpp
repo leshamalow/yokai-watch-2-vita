@@ -453,6 +453,7 @@ uint32_t dispatch(Lock &lk, Ctx *c, uint32_t svc, uint32_t addr) {
 
 extern "C" void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr) {
     std::unique_lock lk(kernel::k().lock);
+    kernel::guest_stops();
     if (auto *t = kernel::current_thread()) {
         t->last_svc = imm;
         t->last_svc_addr = addr;
@@ -461,5 +462,7 @@ extern "C" void recomp_svc(Ctx *ctx, uint32_t imm, uint32_t addr) {
     uint32_t r = kernel::dispatch(lk, ctx, imm, addr);
     ctx->r[0] = r;
     LOG_SVC("svc %02x at %08x -> %08x", imm, addr, r);
+    kernel::guest_stops(); // interrupts that came meanwhile
     kernel::maybe_preempt(lk);
+    kernel::guest_goes_on();
 }

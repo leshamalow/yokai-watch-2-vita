@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -61,8 +62,12 @@ struct Gsp : Service {
 
     uint8_t *shm(uint32_t off) { return mem::ptr(shared->address + off); }
 
-    // queues an interrupt for every registered thread and signals its event
+    // queues an interrupt for every registered thread and signals its event. The game takes them out of the same
+    // queue, and would undo or be undone if that happened while it does
     void raise(Interrupt irq) {
+        kernel::when_guest_stops([this, irq] { raise_now(irq); });
+    }
+    void raise_now(Interrupt irq) {
         if (!shared->mapped) return;
         for (uint32_t t = 0; t < threads; t++) {
             uint8_t *q = shm(t * 0x40);
@@ -216,8 +221,8 @@ struct Gsp : Service {
             break;
         case 0x01: // ProcessCommandList(address, size, flags)
             if (command_lists++ == 0) LOG("gsp: first GPU command list (%08x, %#x bytes)", c[1], c[2]);
-            if (static const bool hold = std::getenv("YW2_GPU_HOLD_CPU") != nullptr; hold) {
-                // old behavior: this thread stays current while the GPU works
+            if (static const bool hold = std::getenv("YW2_GPU_HOLD_CPU") != nullptr; hold || aside) {
+                // old behavior: this thread stays current while the GPU works. Or it isn't one of the game's
                 lk.unlock();
                 pica::run_command_list(c[1], c[2]);
                 lk.lock();
@@ -261,6 +266,36 @@ struct Gsp : Service {
             LOG("gsp: unknown GX command %#x", c[0] & 0xFF);
         }
         screens_changed = true;
+    }
+
+    // CLOCKWORK_GPU_ASIDE: a thread of its own does what is in the queues, and the thread that fills them goes on
+    // at once, as on the console, where the GPU is another processor. The interrupts tell the game when it's done
+    const bool aside = std::getenv("CLOCKWORK_GPU_ASIDE") != nullptr;
+    bool aside_started = false;
+    std::deque<std::array<uint32_t, 8>> work; // the commands, in order
+    std::condition_variable work_ready;
+
+    // takes the commands out of the game's queues, in its call: it changes their counts itself while it runs
+    void work_aside() {
+        for (uint32_t t = 0; t < threads && t < 4; t++) {
+            uint8_t *q = shm(0x800 + t * 0x200);
+            for (; q[1] > 0; q[1] = uint8_t(q[1] - 1), q[0] = uint8_t((q[0] + 1) % 15)) {
+                auto &c = work.emplace_back();
+                std::memcpy(c.data(), q + 0x20 + (q[0] % 15) * 0x20, sizeof c);
+            }
+        }
+        work_ready.notify_one();
+        if (aside_started) return;
+        aside_started = true;
+        std::thread([this] {
+            std::unique_lock lk(kernel::k().lock);
+            for (;;) {
+                work_ready.wait(lk, [this] { return !work.empty(); });
+                auto c = work.front();
+                work.pop_front();
+                run_command(c.data(), lk);
+            }
+        }).detach();
     }
 
     void process_queue(uint32_t thread, std::unique_lock<std::mutex> &lk) {
@@ -328,7 +363,9 @@ struct Gsp : Service {
             req.reply(1, 0);
             break;
         case 0x000C: // TriggerCmdReqQueue
-            for (uint32_t t = 0; t < threads; t++) process_queue(t, *req.lock);
+            if (aside) work_aside();
+            else
+                for (uint32_t t = 0; t < threads; t++) process_queue(t, *req.lock);
             req.reply(1, 0);
             break;
         case 0x0013: { // RegisterInterruptRelayQueue(flags, event) -> thread index, shared memory

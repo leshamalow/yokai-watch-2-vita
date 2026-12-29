@@ -3,19 +3,19 @@
 Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), commit `118cdca`
 (13 décembre 2026), licence MIT. Travail sur la branche `vita-port` ; `master` est intacte.
 
-## État au 28 décembre 2026
+## État au 29 décembre 2026
 
 | Élément | État |
 |---|---|
-| Runtime (noyau, services, PICA200 logiciel, DSP) compilé et lié pour la Vita | Fait |
-| Mémoire du jeu sans les 4 Gio réservés | Fait, testé sur PC en 32 bits |
-| Code recompilé exécuté avec cette mémoire | Testé sur PC en 32 bits (programme de test, pas le jeu) |
-| Écran | Affiche l'auto-test et une première image du jeu (constaté par le joueur) ; exactitude de l'image non vérifiée |
-| Entrées du jeu, tactile, audio | Écrits et compilés, **pas encore vérifiés** |
-| Lecture d'un dump de plus de 2 Gio ou découpé | Testée sur PC (12 000 lectures au hasard, 20 Mo). Sur console, le jeu démarre depuis un dump en 59 morceaux (3,9 Go) |
-| Exécution sur une vraie Vita | **Auto-test réussi, 6 sur 6** (blocs mémoire de 64 Mio, threads, opérations ARM) |
-| Yo-kai Watch 2 (Europe, `yw2_eur`) | 32 553 fonctions. **Démarre sur console** et passe le premier chargement ; 2 images par seconde sur les logos |
-| Rendu par le GPU de la Vita | **À faire**, indispensable pour une vitesse jouable |
+| Exécution sur une vraie Vita | Le jeu démarre, charge une partie et se joue dans la rue (essai du joueur, 28 décembre, 23 h 19) |
+| Rendu par la puce de la Vita | Fait : 2D, 3D, éclairage, brouillard, sommets. Contrôle au lancement conforme, 100 sur 100 et 25 sur 25 |
+| Décors | Complets autour de la maison, confirmé sur console |
+| Vitesse dans la rue | 10 à 17 vraies images par seconde le 28 au soir. Accélérations écrites depuis, **pas encore mesurées sur console** |
+| Sauvegarde | Celle du jeu fini est en place ; se charge sur PC, **pas encore essayée sur console** |
+| Un seul écran, tactile dans cette disposition | Fait, vérifié sur PC, **pas encore essayé sur console** |
+| Combats | Jamais rencontrés pendant les essais : vitesse et disposition non vérifiées |
+| Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
+| Multijoueur | Non porté |
 
 ## 1. Audit des projets existants
 
@@ -73,6 +73,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `runtime/src/video/pica.cpp` | Si `CLOCKWORK_SHARED_DRAWS`, propose chaque dessin à la puce avant de calculer ses sommets | Rendu GXM |
 | `runtime/src/video/raster.cpp` | Si `CLOCKWORK_SHARED_DRAWS`, chaque dessin va à la puce, au processeur, ou aux deux pour comparer | Rendu GXM progressif |
 | `runtime/src/kernel/kernel.cpp` | **Sur PC aussi**, les dernières fonctions appelées par adresse sont retenues | Voir « Vitesse dans la rue » |
+| `runtime/src/kernel/kernel.{h,cpp}`, `svc.cpp` | **Sur PC aussi**, les interruptions de la puce attendent que le jeu soit dans un appel système | Voir « La puce dessine à côté du jeu » |
 | `runtime/src/audio/dsp_hle.cpp` | **Sur PC aussi**, mixage plus rapide, identique au bit près | Idem |
 | `runtime/src/video/pica.h` | `SceneInfo::frames` : images de l'écran du haut seulement | Mesure juste de la vitesse |
 | `tools/recomp/src/emit.rs` | Un accès proche d'un registre passe par `rd32_by(base, adresse)`, etc. ; sans effet sur PC 64 bits | Idem |
@@ -106,8 +107,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `selftest.*` | - | Vérifications sans jeu |
 
 Commandes : Cercle/Croix/Triangle/Carré = A/B/X/Y, stick gauche = Circle Pad, L/R, croix, Start et
-Select directs. L'écran du bas répond au tactile. Toucher ailleurs change la disposition : les deux
-écrans, celui du haut seul, celui du bas seul.
+Select directs. L'écran du bas répond au tactile. Le stick droit change la disposition (voir « Affichage sur un seul écran »).
 
 Limite connue : un accès égaré du jeu à une page non allouée **dans** un bloc existant ne plante pas,
 contrairement à la version PC.
@@ -171,7 +171,7 @@ Autres corrections du même relevé : facteurs de mélange à 1 pour minimum et 
 de contrôle refusés sur 60 ; les 58 autres sont conformes), et la puce n'est plus attendue à chaque scène (4,5 ms), seulement
 quand le processeur touche une image qu'elle utilise.
 
-Effet mesuré sur console : **60 images par seconde sur l'écran-titre**, 60 dessins de contrôle conformes sur 60. Première
+Effet mesuré sur console : **60 images par seconde sur l'écran-titre** (les deux écrans comptés, soit 30 vraies), 60 dessins de contrôle conformes sur 60. Première
 scène 3D : 6,8 images par seconde, soit 147 ms par image, dont 75 ms pour 4 000 sommets, 54 ms de dessin logiciel et
 15 ms de copies entre la puce et le jeu. Un sommet 3D coûte 18 µs malgré les threads d'aide, contre 4 à 8 en 2D.
 
@@ -297,6 +297,19 @@ deux fois le même tampon à sa liste, et tourne sans fin (blocage en moins d'un
 
 Sur PC, la rue est passée à 29,5 vraies images par seconde. **Sur console : pas encore mesuré.**
 
+### La puce dessine à côté du jeu
+
+Sur la 3DS, la puce graphique est un autre processeur : le jeu lui confie une liste et continue. Ici, le fil qui la confiait
+l'exécutait lui-même et attendait la fin. Un fil à part s'en charge maintenant sur Vita (`CLOCKWORK_GPU_ASIDE`, `gsp.cpp`), sur un
+autre cœur. Désactivé d'origine sur PC.
+
+- Les commandes sortent de la file du jeu pendant son appel système, jamais pendant qu'il la modifie.
+- Le jeu lit et modifie la file des interruptions par lectures et écritures exclusives, que seuls ses propres fils respectent. Une
+  interruption qui arrive pendant qu'il calcule attend donc son prochain appel système (`kernel::when_guest_stops`). **Sur PC aussi.**
+
+**En cas de blocage ou d'image abîmée sur console** : garder R enfoncé au lancement, ou écrire `gpu_thread=off` dans
+`ux0:data/clockwork/settings.ini`. Le journal dit quel mode sert (`gpu: its commands ...`).
+
 ### Affichage sur un seul écran
 
 L'écran du haut remplit la Vita (907 x 544) et celui du bas se place selon ce que le jeu montre. Le modèle demandé,
@@ -331,6 +344,16 @@ Vérifié sur PC avec `vita/tests/run_layout_test.bat` (géométrie, conversions
 `headless.exe ... <s>:t<x>,<y>,<durée>` (un doigt sur l'écran de la Vita) et `scenes` : mini-carte agrandie puis bouton « Menu
 principal » touché, menu ouvert, sous-menu ouvert au doigt, retour. Sur console : **pas encore essayé**.
 
+
+### Sauvegarde
+
+Les fichiers d'une vraie 3DS servent tels quels, **sans conversion** : `head.yw`, `game1.yw`, `game2.yw`, `game3.yw` dans
+`ux0:data/clockwork/games/<title id>/save/` (`00040000001b2900` pour Psychic Specters Europe).
+
+`save_secure_value_4096.bin`, à côté du dossier `save`, est la valeur anti-retour en arrière de la 3DS. Elle appartient à une partie :
+la retirer en changeant de sauvegarde, le jeu en écrit une autre. Sur PC, la partie se charge avec ou sans l'ancienne.
+
+Pour échanger deux parties : jeu fermé, mettre de côté `save` et ce fichier, puis placer ceux de l'autre.
 
 ### Artefacts
 
@@ -469,7 +492,7 @@ distribuer.
 8. ~~Textures relues~~ : fait, confirmé sur console.
 9. ~~Décor manquant~~ : fait, confirmé sur console.
 9 bis. ~~Affichage sur un seul écran~~, ~~éclats au bord des silhouettes~~, ~~démarrage~~ : faits, à essayer sur console.
-10. Mesure des combats, et ce qui fige encore l'image pendant les chargements.
+10. Mesure sur console de la version du 29 décembre, puis des combats, et ce qui fige encore l'image pendant les chargements.
 
 ### Alternative : l'émulateur Azahar pour Vita
 

@@ -348,6 +348,16 @@ pica::gpu::Mode gpu_mode() {
     return mode;
 }
 
+bool draws_aside() {
+    SceCtrlData pad{};
+    sceCtrlPeekBufferPositive(0, &pad, 1);
+    if (pad.buttons & SCE_CTRL_RTRIGGER) return false;
+    std::ifstream in(platform::data_dir() / "settings.ini");
+    for (std::string line; std::getline(in, line);)
+        if (line.rfind("gpu_thread=off", 0) == 0) return false;
+    return true;
+}
+
 void init() {
     for (auto &b : buffers) {
         SceUID id = sceKernelAllocMemBlock("clockwork_fb", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, FB_BYTES, nullptr);

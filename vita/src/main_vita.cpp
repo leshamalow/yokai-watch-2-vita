@@ -136,6 +136,9 @@ int main() {
         sceKernelExitProcess(0);
     }
 
+    bool aside = frontend_vita::draws_aside();
+    if (aside) setenv("CLOCKWORK_GPU_ASIDE", "1", 1);
+    LOG("gpu: its commands %s", aside ? "on a thread of their own" : "in the game's threads");
     perf_vita::start();
 
     pthread_attr_t attr;
