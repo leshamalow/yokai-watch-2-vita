@@ -282,6 +282,8 @@ Input input() {
     if (!director.stick()) in.circle_x = in.circle_y = 0;
     layout::Touch t = director.touch(finger);
     in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
+    static Presses presses;
+    presses.keep(in, pica::scene_info().frames, seconds());
     return in;
 }
 
