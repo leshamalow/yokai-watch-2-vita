@@ -52,11 +52,19 @@ extern const size_t recomp_function_count;
    of the block mapped there, so host = entry + guest address; it is 0 where nothing is mapped, and
    the access then faults at the guest address itself. See vita/src/memory_paged.cpp */
 #define RECOMP_PAGE_SHIFT 20
+#ifdef RECOMP_PAGE_FIXED /* for the game's code: nothing changes the table once it runs, so one look is enough */
+extern const uintptr_t recomp_page[1u << (32 - RECOMP_PAGE_SHIFT)];
+#else
 extern uintptr_t recomp_page[1u << (32 - RECOMP_PAGE_SHIFT)];
+#endif
 #define RECOMP_HOST(a) ((uint8_t *)(recomp_page[(uint32_t)(a) >> RECOMP_PAGE_SHIFT] + (uint32_t)(a)))
+/* `a` is a few KB at most from `by`, a register that points into the same block: its entry will do, and the
+   compiler finds it once for all the fields of an object */
+#define RECOMP_HOST_BY(by, a) ((uint8_t *)(recomp_page[(uint32_t)(by) >> RECOMP_PAGE_SHIFT] + (uint32_t)(a)))
 #else
 extern uint8_t *recomp_mem;
 #define RECOMP_HOST(a) (recomp_mem + (a))
+#define RECOMP_HOST_BY(by, a) RECOMP_HOST(a)
 #endif
 
 /* runtime entry points used by generated code */
@@ -86,6 +94,15 @@ static inline uint32_t rds8(uint32_t a) { return (uint32_t)(int32_t)(int8_t)rd8(
 static inline void wr32(uint32_t a, uint32_t v) { memcpy(RECOMP_HOST(a), &v, 4); }
 static inline void wr16(uint32_t a, uint32_t v) { uint16_t h = (uint16_t)v; memcpy(RECOMP_HOST(a), &h, 2); }
 static inline void wr8(uint32_t a, uint32_t v) { *RECOMP_HOST(a) = (uint8_t)v; }
+/* the same, for an address near a register's (RECOMP_HOST_BY) */
+static inline uint32_t rd32_by(uint32_t by, uint32_t a) { uint32_t v; memcpy(&v, RECOMP_HOST_BY(by, a), 4); return v; }
+static inline uint32_t rd16_by(uint32_t by, uint32_t a) { uint16_t v; memcpy(&v, RECOMP_HOST_BY(by, a), 2); return v; }
+static inline uint32_t rd8_by(uint32_t by, uint32_t a) { return *RECOMP_HOST_BY(by, a); }
+static inline uint32_t rds16_by(uint32_t by, uint32_t a) { return (uint32_t)(int32_t)(int16_t)rd16_by(by, a); }
+static inline uint32_t rds8_by(uint32_t by, uint32_t a) { return (uint32_t)(int32_t)(int8_t)rd8_by(by, a); }
+static inline void wr32_by(uint32_t by, uint32_t a, uint32_t v) { memcpy(RECOMP_HOST_BY(by, a), &v, 4); }
+static inline void wr16_by(uint32_t by, uint32_t a, uint32_t v) { uint16_t h = (uint16_t)v; memcpy(RECOMP_HOST_BY(by, a), &h, 2); }
+static inline void wr8_by(uint32_t by, uint32_t a, uint32_t v) { *RECOMP_HOST_BY(by, a) = (uint8_t)v; }
 
 /* ---- shifts by register (amount = low byte of the register) ---- */
 

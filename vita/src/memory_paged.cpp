@@ -37,7 +37,9 @@ struct Reserve {
 // kernel::init). The split is the game's choice, so each can hold all of it
 constexpr Reserve RESERVES[] = {
     {HEAP_BASE, 64 * MIB},
-    {0x10000000, 8 * MIB}, // shared memory blocks (kernel.h, next_shared)
+    // the main thread's stack, which starts at 0x10000000 and grows down, and after it the shared memory blocks
+    // (kernel.h, next_shared). In one: see RECOMP_HOST_BY
+    {0x0FF00000, 9 * MIB},
     {LINEAR_BASE, 64 * MIB},
 };
 
@@ -77,6 +79,10 @@ void add_arena(uint32_t addr, uint32_t size) {
     a.host = host_alloc(a.size);
     if (!a.host) fatal("not enough memory for guest %08x+%08x (%u MiB)", a.start, a.size, a.size / MIB);
     for (uint32_t m = 0; m < a.size; m += MIB) recomp_page[(start + m) >> RECOMP_PAGE_SHIFT] = uintptr_t(a.host) - start;
+    // A register may point just past a block, or just before it, and an offset lead back into it: the pages
+    // beside it have its entry too (RECOMP_HOST_BY), but for the first one, where null pointers go
+    for (uint32_t beside : {(start >> RECOMP_PAGE_SHIFT) - 1, uint32_t(end >> RECOMP_PAGE_SHIFT)})
+        if (beside && beside < SPACE / MIB && !recomp_page[beside]) recomp_page[beside] = uintptr_t(a.host) - start;
     arenas.push_back(a);
     LOG("guest memory %08x+%08x at %p", a.start, a.size, static_cast<void *>(a.host));
 }
@@ -87,7 +93,10 @@ void check_range(uint32_t addr, uint32_t size) {
 }
 } // namespace
 
-void init() { committed = std::make_unique<std::bitset<SPACE / PAGE>>(); }
+void init() {
+    committed = std::make_unique<std::bitset<SPACE / PAGE>>();
+    for (const Reserve &r : RESERVES) add_arena(r.start, r.size); // all before the game runs: RECOMP_PAGE_FIXED
+}
 
 void commit(uint32_t addr, uint32_t size) {
     check_range(addr, size);

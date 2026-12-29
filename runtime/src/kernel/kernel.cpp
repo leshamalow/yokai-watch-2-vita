@@ -387,10 +387,19 @@ void run(const GameImage &game) {
 extern "C" {
 
 void recomp_call_indirect(Ctx *ctx, uint32_t target) {
+    // Virtual calls, mostly: thousands in each picture, to a few hundred functions, so those found last are
+    // remembered. One guest thread runs at a time, and hands over under a lock
+    static struct {
+        uint32_t target;
+        RecompFn fn;
+    } found[8192];
+    auto &f = found[(target >> 1 ^ target >> 14) % 8192];
+    if (f.target == target && f.fn) return f.fn(ctx);
     RecompFn fn = kernel::lookup(target);
     if (!fn)
         fatal("jump to %08x, which was not recompiled (lr=%08x). Add it as a manual entry point.", target,
               ctx->r[14]);
+    f = {target, fn};
     fn(ctx);
 }
 

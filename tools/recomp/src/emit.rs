@@ -824,23 +824,23 @@ impl<'a> Emitter<'a> {
                 }
             }
             Op::VMem { load, d, addr } => {
-                let ea = match addr {
-                    MemAddr::Abs(a) => format!("0x{a:08x}u"),
+                let (base, ea) = match addr {
+                    MemAddr::Abs(a) => (format!("0x{a:08x}u"), "base".to_string()),
                     MemAddr::Base { rn, offset: MemOffset::Imm(imm), add, .. } => {
-                        format!("{} {} {imm}u", rd(*rn), if *add { "+" } else { "-" })
+                        (rd(*rn), format!("base {} {imm}u", if *add { "+" } else { "-" }))
                     }
                     MemAddr::Base { .. } => unreachable!("VFP addressing is immediate-only"),
                 };
-                writeln!(o, "uint32_t a = {ea};").unwrap();
+                writeln!(o, "uint32_t base = {base}, a = {ea};").unwrap();
                 let words = match d {
                     FReg::S(n) => vec![*n as u32],
                     FReg::D(n) => vec![2 * *n as u32, 2 * *n as u32 + 1],
                 };
                 for (i, s) in words.iter().enumerate() {
                     if *load {
-                        writeln!(o, "ctx->s[{s}] = rd32(a + {});", i * 4).unwrap();
+                        writeln!(o, "ctx->s[{s}] = rd32_by(base, a + {});", i * 4).unwrap();
                     } else {
-                        writeln!(o, "wr32(a + {}, ctx->s[{s}]);", i * 4).unwrap();
+                        writeln!(o, "wr32_by(base, a + {}, ctx->s[{s}]);", i * 4).unwrap();
                     }
                 }
             }
@@ -860,20 +860,20 @@ impl<'a> Emitter<'a> {
                 let total_words = words + u32::from(*extra_word);
                 let base = rd(*rn);
                 let a = match mode {
-                    BlockMode::Db => format!("{base} - {}u", total_words * 4),
-                    _ => base.clone(),
+                    BlockMode::Db => format!("base - {}u", total_words * 4),
+                    _ => "base".to_string(),
                 };
-                writeln!(o, "uint32_t a = {a};").unwrap();
+                writeln!(o, "uint32_t base = {base}, a = {a};").unwrap();
                 for i in 0..words {
                     if *load {
-                        writeln!(o, "ctx->s[{}] = rd32(a + {});", start + i, i * 4).unwrap();
+                        writeln!(o, "ctx->s[{}] = rd32_by(base, a + {});", start + i, i * 4).unwrap();
                     } else {
-                        writeln!(o, "wr32(a + {}, ctx->s[{}]);", i * 4, start + i).unwrap();
+                        writeln!(o, "wr32_by(base, a + {}, ctx->s[{}]);", i * 4, start + i).unwrap();
                     }
                 }
                 if *writeback {
                     let op = if *mode == BlockMode::Db { "-" } else { "+" };
-                    writeln!(o, "ctx->r[{rn}] = {base} {op} {}u;", total_words * 4).unwrap();
+                    writeln!(o, "ctx->r[{rn}] = base {op} {}u;", total_words * 4).unwrap();
                 }
             }
         }
@@ -980,6 +980,9 @@ impl<'a> Emitter<'a> {
                 format!("ctx->r[{r}]")
             }
         };
+        // an immediate offset (under 4 KB) stays in the block of memory that the base points into; an index
+        // may be the real base
+        let mut near = false;
         let (ea, writeback) = match addr {
             MemAddr::Abs(a) => (format!("0x{a:08x}u"), None),
             MemAddr::Base {
@@ -996,10 +999,12 @@ impl<'a> Emitter<'a> {
                 let sign = if *add { "+" } else { "-" };
                 writeln!(o, "uint32_t base = {};", rd(*rn)).unwrap();
                 writeln!(o, "uint32_t addr = base {sign} {off};").unwrap();
+                near = matches!(offset, MemOffset::Imm(_)) || !*pre_index;
                 let ea = if *pre_index { "addr" } else { "base" };
                 (ea.to_string(), writeback.then_some(*rn))
             }
         };
+        let (by, at) = if near { ("_by", format!("base, {ea}")) } else { ("", ea.clone()) };
         if load {
             // `ldr pc, [sp], #4` pops a return address, and a veneer's `ldr pc, =target`
             // was resolved by discovery; neither needs the loaded value
@@ -1019,9 +1024,9 @@ impl<'a> Emitter<'a> {
                 None
             };
             match size {
-                MemSize::Dual => writeln!(o, "uint32_t v0 = rd32({ea}), v1 = rd32({ea} + 4);").unwrap(),
+                MemSize::Dual => writeln!(o, "uint32_t v0 = rd32{by}({at}), v1 = rd32{by}({at} + 4);").unwrap(),
                 _ if pop || resolved.is_some() => {}
-                _ => writeln!(o, "uint32_t v0 = {}({ea});", load_fn(size)).unwrap(),
+                _ => writeln!(o, "uint32_t v0 = {}{by}({at});", load_fn(size)).unwrap(),
             }
             if let Some(rn) = writeback {
                 writeln!(o, "ctx->r[{rn}] = addr;").unwrap();
@@ -1041,8 +1046,10 @@ impl<'a> Emitter<'a> {
             }
         } else {
             match size {
-                MemSize::Dual => writeln!(o, "wr32({ea}, {}); wr32({ea} + 4, {});", rd(rt), rd(rt + 1)).unwrap(),
-                _ => writeln!(o, "{}({ea}, {});", store_fn(size), rd(rt)).unwrap(),
+                MemSize::Dual => {
+                    writeln!(o, "wr32{by}({at}, {}); wr32{by}({at} + 4, {});", rd(rt), rd(rt + 1)).unwrap()
+                }
+                _ => writeln!(o, "{}{by}({at}, {});", store_fn(size), rd(rt)).unwrap(),
             }
             if let Some(rn) = writeback {
                 writeln!(o, "ctx->r[{rn}] = addr;").unwrap();
@@ -1094,7 +1101,7 @@ impl<'a> Emitter<'a> {
             let pop_return = rn == SP && regs & (1 << PC) != 0;
             for (i, r) in list.iter().enumerate() {
                 if !(pop_return && *r == PC) {
-                    writeln!(o, "uint32_t v{i} = rd32(a + {});", i * 4).unwrap();
+                    writeln!(o, "uint32_t v{i} = rd32_by(base, a + {});", i * 4).unwrap();
                 }
             }
             if writeback {
@@ -1124,7 +1131,7 @@ impl<'a> Emitter<'a> {
                 } else {
                     format!("ctx->r[{r}]")
                 };
-                writeln!(o, "wr32(a + {}, {v});", i * 4).unwrap();
+                writeln!(o, "wr32_by(base, a + {}, {v});", i * 4).unwrap();
             }
             if writeback {
                 writeln!(o, "ctx->r[{rn}] = {new_base};").unwrap();

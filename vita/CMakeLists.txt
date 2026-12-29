@@ -26,6 +26,7 @@ endif()
 set(GAME "clockwork" CACHE STRING "Executable name of the game (KNOWN_DUMPS in frontend/games.h)")
 set(GENERATED_DIR "" CACHE PATH "The game's generated C")
 set(TITLE_ID "CLKW00002" CACHE STRING "")
+set(FUNCTION_ORDER "" CACHE FILEPATH "Which of the game's functions to put together (vita/tools/function_order.py)")
 
 get_filename_component(RT "${CMAKE_CURRENT_SOURCE_DIR}/../runtime" ABSOLUTE)
 add_compile_definitions(RECOMP_PAGED_MEMORY)
@@ -103,6 +104,7 @@ if(GENERATED_DIR)
     add_library(game_code OBJECT ${sources})
     target_include_directories(game_code PRIVATE ${RT}/include ${GENERATED_DIR})
     target_compile_options(game_code PRIVATE -O2 -ffp-contract=off -fwrapv -w)
+    target_compile_definitions(game_code PRIVATE RECOMP_PAGE_FIXED)
     target_link_libraries(eboot PRIVATE game_code)
     set(functions recomp_functions)
     set(count "&recomp_function_count")
@@ -118,6 +120,12 @@ target_sources(eboot PRIVATE "${CMAKE_BINARY_DIR}/binary.c")
 
 # only the console's loader reads sceUserMainThreadStackSize, so --gc-sections would drop it
 target_link_options(eboot PRIVATE -Wl,--gc-sections -Wl,--undefined=sceUserMainThreadStackSize)
+# vita-elf-create adds a few KB after the code, for which there is only room by chance
+target_link_options(eboot PRIVATE -Wl,--defsym=__sce_headroom=0x10000)
+if(FUNCTION_ORDER)
+    target_link_options(eboot PRIVATE "-Wl,--section-ordering-file=${FUNCTION_ORDER}")
+    set_property(TARGET eboot APPEND PROPERTY LINK_DEPENDS "${FUNCTION_ORDER}")
+endif()
 # replaced by src/perf_vita.cpp and src/stdio_vita.cpp, which say why
 target_link_options(eboot PRIVATE -Wl,--wrap=pthread_create -Wl,--wrap=_ZNSt6thread20hardware_concurrencyEv
     -Wl,--wrap=fopen -Wl,--wrap=fclose)
