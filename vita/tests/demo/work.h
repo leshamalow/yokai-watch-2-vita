@@ -50,6 +50,78 @@ static uint32_t interpret(const uint8_t *code, int n) { /* a jump table */
 
 static uint32_t bits(float f) { union { float f; uint32_t u; } v; v.f = f; return v.u; }
 
+/* Conditions of every kind, near the limits and with NaN. Functions of their own: which flags are still needed
+   where one returns, or calls another, is what the recompiler works out for the whole program */
+#ifdef _MSC_VER
+#define NOINLINE __declspec(noinline)
+#else
+#define NOINLINE __attribute__((noinline))
+#endif
+static float as_float(uint32_t u) { union { float f; uint32_t u; } v; v.u = u; return v.f; }
+
+static NOINLINE uint32_t compare_ints(int32_t a, int32_t b) {
+    uint32_t ua = (uint32_t)a, ub = (uint32_t)b, r = 0;
+    if (a < b) r += 1;
+    if (a <= b) r += 2;
+    if (a > b) r = r * 3 + 4;
+    if (a >= b) r ^= 8;
+    if (ua < ub) r += 16;
+    if (ua <= ub) r += 32;
+    if (ua > ub) r = r * 5 + 64;
+    if (ua >= ub) r ^= 128;
+    if ((int32_t)(ua - ub) < 0) r += 256;
+    if ((int32_t)(ua + ub) >= 0) r += 512;
+    if ((ua & ub) == 0) r += 1024;
+    int32_t low = a < b ? a : b, high = a > b ? a : b;
+    for (int32_t i = low; i < high && i - low < 5; i++) r = r * 7 + (uint32_t)i;
+    return r;
+}
+static NOINLINE uint32_t compare_longs(int64_t a, int64_t b) {
+    uint32_t r = a < b;
+    r = r * 2 + (a <= b), r = r * 2 + (a > b), r = r * 2 + ((uint64_t)a < (uint64_t)b), r = r * 2 + ((uint64_t)a >= (uint64_t)b);
+    return r * 2 + ((int64_t)((uint64_t)a - (uint64_t)b) < 0);
+}
+static NOINLINE uint32_t compare_floats(float a, float b, uint32_t which) {
+    uint32_t r = 0;
+    if (a < b) r += 1;
+    if (a <= b) r += 2;
+    if (a > b) r += 4;
+    if (a >= b) r += 8;
+    if (a == b) r += 16;
+    if (a != b) r += 32;
+    if (!(a < b)) r += 64;
+    if (!(a >= b)) r += 128;
+    if (((which & 2) && a > b) || ((which & 4) && a < b) || ((which & 1) && a == b)) r += 256;
+    if (a > 0 && !(b <= 0)) r += 512;
+    return r;
+}
+static NOINLINE uint32_t compare_doubles(double a, double b) {
+    uint32_t r = 0; /* not as one sum: Microsoft's compiler gets a term with !(a > b) wrong for NaN */
+    if (a < b) r += 1;
+    if (a <= b) r += 2;
+    if (a > b) r += 4;
+    if (a >= b) r += 8;
+    if (a == b) r += 16;
+    if (!(a > b)) r += 32;
+    return r;
+}
+static NOINLINE int sign_of(int32_t a) { return a < 0 ? -1 : a > 0; }
+static NOINLINE uint32_t compare_all(uint32_t turns) {
+    static const uint32_t edge[16] = {0, 1, 2, 0x7FFFFFFF, 0x7FFFFFFE, 0x80000000, 0x80000001, 0xFFFFFFFF, 0xFFFFFFFE,
+                                      0x3F800000, 0xBF800000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x40490FDB, 0xC0490FDB};
+    uint32_t h = 5381;
+    for (uint32_t i = 0; i < turns; i++) {
+        uint32_t a = i < 256 ? edge[i & 15] : rng(), b = i < 256 ? edge[i >> 4] : i & 1 ? a + (i >> 5) % 3 - 1 : rng();
+        h = h * 33 + compare_ints((int32_t)a, (int32_t)b);
+        h = h * 33 + compare_longs((int64_t)((uint64_t)a << 32 | b), (int64_t)((uint64_t)b << 32 | a));
+        h = h * 33 + compare_longs((int64_t)((uint64_t)a << 32 | b), (int64_t)((uint64_t)a << 32 | (b ^ 1)));
+        h = h * 33 + compare_floats(as_float(a), as_float(b), i);
+        h = h * 33 + compare_doubles((double)as_float(a), (double)(int32_t)b);
+        h = h * 33 + (uint32_t)(sign_of((int32_t)a) < sign_of((int32_t)b));
+    }
+    return h;
+}
+
 /* `mem`: at least 3 MiB */
 static void work(uint32_t *out, uint8_t *mem) {
     uint32_t h = 2166136261u;
@@ -106,7 +178,8 @@ static void work(uint32_t *out, uint8_t *mem) {
         s = s * 5 + (uint32_t)(int32_t)(int8_t)mem[i] + (uint32_t)(int32_t) * (int16_t *)(mem + (i & ~1u));
     }
     out[12] = s;
-    out[13] = out[14] = 0;
+    out[13] = 0;
+    out[14] = compare_all(20000);
     out[15] = 0x600D600D;
 }
 #endif

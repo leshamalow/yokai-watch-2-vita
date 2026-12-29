@@ -2,11 +2,11 @@
 //!
 //! Guest registers and flags live in `Ctx` (runtime/include/recomp.h). Control flow inside a
 //! function becomes labels and gotos; calls become C calls; returns become `return`.
-//! A per-function flag liveness pass means flags are only computed when something reads them.
+//! A flag liveness pass over the whole program means flags are only computed when something reads them.
 
 use crate::discover::{Analysis, Flow, Function, Resolved, flow};
 use crate::insn::*;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 const N: u8 = 1;
@@ -14,6 +14,12 @@ const Z: u8 = 2;
 const C: u8 = 4;
 const V: u8 = 8;
 const NZCV: u8 = N | Z | C | V;
+/// Whether N and V differ, which is all that GE, LT, GT and LE read. Where nothing else reads N or V, a
+/// compare may leave any two values there that differ when they should
+const LT: u8 = 16;
+const ALL: u8 = NZCV | LT;
+/// The FPSCR's own NZCV, from a VCMP to the VMRS that copies them, in the same function
+const VF: u8 = 32;
 
 pub fn fn_name(addr: u32) -> String {
     format!("f_{addr:08x}")
@@ -31,8 +37,8 @@ fn cond_flags(c: Cond) -> u8 {
         Mi | Pl => N,
         Vs | Vc => V,
         Hi | Ls => C | Z,
-        Ge | Lt => N | V,
-        Gt | Le => N | Z | V,
+        Ge | Lt => LT,
+        Gt | Le => LT | Z,
         Al => 0,
     }
 }
@@ -88,7 +94,7 @@ fn flag_effects(insn: &Insn) -> (u8, u8) {
                 DpOp::Add | DpOp::Adc | DpOp::Sub | DpOp::Sbc | DpOp::Rsb | DpOp::Rsc | DpOp::Cmp | DpOp::Cmn
             );
             if arithmetic {
-                (reads, NZCV)
+                (reads, NZCV | LT)
             } else if shifter_writes_c(op2) {
                 // a register shift by zero leaves C unchanged at runtime
                 let dynamic = matches!(
@@ -105,34 +111,117 @@ fn flag_effects(insn: &Insn) -> (u8, u8) {
         }
         Op::Mul { s: true, .. } | Op::MulLong { s: true, .. } => (0, N | Z),
         Op::Mrs { .. } => (NZCV, 0),
-        Op::Msr { spsr: false, mask, .. } if mask & 8 != 0 => (0, NZCV),
+        Op::Msr { spsr: false, mask, .. } if mask & 8 != 0 => (0, NZCV | LT),
         Op::Vsys {
             to_core: true, rt: PC, ..
-        } => (0, NZCV),
-        Op::Branch { link: true, .. } | Op::BranchReg { link: true, .. } => (0, NZCV),
-        Op::Svc(_) => (0, NZCV),
+        } => (VF, NZCV | LT),
+        Op::Vsys { to_core: true, .. } => (VF, 0),
+        Op::Vsys {
+            to_core: false, reg: 1, ..
+        } => (0, VF),
+        Op::VfpCmp { .. } => (0, VF),
+        Op::Branch { link: true, .. } | Op::BranchReg { link: true, .. } => (0, NZCV | LT | VF),
+        Op::Svc(_) => (0, NZCV | LT),
         _ => (0, 0),
     }
 }
 
-/// Per-instruction set of flags live after it.
-fn flag_liveness(f: &Function, succ: &[Vec<usize>], exits: &[bool]) -> Vec<u8> {
-    let insns: Vec<&Insn> = f.insns.values().collect();
+/// Where an instruction leaves its function
+struct Leaves {
+    /// other functions it goes on in, whose return is this one's
+    targets: Vec<u32>,
+    /// a computed jump: possibly to the middle of something that isn't a function by the ABI
+    anywhere: bool,
+}
+
+/// A function's control flow, for liveness
+struct Shape<'a> {
+    insns: Vec<&'a Insn>,
+    entry: usize,
+    succ: Vec<Vec<usize>>,
+    exits: Vec<Option<Leaves>>,
+    labels: BTreeSet<u32>,
+    /// a VMRS right after its VCMP, which reads the operands instead of the FPSCR
+    fused: Vec<bool>,
+}
+
+/// The flags that are alive between functions: next to none, but compilers' helpers return some
+/// (__aeabi_cfcmple), and parts of a hand-written function can be functions of their own here.
+/// A call through a pointer goes by the ABI, by which flags mean nothing after it.
+struct Crossings {
+    /// read by the function before it sets them, or after its return; for jumps to it
+    entry: HashMap<u32, u8>,
+    /// read after its return, by a caller known to call it
+    after: HashMap<u32, u8>,
+}
+
+impl Crossings {
+    fn after(&self, f: u32) -> u8 {
+        self.after.get(&f).copied().unwrap_or(0)
+    }
+    /// Nothing for an address that isn't a function's: going there stops the program with a message
+    fn entry(&self, f: u32) -> u8 {
+        self.entry.get(&f).copied().unwrap_or(0)
+    }
+}
+
+/// The function that a call goes to, if it's known: (target, whether it's a call at all)
+fn callee(f: &Function, insn: &Insn) -> (Option<u32>, bool) {
+    match insn.op {
+        Op::Branch { target, link: true, .. } => (Some(target), true),
+        Op::Branch { target, .. } if f.manual_calls.contains_key(&insn.addr) => (Some(target), true),
+        Op::BranchReg { link: true, .. } => match f.resolved.get(&insn.addr) {
+            Some(Resolved::Target(t)) => (Some(t & !1), true),
+            _ => (None, true),
+        },
+        _ => (None, f.manual_calls.contains_key(&insn.addr)),
+    }
+}
+
+/// Per-instruction set of flags live after it, and the set live before the first one.
+fn flag_liveness(f: &Function, shape: &Shape, cross: &Crossings) -> (Vec<u8>, u8) {
+    let insns = &shape.insns;
     let mut live_in = vec![0u8; insns.len()];
     let mut live_out = vec![0u8; insns.len()];
+    let after = cross.after(f.entry);
+    let leaving: Vec<u8> = shape
+        .exits
+        .iter()
+        .map(|e| match e {
+            None => 0,
+            Some(l) if l.anywhere => ALL,
+            Some(l) => l.targets.iter().fold(after, |a, &t| a | cross.entry(t)),
+        })
+        .collect();
+    let effects: Vec<(u8, u8)> = insns
+        .iter()
+        .enumerate()
+        .map(|(i, insn)| {
+            let (mut reads, writes) = flag_effects(insn);
+            if shape.fused[i] {
+                reads &= !VF;
+            }
+            (reads, writes)
+        })
+        .collect();
     let mut changed = true;
     while changed {
         changed = false;
         for i in (0..insns.len()).rev() {
-            let mut out = if exits[i] { NZCV } else { 0 };
-            for &s in &succ[i] {
+            let mut out = leaving[i];
+            for &s in &shape.succ[i] {
                 out |= live_in[s];
             }
-            let (reads, writes) = flag_effects(insns[i]);
+            let (reads, writes) = effects[i];
             let cond = cond_flags(insns[i].cond);
             // a conditional instruction may not execute, so its writes don't kill
-            let killed = if insns[i].cond == Cond::Al { writes } else { 0 };
-            let inn = (out & !killed) | reads | cond;
+            let always = insns[i].cond == Cond::Al;
+            let mut inn = if always { out & !writes } else { out };
+            // N is new, and V is still the one from before: it matters by itself
+            if writes & (N | LT) == N && out & LT != 0 {
+                inn = if always { inn & !LT } else { inn } | V;
+            }
+            inn |= reads | cond;
             if inn != live_in[i] || out != live_out[i] {
                 live_in[i] = inn;
                 live_out[i] = out;
@@ -140,13 +229,15 @@ fn flag_liveness(f: &Function, succ: &[Vec<usize>], exits: &[bool]) -> Vec<u8> {
             }
         }
     }
-    live_out
+    let entry = live_in.get(shape.entry).copied().unwrap_or(ALL);
+    (live_out, entry)
 }
 
 pub struct Emitter<'a> {
     analysis: &'a Analysis,
     noreturn: &'a HashSet<u32>,
     variants: &'a Variants,
+    cross: Crossings,
 }
 
 /// Instructions that differ in other versions of the game built from the same code (Yo-kai Watch 2
@@ -164,20 +255,103 @@ enum Exit<'s> {
 
 impl<'a> Emitter<'a> {
     pub fn new(analysis: &'a Analysis, noreturn: &'a HashSet<u32>, variants: &'a Variants) -> Self {
-        Emitter { analysis, noreturn, variants }
+        let cross = Crossings {
+            entry: HashMap::new(),
+            after: HashMap::new(),
+        };
+        let mut e = Emitter {
+            analysis,
+            noreturn,
+            variants,
+            cross,
+        };
+        e.find_crossings();
+        e
+    }
+
+    /// Follows flags through calls, returns and jumps between functions until nothing changes
+    fn find_crossings(&mut self) {
+        let analysis: &'a Analysis = self.analysis;
+        let functions = &analysis.functions;
+        let shapes: Vec<(&Function, Shape)> = functions.values().map(|f| (f, self.shape(f))).collect();
+        let mut cross = Crossings {
+            entry: functions.keys().map(|&a| (a, 0)).collect(),
+            after: analysis.pops_caller.iter().map(|&a| (a, ALL)).collect(),
+        };
+        // these return for their caller, by themselves or in one of a few stubs behind the call
+        for (f, shape) in &shapes {
+            for insn in &shape.insns {
+                if let (Some(t), true) = callee(f, insn)
+                    && analysis.pops_caller.contains(&t)
+                {
+                    cross
+                        .after
+                        .extend(functions.range(insn.addr..insn.addr + 40).map(|(&stub, _)| (stub, ALL)));
+                }
+            }
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (f, shape) in shapes.iter().rev() {
+                let (out, entry) = flag_liveness(f, shape, &cross);
+                let mut add = |cross: &mut Crossings, target: u32, flags: u8| {
+                    let old = cross.after.entry(target).or_insert(0);
+                    changed |= flags & !*old != 0;
+                    *old |= flags;
+                };
+                for (i, insn) in shape.insns.iter().enumerate() {
+                    let (target, call) = callee(f, insn);
+                    let after = cross.after(f.entry);
+                    if let (Some(t), true) = (target, call) {
+                        add(&mut cross, t, out[i]);
+                    }
+                    let Some(l) = &shape.exits[i] else { continue };
+                    for &t in &l.targets {
+                        add(&mut cross, t, after);
+                    }
+                    if l.anywhere {
+                        // hand-written: a table of offsets, to other parts of the same code
+                        let flags = if call { out[i] } else { after };
+                        let near = insn.addr.saturating_sub(0x1000)..insn.addr + 0x1000;
+                        for (&t, _) in functions.range(near) {
+                            add(&mut cross, t, flags);
+                        }
+                    }
+                }
+                changed |= cross.entry.insert(f.entry, entry) != Some(entry);
+            }
+        }
+        self.cross = cross;
+    }
+
+    /// How many functions return flags to a caller, and how many are given some
+    pub fn crossings(&self) -> (usize, usize) {
+        let some = |m: &HashMap<u32, u8>| m.values().filter(|&&x| x != 0).count();
+        (some(&self.cross.after), some(&self.cross.entry))
     }
 
     /// `body` (for `insn`) behind a check of the loaded code, with the other versions' translations
     fn with_variants(&self, f: &Function, insn: &Insn, live: u8, body: String, words: &[u32]) -> String {
         let indent = |b: &str| b.lines().map(|l| format!("    {l}\n")).collect::<String>();
-        let mut o = format!("if (rd32(0x{:08x}u) == 0x{:08x}u) {{\n{}", insn.addr, insn.raw, indent(&body));
+        let mut o = format!(
+            "if (rd32(0x{:08x}u) == 0x{:08x}u) {{\n{}",
+            insn.addr,
+            insn.raw,
+            indent(&body)
+        );
         for (k, &w) in words.iter().enumerate() {
             let alt = crate::arm::decode(insn.addr, w).expect("variant instruction decodes");
             let alt_body = self.insn(f, &alt, live, None);
             if k + 1 == words.len() {
                 writeln!(o, "}} else {{ /* {alt} */").unwrap();
             } else {
-                writeln!(o, "}} else if (rd32(0x{:08x}u) == 0x{w:08x}u) {{ /* {alt} */", insn.addr).unwrap();
+                writeln!(
+                    o,
+                    "}} else if (rd32(0x{:08x}u) == 0x{w:08x}u) {{ /* {alt} */",
+                    insn.addr
+                )
+                .unwrap();
             }
             o.push_str(&indent(&alt_body));
         }
@@ -206,20 +380,24 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    pub fn function(&self, f: &Function) -> String {
+    /// Successors and exits for liveness; labels for gotos
+    fn shape(&self, f: &'a Function) -> Shape<'a> {
         let insns: Vec<&Insn> = f.insns.values().collect();
         let index: BTreeMap<u32, usize> = insns.iter().enumerate().map(|(i, x)| (x.addr, i)).collect();
-        let tables: BTreeMap<u32, &Vec<u32>> = f.jump_tables.iter().map(|(a, t)| (*a, t)).collect();
-
-        // successors and exits for liveness; labels for gotos
         let mut succ = vec![Vec::new(); insns.len()];
-        let mut exits = vec![false; insns.len()];
+        let mut exits: Vec<Option<Leaves>> = insns.iter().map(|_| None).collect();
         let mut labels = BTreeSet::new();
+        fn leaves(e: &mut Option<Leaves>) -> &mut Leaves {
+            e.get_or_insert(Leaves {
+                targets: Vec::new(),
+                anywhere: false,
+            })
+        }
         for (i, insn) in insns.iter().enumerate() {
             let next = insn.addr + insn.size as u32;
-            let to = |t: u32, succ: &mut Vec<usize>, exits: &mut bool| match index.get(&t) {
+            let to = |t: u32, succ: &mut Vec<usize>, exits: &mut Option<Leaves>| match index.get(&t) {
                 Some(&j) => succ.push(j),
-                None => *exits = true,
+                None => leaves(exits).targets.push(t),
             };
             match flow(insn) {
                 Flow::Next | Flow::Call { .. } | Flow::IndirectCall => to(next, &mut succ[i], &mut exits[i]),
@@ -232,12 +410,21 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 Flow::Return { also_next } | Flow::IndirectJump { also_next } => {
-                    exits[i] = true;
+                    let table = f.jump_tables.iter().find(|t| t.0 == insn.addr);
+                    let resolved = f.resolved.get(&insn.addr);
+                    let e = leaves(&mut exits[i]);
+                    if let Some(Resolved::Target(t)) = resolved {
+                        e.targets.push(t & !1);
+                    }
+                    e.anywhere = matches!(flow(insn), Flow::IndirectJump { .. })
+                        && matches!(insn.op, Op::DataProc { .. })
+                        && table.is_none()
+                        && resolved.is_none();
                     if let Some(&ret) = f.manual_calls.get(&insn.addr) {
                         to(ret, &mut succ[i], &mut exits[i]);
                         labels.insert(ret);
                     }
-                    if let Some(t) = tables.get(&insn.addr) {
+                    if let Some((_, t)) = table {
                         for &target in t.iter() {
                             to(target, &mut succ[i], &mut exits[i]);
                             labels.insert(target);
@@ -259,7 +446,44 @@ impl<'a> Emitter<'a> {
         if insns.first().is_some_and(|i| i.addr != f.entry) {
             labels.insert(f.entry);
         }
-        let live = flag_liveness(f, &succ, &exits);
+        let fused = (0..insns.len())
+            .map(|i| {
+                let insn = insns[i];
+                i > 0
+                    && matches!(
+                        insn.op,
+                        Op::Vsys {
+                            to_core: true,
+                            rt: PC,
+                            ..
+                        }
+                    )
+                    && matches!(insns[i - 1].op, Op::VfpCmp { .. })
+                    && insn.cond == insns[i - 1].cond
+                    && insns[i - 1].addr + insns[i - 1].size as u32 == insn.addr
+                    && !labels.contains(&insn.addr)
+                    && !self.variants.contains_key(&insns[i - 1].addr)
+            })
+            .collect();
+        let entry = index.get(&f.entry).copied().unwrap_or(0);
+        Shape {
+            insns,
+            entry,
+            succ,
+            exits,
+            labels,
+            fused,
+        }
+    }
+
+    pub fn function(&self, f: &'a Function) -> String {
+        let tables: BTreeMap<u32, &Vec<u32>> = f.jump_tables.iter().map(|(a, t)| (*a, t)).collect();
+        let shape = self.shape(f);
+        let (live, at_entry) = flag_liveness(f, &shape, &self.cross);
+        let own_flags = at_entry & ALL == 0 && self.keeps_flags(f, &shape, &live);
+        let Shape {
+            insns, labels, fused, ..
+        } = shape;
 
         let mut out = String::new();
         writeln!(out, "void {}(Ctx *RECOMP_RESTRICT ctx) {{", fn_name(f.entry)).unwrap();
@@ -277,6 +501,9 @@ impl<'a> Emitter<'a> {
             let mut body = self.insn(f, insn, live[i], tables.get(&insn.addr).copied());
             if let Some(words) = self.variants.get(&insn.addr) {
                 body = self.with_variants(f, insn, live[i], body, words);
+            }
+            if fused[i] {
+                body = compare_floats(insns[i - 1], live[i]);
             }
             if insn.cond == Cond::Al {
                 // a block keeps each instruction's temporaries separate
@@ -306,7 +533,21 @@ impl<'a> Emitter<'a> {
             }
         }
         writeln!(out, "}}").unwrap();
-        out
+        if own_flags { with_own_flags(out) } else { out }
+    }
+
+    /// Whether no flag leaves the function, by a call or a return, or comes back from a call
+    fn keeps_flags(&self, f: &Function, shape: &Shape, live: &[u8]) -> bool {
+        let leaves = |l: &Leaves| l.anywhere || l.targets.iter().any(|&t| self.cross.entry(t) != 0);
+        let returned = |insn: &Insn| matches!(insn.op, Op::Branch { link: true, .. } | Op::Svc(_));
+        self.cross.after(f.entry) == 0
+            && f.manual_calls.is_empty()
+            && !shape.exits.iter().flatten().any(leaves)
+            && !shape
+                .insns
+                .iter()
+                .zip(live)
+                .any(|(insn, l)| returned(insn) && l & ALL != 0)
     }
 
     fn falls_through(&self, insn: &Insn) -> bool {
@@ -324,6 +565,19 @@ impl<'a> Emitter<'a> {
     /// The C body for one instruction (without its condition check).
     fn insn(&self, f: &Function, insn: &Insn, live: u8, table: Option<&Vec<u32>>) -> String {
         let mut o = String::new();
+        // only a subtraction has a short way to say that N and V differ
+        let short = matches!(
+            insn.op,
+            Op::DataProc {
+                op: DpOp::Sub | DpOp::Cmp | DpOp::Rsb,
+                ..
+            }
+        );
+        let live = if live & LT != 0 && (!short || live & (N | V) != 0) {
+            live & !LT | N | V
+        } else {
+            live
+        };
         // jump table (`addls pc, pc, rX, lsl #2` or `ldrls pc, [pc, rX, lsl #2]`): a switch
         if let Some(targets) = table {
             let index = match insn.op {
@@ -758,6 +1012,7 @@ impl<'a> Emitter<'a> {
                 (VfpUnary::Sqrt, FReg::S(_), _) => writeln!(o, "{}", fset(*d, &format!("sqrtf({})", fget(*m)))).unwrap(),
                 _ => writeln!(o, "{}", fset(*d, &format!("sqrt({})", fget(*m)))).unwrap(),
             },
+            Op::VfpCmp { .. } if live & VF == 0 => {} // see `compare_floats`
             Op::VfpCmp { d, m, .. } => {
                 let rhs = m.map(fget).unwrap_or_else(|| "0.0".into());
                 writeln!(o, "vfp_cmp(ctx, (double){}, (double){rhs});", fget(*d)).unwrap();
@@ -894,7 +1149,7 @@ impl<'a> Emitter<'a> {
         o: &mut String,
     ) {
         // a compare whose flags nothing reads does nothing
-        if op.is_test() && live & NZCV == 0 {
+        if op.is_test() && live & (NZCV | LT) == 0 {
             return;
         }
         let is_return = d == PC && op == DpOp::Mov && matches!(op2, Operand2::Reg(sh) if sh.rm == LR && is_plain(sh));
@@ -916,6 +1171,30 @@ impl<'a> Emitter<'a> {
         let need_c = s && logical && live & C != 0;
         let (b, carry) = operand2(insn, op2, need_c, o);
         let a = rd(rn);
+        let minus = match op {
+            DpOp::Sub | DpOp::Cmp => Some((&a, &b)),
+            DpOp::Rsb => Some((&b, &a)),
+            _ => None,
+        };
+        if let Some((lhs, rhs)) = minus.filter(|_| s && d != PC && live & (C | V | LT) != 0) {
+            writeln!(o, "uint32_t lhs = {lhs}, rhs = {rhs}; uint32_t res = lhs - rhs;").unwrap();
+            flags_nz(o, "res", live);
+            if live & LT != 0 {
+                writeln!(o, "ctx->n = (int32_t)lhs < (int32_t)rhs; ctx->v = 0;").unwrap();
+            }
+            if live & C != 0 {
+                writeln!(o, "ctx->c = lhs >= rhs;").unwrap();
+            }
+            if live & V != 0 {
+                writeln!(o, "ctx->v = ((lhs ^ rhs) & (lhs ^ res)) >> 31;").unwrap();
+            }
+            if op.is_test() {
+                writeln!(o, "(void)res;").unwrap();
+            } else {
+                writeln!(o, "ctx->r[{d}] = res;").unwrap();
+            }
+            return;
+        }
         let arith = |o: &mut String, x: &str, y: &str, cin: &str| {
             if s && live & (C | V) != 0 {
                 writeln!(o, "uint32_t c, v; uint32_t res = add_cv({x}, {y}, {cin}, &c, &v);").unwrap();
@@ -1004,7 +1283,11 @@ impl<'a> Emitter<'a> {
                 (ea.to_string(), writeback.then_some(*rn))
             }
         };
-        let (by, at) = if near { ("_by", format!("base, {ea}")) } else { ("", ea.clone()) };
+        let (by, at) = if near {
+            ("_by", format!("base, {ea}"))
+        } else {
+            ("", ea.clone())
+        };
         if load {
             // `ldr pc, [sp], #4` pops a return address, and a veneer's `ldr pc, =target`
             // was resolved by discovery; neither needs the loaded value
@@ -1138,6 +1421,59 @@ impl<'a> Emitter<'a> {
             }
         }
     }
+}
+
+/// Flags that nothing else reads as variables: in `ctx`, the C compiler has to store each one
+fn with_own_flags(code: String) -> String {
+    let mut names = String::new();
+    let mut out = String::with_capacity(code.len());
+    let mut rest = code.as_str();
+    while let Some(i) = rest.find("ctx->") {
+        let (before, field) = (&rest[..i], &rest[i + 5..]);
+        out.push_str(before);
+        let name = field.chars().next().filter(|c| "nzcv".contains(*c));
+        let whole = !field[1..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        if let Some(name) = name.filter(|_| whole) {
+            write!(out, "own_{name}").unwrap();
+            if !names.contains(name) {
+                names.push(name);
+            }
+            rest = &field[1..];
+        } else {
+            out.push_str("ctx->");
+            rest = field;
+        }
+    }
+    out.push_str(rest);
+    if !names.is_empty() {
+        let list: Vec<String> = names.chars().map(|c| format!("own_{c} = 0")).collect();
+        let body = out.find('\n').unwrap() + 1;
+        out.insert_str(body, &format!("    uint32_t {};\n", list.join(", ")));
+    }
+    out
+}
+
+/// The flags of a VCMP, for the VMRS right after it
+fn compare_floats(insn: &Insn, live: u8) -> String {
+    let Op::VfpCmp { d, m, .. } = &insn.op else {
+        unreachable!("only a VCMP is fused")
+    };
+    let kind = if matches!(d, FReg::S(_)) { "float" } else { "double" };
+    let rhs = m.map(fget).unwrap_or_else(|| "0".into());
+    let mut o = String::new();
+    writeln!(o, "{kind} lhs = {}, rhs = {rhs};", fget(*d)).unwrap();
+    if live & LT != 0 && live & (N | V) == 0 {
+        writeln!(o, "ctx->n = !(lhs >= rhs); ctx->v = 0;").unwrap();
+    } else if live & (LT | N | V) != 0 {
+        writeln!(o, "ctx->n = lhs < rhs; ctx->v = lhs != lhs || rhs != rhs;").unwrap();
+    }
+    if live & Z != 0 {
+        writeln!(o, "ctx->z = lhs == rhs;").unwrap();
+    }
+    if live & C != 0 {
+        writeln!(o, "ctx->c = !(lhs < rhs);").unwrap();
+    }
+    o
 }
 
 fn flags_nz(o: &mut String, res: &str, live: u8) {
@@ -1313,7 +1649,7 @@ pub fn single_instruction(insn: &Insn) -> String {
         resolved: BTreeMap::new(),
         manual_calls: BTreeMap::new(),
     };
-    let body = emitter.insn(&f, insn, NZCV, None);
+    let body = emitter.insn(&f, insn, NZCV | VF, None);
     if insn.cond == Cond::Al {
         format!("{{\n{body}}}\n")
     } else {
@@ -1350,15 +1686,23 @@ pub fn check_variants(analysis: &Analysis, variants: &Variants) -> Result<(), St
     }
     for (&addr, words) in variants {
         let Some(insn) = found.get(&addr) else {
-            return Err(format!("{addr:08x} differs between versions but isn't code in a function (data?)"));
+            return Err(format!(
+                "{addr:08x} differs between versions but isn't code in a function (data?)"
+            ));
         };
         if insn.thumb || !matches!(flow(insn), Flow::Next) {
-            return Err(format!("{addr:08x}: {insn} differs between versions and isn't straight-line ARM code"));
+            return Err(format!(
+                "{addr:08x}: {insn} differs between versions and isn't straight-line ARM code"
+            ));
         }
         for &w in words {
             match crate::arm::decode(addr, w) {
                 Some(alt) if alt.cond == insn.cond && matches!(flow(&alt), Flow::Next) => {}
-                _ => return Err(format!("{addr:08x}: {insn} is {w:08x} in another version, which changes control flow")),
+                _ => {
+                    return Err(format!(
+                        "{addr:08x}: {insn} is {w:08x} in another version, which changes control flow"
+                    ));
+                }
             }
         }
     }
@@ -1375,6 +1719,8 @@ pub fn write_all(
     std::fs::create_dir_all(out_dir).map_err(io)?;
     check_variants(analysis, variants)?;
     let emitter = Emitter::new(analysis, noreturn, variants);
+    let (after, entry) = emitter.crossings();
+    println!("flags between functions: {after} return some, {entry} are given some");
     let header = "/* generated by tools/recomp; do not edit */\n";
 
     let mut funcs_h = format!(

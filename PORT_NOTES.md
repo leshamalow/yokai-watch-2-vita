@@ -76,7 +76,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `runtime/src/kernel/kernel.{h,cpp}`, `svc.cpp` | **Sur PC aussi**, les interruptions de la puce attendent que le jeu soit dans un appel système | Voir « La puce dessine à côté du jeu » |
 | `runtime/src/audio/dsp_hle.cpp` | **Sur PC aussi**, mixage plus rapide, identique au bit près | Idem |
 | `runtime/src/video/pica.h` | `SceneInfo::frames` : images de l'écran du haut seulement | Mesure juste de la vitesse |
-| `tools/recomp/src/emit.rs` | Un accès proche d'un registre passe par `rd32_by(base, adresse)`, etc. ; sans effet sur PC 64 bits | Idem |
+| `tools/recomp/src/emit.rs` | Un accès proche d'un registre passe par `rd32_by(base, adresse)`, etc. ; sans effet sur PC 64 bits. **Sur PC aussi**, drapeaux suivis d'une fonction à l'autre | Idem |
 | `runtime/src/video/internal.h`, `raster.cpp` | **Sur PC aussi**, les trois quaternions d'un triangle prennent le même signe avant d'être mélangés, comme sur la 3DS | Voir « Artefacts » |
 | `runtime/src/hle/fs.cpp` | **Sur PC aussi**, une lecture du RomFS laisse tourner les autres fils du jeu et dure autant que sur la console | Voir « Décor manquant » |
 | `runtime/src/hle/gsp.cpp` | Sur Vita, écrans reconvertis seulement après un changement ; **sur PC aussi**, les VBlanks non lus ne remplissent plus la file d'interruptions | Voir « Vitesse » et « Plantages » |
@@ -284,6 +284,12 @@ des sommets, 6 pour le reste du dessin, 34 dans le code du jeu. Il faut moins de
   de base (`RECOMP_HOST_BY`, `RECOMP_PAGE_FIXED`) : 10 % d'instructions en moins en moyenne, 30 % dans la fonction la plus chaude, et
   un code 12 % plus petit. La pile et la mémoire partagée, voisines, ne font plus qu'un bloc, et tous les blocs sont réservés avant le
   jeu. **Il faut régénérer le C** (`recomp emit`) et le recompiler.
+- **Drapeaux du processeur** (n, z, c, v) : le C traduit les écrivait en mémoire à chaque sortie de fonction, au cas où l'appelant
+  les lirait. L'analyse porte maintenant sur tout le programme (`Crossings` dans `emit.rs`) : 1 187 fonctions sur 32 553 en
+  rendent peut-être, presque toutes écrites à la main en assembleur ; ailleurs ce sont des variables locales. Les comparaisons
+  signées et flottantes ont aussi une forme plus courte. Mesuré sur un des 96 fichiers : 17 % d'instructions en moins dans les
+  fonctions les plus appelées, 6 % dans l'ensemble. `vita/tests/demo/work.h` compare 20 000 séries de conditions (limites, NaN,
+  64 bits) au calcul natif.
 - **Appels par adresse** : 5 000 par image dans la rue, 16 millions au démarrage, chacun avec une recherche parmi 32 553 fonctions.
   Les 8 192 dernières trouvées sont retenues (99,6 % des cas).
 - **Mixage du son** : il se fait verrou du noyau tenu, 27 % d'un cœur, et le jeu l'attend à chaque appel système. Il ne redécode plus
