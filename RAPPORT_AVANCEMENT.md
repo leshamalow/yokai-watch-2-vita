@@ -19,7 +19,7 @@
    graphiques, et continue pendant les premières minutes. De petits à-coups sont normaux au début.
 3. Choisis une partie. La sauvegarde en contient trois.
 4. Regarde dans l'ordre : la rue près de la maison, la mini-carte touchée du doigt, le menu, puis **un combat** (la troisième partie
-   commence dans un lieu où les Yo-kai attaquent vite).
+   commence dans un lieu où des Yo-kai attaquent).
 5. Quitte le jeu, rouvre le FTP de VitaShell et dis-le-moi : je lirai le journal et j'aurai enfin les vraies mesures.
 
 | Si... | Alors |
@@ -27,6 +27,7 @@
 | Le jeu se bloque ou l'image est abîmée | Relance-le en **gardant R enfoncé** : le dessin repasse dans l'ancien mode, plus lent |
 | Ça ne suffit pas, ou il ne démarre pas | Installe `ux0:/yw2_eur-secours1.vpk` : même chose, sans le dernier allègement du code |
 | Toujours pas | Installe `ux0:/yw2_eur-secours2.vpk`, la version d'hier 23 h 19 qui marchait chez toi (ancien affichage) |
+| Un fichier manque sur la carte | Les mêmes sont sur le PC, dans `C:\Users\malo\clockwork-build` |
 | La disposition ne te plaît pas | Stick droit, voir plus bas ; effacer `ux0:data/clockwork/layouts.txt` remet tout d'origine |
 
 ## Sauvegarde
@@ -63,6 +64,7 @@ Hier soir, une image de la rue demandait environ 48 ms de calcul. Il en faut moi
 | Le dessin se fait sur un autre cœur pendant que le jeu continue | 12,7 à 16,5 images par seconde quand le dessin est lent |
 | Code du jeu traduit plus finement | 35 % plus petit pour les fonctions les plus appelées, 31 % en tout |
 | Formes qui ne changent pas gardées dans la puce | 96 à 100 % des dessins de la rue |
+| Flou au début des combats calculé par la puce | Environ 100 images par combat qui repassaient entièrement par le processeur |
 | Son mélangé plus vite | Un quart de temps en moins, résultat identique au bit près |
 
 J'en attends un gain net, peut-être proche de 30 dans la rue. **C'est une estimation** : seul ton essai le dira.
@@ -71,6 +73,7 @@ J'en attends un gain net, peut-être proche de 30 dans la rue. **C'est une estim
 
 - **Corrigé** : l'éclairage prenait parfois le chemin long entre deux points d'une surface, d'où des points brillants au bord des
   silhouettes.
+- **Ajouté** : le flou d'écran au début des combats, que le jeu demande et qui n'apparaissait pas.
 - **Netteté** : l'agrandissement garde des pixels nets au lieu de tout flouter.
 - Comparée au rendu de référence sur PC, l'image diffère sur moins de 1 % des pixels, presque tous isolés, dans la rue, un donjon et
   des combats.
@@ -84,7 +87,7 @@ J'en attends un gain net, peut-être proche de 30 dans la rue. **C'est une estim
 | Sauvegarde du jeu fini, trois parties | Oui | Non |
 | Un seul écran, tactile, menus | Oui | Non |
 | Combats : reconnus, sans plantage | Oui, 33 passages en combat | Non |
-| Dessin sur un autre cœur, code allégé | Oui, 4 parcours de 25 minutes sans plantage ni blocage | Non |
+| Dessin sur un autre cœur, code allégé | Oui, 4 parcours de 25 minutes, puis 4 de 15 avec la version finale, sans plantage ni blocage | Non |
 | Vitesse | Indices seulement | Non |
 
 Un défaut trouvé grâce aux combats : leurs commandes seraient apparues en tout petit, à la place de la mini-carte. C'est corrigé.
@@ -98,7 +101,8 @@ Un défaut trouvé grâce aux combats : leurs commandes seraient apparues en tou
 
 ## Commits et fichiers
 
-Branche `vita-port`, sur ton PC seulement : rien n'a été envoyé en ligne. Chaque étape compile. Ce rapport est dans le dernier commit.
+Branche `vita-port`, sur ton PC seulement : rien n'a été envoyé en ligne. Chaque étape compile, et le dépôt se
+construit aussi de zéro. Ce rapport est dans le dernier commit.
 
 | Commit | Heure | Contenu |
 |---|---|---|
@@ -114,12 +118,14 @@ Branche `vita-port`, sur ton PC seulement : rien n'a été envoyé en ligne. Cha
 | `53d1804` | 01 h 31 | Dessin à côté du jeu ; notes sur la sauvegarde |
 | `706423d` | 02 h 04 | Commandes de combat et questions en grand |
 | `360e1cf` | 02 h 28 | Code du jeu : drapeaux suivis dans tout le programme |
+| `473ca34` | 03 h 19 | Première version de ce rapport |
+| `5f114bc` | 04 h 02 | Flou du début des combats calculé par la puce |
 
 Fichiers modifiés dans le code d'origine :
 
 - `runtime/include/recomp.h`, `runtime/src/dump.*`, `runtime/src/log.*`
 - `runtime/src/kernel/kernel.*`, `kernel/svc.cpp`, `hle/fs.cpp`, `hle/gsp.cpp`
-- `runtime/src/audio/dsp_hle.cpp`, `video/pica.*`, `video/raster.cpp`, `video/internal.h`
+- `runtime/src/audio/dsp_hle.cpp`, `video/pica.*`, `video/raster.cpp`, `video/transfer.cpp`, `video/internal.h`
 - `tools/recomp/src/emit.rs`
 
 Tout le reste est dans le dossier `vita/`. Les détails techniques sont dans `PORT_NOTES.md`.
