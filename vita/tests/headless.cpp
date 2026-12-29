@@ -182,8 +182,8 @@ void report_cpu(double seconds, uint64_t frames) {
     std::string why;
     for (int i = 0; const char *name = pica::gpu::reason_name(i); i++)
         if (g.reasons >> i & 1) why += std::string(" ") + name;
-    LOG("  gpu: %d draws (%d with their vertices, %d with fog), %d left to the processor (%s ), %d loads, %d readbacks, %d textures; a frame: textures %.2f + %.2f ms, copies %.2f ms, waits %.2f ms",
-        g.gpu_draws, g.shapes, g.foggy, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.textures, double(g.hash_us) / 1000 / f, double(g.texture_us) / 1000 / f,
+    LOG("  gpu: %d draws (%d with their vertices, %d with fog), %d left to the processor (%s ), %d loads, %d readbacks, %d copies by itself, %d textures; a frame: textures %.2f + %.2f ms, copies %.2f ms, waits %.2f ms",
+        g.gpu_draws, g.shapes, g.foggy, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.copied, g.textures, double(g.hash_us) / 1000 / f, double(g.texture_us) / 1000 / f,
         double(g.copy_us) / 1000 / f, double(g.wait_us) / 1000 / f);
     LOG("  plain: %d%% of the top screen, %d%% at most; camera at %.0f %.0f %.0f", plain.load(), most_plain.exchange(0), pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
     LOG("  vertices: %d of %d draws with those of earlier pictures, %d of them changed without notice", g.kept, g.shapes, g.stale_meshes);

@@ -75,6 +75,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `runtime/src/kernel/kernel.cpp` | **Sur PC aussi**, les dernières fonctions appelées par adresse sont retenues | Voir « Vitesse dans la rue » |
 | `runtime/src/kernel/kernel.{h,cpp}`, `svc.cpp` | **Sur PC aussi**, les interruptions de la puce attendent que le jeu soit dans un appel système | Voir « La puce dessine à côté du jeu » |
 | `runtime/src/audio/dsp_hle.cpp` | **Sur PC aussi**, mixage plus rapide, identique au bit près | Idem |
+| `runtime/src/video/transfer.cpp` | Sur Vita, `TextureCopy` proposée d'abord à la puce | Voir « Flou d'écran » |
 | `runtime/src/video/pica.h` | `SceneInfo::frames` : images de l'écran du haut seulement | Mesure juste de la vitesse |
 | `tools/recomp/src/emit.rs` | Un accès proche d'un registre passe par `rd32_by(base, adresse)`, etc. ; sans effet sur PC 64 bits. **Sur PC aussi**, drapeaux suivis d'une fonction à l'autre | Idem |
 | `runtime/src/video/internal.h`, `raster.cpp` | **Sur PC aussi**, les trois quaternions d'un triangle prennent le même signe avant d'être mélangés, comme sur la 3DS | Voir « Artefacts » |
@@ -352,6 +353,18 @@ Vérifié sur PC avec `vita/tests/run_layout_test.bat` (géométrie, conversions
 `headless.exe ... <s>:t<x>,<y>,<durée>` (un doigt sur l'écran de la Vita) et `scenes` : mini-carte agrandie puis bouton « Menu
 principal » touché, menu ouvert, sous-menu ouvert au doigt, retour. Sur console : **pas encore essayé**.
 
+
+### Flou d'écran au début des combats
+
+Le jeu copie l'image du haut dans le coin d'une texture de 512 x 512 (`TextureCopy`, par lignes de tuiles), la réduit trois fois de
+moitié (`DisplayTransfer`, réglage `0x2000020`), puis la redessine en demandant un niveau de plus en plus petit. Une centaine
+d'images par combat, et tout passait par le processeur : relecture, copie, trois réductions, nouvelle texture.
+
+- `texture_copy` et `copy_picture` (`renderer.cpp`) font les quatre copies sur la puce. Comparé au calcul du processeur pendant deux
+  combats : copie identique, réductions à 1 près sur 255 (arrondi).
+- `smaller_copy` choisit le niveau demandé : **le flou s'affiche**, ce que le rendu logiciel de Clockwork ne fait pas (il ignore les
+  niveaux réduits). Rien d'autre dans le jeu ne passe par là, d'après les parcours.
+- Aucun de ces deux chemins ne sert avec l'image du haut en 800 x 480 : le processeur s'en charge, plus lentement.
 
 ### Sauvegarde
 

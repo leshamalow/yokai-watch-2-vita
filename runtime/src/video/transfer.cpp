@@ -11,6 +11,13 @@
 #include <chrono>
 #include <cstring>
 
+#ifdef CLOCKWORK_SHARED_DRAWS
+// the Vita's GPU renderer (vita/src/gxm/renderer.cpp)
+namespace pica::gpu {
+bool texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_width, uint32_t out_gap);
+}
+#endif
+
 namespace pica {
 namespace {
 
@@ -100,6 +107,9 @@ void texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_line, ui
     };
     uint64_t in_span = span_bytes(size, in_width, in_gap);
     uint64_t out_span = span_bytes(size, out_width, out_gap);
+#ifdef CLOCKWORK_SHARED_DRAWS
+    if (gpu::texture_copy(in, out, size, in_gap, out_width, out_gap)) return;
+#endif
     gpu::before_cpu_read(in, uint32_t(std::min<uint64_t>(in_span, 0x10000000)));
     const uint8_t *src = any_ptr(in, uint32_t(std::min<uint64_t>(in_span, 0x10000000)));
     uint8_t *dst = any_ptr(out, uint32_t(std::min<uint64_t>(out_span, 0x10000000)));

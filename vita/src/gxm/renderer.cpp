@@ -257,6 +257,24 @@ bool same_format(uint32_t texture, uint32_t target) {
     return texture < 5 && TARGET[texture] == target;
 }
 
+// The game blurs the screen by asking for smaller and smaller copies of its picture. For other textures these are next to
+// never used, and not looked for. `lod`: what to add to the level (5.8 bits), and the last level
+constexpr uint32_t LOD[3] = {0x084, 0x094, 0x09C};
+Image *smaller_copy(const Texture &t, uint32_t lod) {
+    int level = std::min(((int32_t(lod << 19) >> 19) + 128) >> 8, int(lod >> 16 & 15));
+    uint32_t address = t.addr, w = t.width, h = t.height;
+    Image *found = nullptr;
+    for (int i = 0; i <= level; i++, w /= 2, h /= 2) {
+        Surface *here = nullptr;
+        for (auto &s : surfaces)
+            if (s->drawn && s->address == address && s->width == w && s->height == h && same_format(t.format, s->format)) here = s.get();
+        if (!here || w < 16 || h < 16) break;
+        if (i) found = here->image, here->used = list;
+        address += here->bytes();
+    }
+    return level > 0 ? found : nullptr;
+}
+
 Image *texture_for(const Texture &t) {
     for (auto &s : surfaces)
         if (s->drawn && s->address == t.addr && s->width == t.width && s->height == t.height && same_format(t.format, s->format)) {
@@ -654,6 +672,7 @@ int prepare() {
         auto wrap = [](uint32_t m) { return (m & 3) == 2 || (m & 7) == 7 ? backend::REPEAT : (m & 7) == 3 ? backend::MIRROR : backend::CLAMP; };
         cur.samplers[u] = {texture_for(t[u]), t[u].mag_linear, wrap(t[u].wrap_s), wrap(t[u].wrap_t)};
         if (!cur.samplers[u].image) return refuse(MEMORY);
+        if (Image *small = smaller_copy(t[u], regs[LOD[u]])) cur.samplers[u].image = small, cur.samplers[u].linear = true;
     }
     if (b.depth) note_depth(b.depth);
     cur.surface = surface_for(b.color, b.w, b.h, b.format);
@@ -1201,7 +1220,77 @@ void flushed(uint32_t address, uint32_t size) {
     flushed_ranges.emplace_back(physical(address), size);
 }
 
-bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t, uint32_t, uint32_t flags) {
+// a program for texture 0 as it is, with its own alpha or with k[0][3]
+static backend::Program *copying(bool alpha) {
+    static backend::Program *programs[2] = {};
+    if (!programs[alpha]) {
+        Combiner c;
+        c.stage[0] = 3, c.stage[1] = alpha ? 3 : 0xE;
+        c.config = 1 | 1 << 12 | 1 << 17;
+        programs[alpha] = backend::program(fragment_source(c, backend::HLSL), {});
+    }
+    return programs[alpha];
+}
+
+// The picture of `from` to a part of another, made smaller if that is. For what the game does with the 3DS's own
+// copies, which would otherwise go through its memory: reading the picture back, and making a texture of it again
+static bool copy_picture(Surface &from, Surface *to, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    backend::Program *copy = copying(true);
+    if (!to || !copy || from.times != 1 || to->times != 1 || from.overlaps(to->address, to->bytes())) return false;
+    end_scene();
+    if (!to->drawn) {
+        read_range(to->address, to->bytes()); // others drawn there
+        if (w != to->width || h != to->height) load(*to);
+    }
+    for (auto &s : surfaces)
+        if (s.get() != to && s->overlaps(to->address, to->bytes())) s->stale = true, s->drawn = s->cleared = false;
+    for (auto &d : depths)
+        if (d->overlaps(to->address, to->bytes())) d->stale = true, d->drawn = d->cleared = false;
+    texture_memory_written(to->address, to->bytes());
+    backend::Sampler samplers[backend::SAMPLERS];
+    samplers[0] = {from.image, w != from.width, backend::CLAMP, backend::CLAMP}; // linear: the average of four
+    backend::Uniforms u{};
+    backend::Vertex v[6] = {};
+    for (int i = 0; i < 6; i++) {
+        int corner = "012213"[i] - '0';
+        bool right = corner & 1, top = corner & 2; // the top is the first row
+        v[i].position[0] = 2 * float(right ? x + w : x) / float(to->width) - 1;
+        v[i].position[1] = 1 - 2 * float(top ? y : y + h) / float(to->height);
+        v[i].position[2] = 0.5f, v[i].position[3] = 1;
+        v[i].tex0[0] = right ? 1.0f : 0.0f, v[i].tex0[1] = top ? 1.0f : 0.0f, v[i].tex0[2] = 1;
+    }
+    backend::begin(to->image);
+    backend::draw(copy, samplers, u, v, 6);
+    {
+        Timer t{report.wait_us};
+        backend::end();
+    }
+    passes++, report.copied++;
+    to->stale = to->cleared = false, to->drawn = true, to->used = from.used = list;
+    return true;
+}
+
+// Yo-kai Watch 2 blurs the screen when a battle begins. It copies the picture to the end of a texture with sides of a
+// power of two, by lines of tiles
+bool texture_copy(uint32_t in, uint32_t out, uint32_t size, uint32_t in_gap, uint32_t out_width, uint32_t out_gap) {
+    if (mode != Mode::On) return false;
+    apply_writes();
+    Surface *from = nullptr;
+    for (auto &s : surfaces)
+        if (s->drawn && s->address == physical(in) && s->bytes() == size) from = s.get();
+    if (!from || in_gap) return false;
+    uint32_t across = 8 * fb_bpp(from->format), line = out_width + out_gap; // the bytes of a pixel's column in a line of tiles
+    uint32_t w = line / across, h = 8;
+    while (h < from->height) h *= 2;
+    if (out_width != from->width * across || line % across || w < from->width || w > 1024 || h > 1024 || !power_of_two(w, h)) return false;
+    uint32_t x = w - from->width, y = h - from->height, before = y / 8 * line + x * across;
+    // if the texture turns out to be another, this one's picture goes to the game's memory, as any does
+    uint32_t address = physical(out) - before;
+    if (x % 8 || y % 8 || address % 128 || !phys(address, h / 8 * line)) return false;
+    return copy_picture(*from, surface_for(address, w, h, from->format), x, y, from->width, from->height);
+}
+
+bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, uint32_t out_w, uint32_t out_h, uint32_t flags) {
     if (mode == Mode::Off) return false;
     apply_writes();
     end_scene();
@@ -1210,18 +1299,15 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     for (auto &s : surfaces)
         if (s->drawn && s->address == p && s->width == in_w && s->height == in_h) from = s.get();
     if (from && mode == Mode::Verify) compare(*from, "frame");
+    // from tiles to tiles, half as wide and high: the smaller copies of a texture
+    if (from && mode == Mode::On && flags == (0x02000020 | from->format << 8 | from->format << 12) && out_w == in_w && out_h == in_h && in_w % 16 == 0 && in_h % 16 == 0)
+        return copy_picture(*from, surface_for(physical(out), in_w / 2, in_h / 2, from->format), 0, 0, in_w / 2, in_h / 2);
     bool to_lcd = !(flags & 2) && !(flags & 0x20) && (flags >> 12 & 7) <= 1;
     if (!from || !to_lcd) return false; // through the game's memory
     uint32_t across = flags >> 24 & 3 ? 2 : 1, down = (flags >> 24 & 3) == 2 ? 2 : 1;
     // the screens are scanned out sideways: the picture's rows are the screen's columns
     int w = int(in_h * from->times / down), h = int(in_w * from->times / across);
-    static backend::Program *copy = nullptr;
-    if (!copy) {
-        Combiner c;
-        c.stage[0] = 3, c.stage[1] = 0xE; // texture 0's color, and a constant alpha
-        c.config = 1 | 1 << 12 | 1 << 17;
-        copy = backend::program(fragment_source(c, backend::HLSL), {});
-    }
+    backend::Program *copy = copying(false);
     Image *image = nullptr;
     int slot;
     {

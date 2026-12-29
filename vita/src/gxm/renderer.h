@@ -48,6 +48,7 @@ struct Report { // since the last call
     int kept = 0, stale_meshes = 0; // draws from vertices the GPU had already; of them, found changed without having been flushed
     int checked_kb = 0, unannounced = 0; // textures read again; found changed without having been flushed
     int fills = 0, filled = 0;           // put off; done in the end
+    int copied = 0;                      // pictures copied by the GPU itself
     long long hash_us = 0, texture_us = 0, copy_us = 0, wait_us = 0;
     uint32_t reasons = 0; // why draws were left to the software rasterizer (bits, see renderer.cpp)
     long long compared = 0, different = 0, patches = 0; // pixels, in Verify; `patches`: different like all around them
