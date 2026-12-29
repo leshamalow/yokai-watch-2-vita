@@ -367,6 +367,18 @@ Le retour a confirmé la correction d'hier soir : écran du haut à 14-23 ms dan
 Sur PC, à l'endroit le plus chargé de la rue : 13 millions d'instructions par image, contre 23,5 hier soir et 50 avant ; dans la loupe, 13,3 contre 22,7. Ce compte ne voit ni le gain des 16 bits ni celui des lectures directes. **Même image** : 0,32 % d'écart avec le rendu logiciel dans la rue
 (0,41 avant), aucun par plaques, et 100 dessins sur 100 au contrôle.
 
+#### Étape 2 : le processeur et la mémoire
+
+Il n'est pas ce qui limite (voir le tableau : 13 ms au plus pour préparer les dessins, 49 % d'un cœur pour le jeu), donc rien n'y a été bousculé.
+
+- **Demandes de mémoire** comptées sur PC dans la rue. Le rendu en faisait 12 par image (la liste des remplissages, refaite à chaque fois), la liste des textures de l'écran du bas une ou deux par lecture : plus aucune. Il en reste une
+  quarantaine dans le noyau émulé, une par attente avec délai d'un fil du jeu, de 40 octets.
+- **Programmes et modèles** cherchés par empreinte (`HashOfProgram`, `HashOfMesh`) au lieu d'un arbre de clés de 80 à 112 octets, deux à quatre fois par dessin.
+- **Rien de lent dans la boucle de dessin.** Le journal est écrit par un fil à part (`stdio_vita.cpp`), cinq lignes toutes les cinq secondes. Les lectures sur la carte sont celles du jeu lui-même, sur ses propres fils (175 Ko/s dans la rue). Une texture
+  n'est convertie que la première fois, ou quand le jeu la change.
+- **Options du compilateur** : le VitaSDK est déjà réglé pour le Cortex-A9 (`-mcpu=cortex-a9 -mfpu=neon`, flottants matériels) et CMake en `Release` donne `-O3`. Ajouté : `-fno-math-errno -fno-trapping-math` pour le portage. **`-ffast-math` écarté** : le code du
+  jeu doit arrondir comme la 3DS (il garde `-O2 -ffp-contract=off -fwrapv`), et le tri des dessins opaques compte sur les valeurs non numériques.
+
 ### La puce dessine à côté du jeu
 
 Sur la 3DS, la puce graphique est un autre processeur : le jeu lui confie une liste et continue. Ici, le fil qui la confiait

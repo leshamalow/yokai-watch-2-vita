@@ -25,6 +25,8 @@ struct SceneInfo {
     uint64_t frames = 0; // the top screen's alone
 };
 SceneInfo scene_info();
+void scene_info(SceneInfo *to); // the same without asking for memory, once `to` has some
+uint64_t pictures();            // its `frames`
 // records every draw of the next top-screen frame into a text file (F12 captures)
 void request_draw_log(const std::string &path);
 // the same for the next `frames` top frames in a row: <dir>/000_draws.txt, 001_draws.txt, ...

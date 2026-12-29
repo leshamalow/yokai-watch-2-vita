@@ -93,7 +93,10 @@ add_executable(eboot
     src/stdio_vita.cpp
 )
 target_include_directories(eboot PRIVATE src ${RT}/src ${RT}/include)
-target_compile_options(eboot PRIVATE -Wall -Wextra)
+# The compiler is set up for the Cortex-A9 with NEON and hard floats, and CMake's Release gives -O3. Nothing here looks at errno after a square
+# root, nor traps: that much is safe to leave out. -ffast-math isn't, here nor below: how_far() goes by NaN, and the game's own code has to
+# round as the 3DS does
+target_compile_options(eboot PRIVATE -Wall -Wextra -fno-math-errno -fno-trapping-math)
 target_compile_definitions(eboot PRIVATE CLOCKWORK_SHARED_DRAWS) # not the game's code: it takes half an hour
 
 set(functions 0)

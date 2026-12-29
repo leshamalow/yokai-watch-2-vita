@@ -794,7 +794,7 @@ void scene_frame_done(uint32_t height, bool again) {
         scene_published.frames += !again;
     } else if (height == 320) {
         scene_published.bottom_draws = scene_building.bottom_draws;
-        scene_published.bottom_textures = std::move(scene_building.bottom_textures);
+        std::swap(scene_published.bottom_textures, scene_building.bottom_textures); // each keeps its memory for the next frame
         scene_building.bottom_draws = 0;
         scene_building.bottom_textures.clear();
     }
@@ -806,6 +806,16 @@ bool top_has_3d() { return scene_published.top_3d_draws > 0 || scene_building.to
 SceneInfo scene_info() {
     std::lock_guard lk(scene_lock);
     return scene_published;
+}
+
+void scene_info(SceneInfo *to) {
+    std::lock_guard lk(scene_lock);
+    *to = scene_published;
+}
+
+uint64_t pictures() {
+    std::lock_guard lk(scene_lock);
+    return scene_published.frames;
 }
 
 void run_command_list(uint32_t addr, uint32_t size) {

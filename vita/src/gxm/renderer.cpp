@@ -21,6 +21,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <unordered_map>
 #include <mutex>
 #include <tuple>
 #include <vector>
@@ -170,7 +171,10 @@ struct KeptMesh {
     pica::gpu::Range box[4];
 };
 using MeshKey = std::array<uint32_t, 28>;
-std::map<MeshKey, KeptMesh> kept_meshes;
+struct HashOfMesh {
+    size_t operator()(const MeshKey &k) const { return hash_bytes(reinterpret_cast<const uint8_t *>(k.data()), sizeof k); }
+};
+std::unordered_map<MeshKey, KeptMesh, HashOfMesh> kept_meshes; // asked for each draw
 
 void texture_memory_written(uint32_t p, uint32_t size) {
     for (auto &[key, m] : kept_meshes)
@@ -636,7 +640,18 @@ bool blend_supported(uint32_t f) {
     return (f & 7) <= 4 && (f >> 8 & 7) <= 4;
 }
 
-std::map<std::tuple<Combiner, backend::Output, backend::Shape *, uint8_t>, backend::Program *> programs;
+using ProgramKey = std::tuple<Combiner, backend::Output, backend::Shape *, uint8_t>;
+struct HashOfProgram {
+    size_t operator()(const ProgramKey &k) const {
+        const Combiner &c = std::get<0>(k);
+        const backend::Output &o = std::get<1>(k);
+        uint32_t h = (o.blend_func + o.mask * 0x01000193u + o.blend) * 0x9E3779B1u ^ uint32_t(reinterpret_cast<uintptr_t>(std::get<2>(k)) >> 3) ^ uint32_t(std::get<3>(k)) << 28 ^ c.config;
+        for (uint32_t s : c.stage) h = (h ^ s) * 0x9E3779B1u, h ^= h >> 15;
+        for (uint32_t l : c.lights) h = (h ^ l) * 0x9E3779B1u, h ^= h >> 15;
+        return h;
+    }
+};
+std::unordered_map<ProgramKey, backend::Program *, HashOfProgram> programs; // two or three times for each draw
 
 backend::Program *program_for(const Combiner &c, const backend::Output &o, backend::Shape *shape = nullptr, uint8_t style = WHOLE) {
     auto [it, fresh] = programs.try_emplace({c, o, shape, style}, nullptr);
@@ -1560,7 +1575,8 @@ bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
     bool known = std::find(depth_buffers.begin(), depth_buffers.end(), f.p) != depth_buffers.end() ||
                  std::any_of(surfaces.begin(), surfaces.end(), [&](auto &s) { return s->address == f.p; });
     // what this one covers of the others is never needed; both screens are often drawn in the same memory
-    std::vector<Fill> left;
+    static std::vector<Fill> left; // keeps its memory: several times a picture
+    left.clear();
     for (const Fill &old : fills) {
         uint32_t end_old = old.p + old.size, end_new = f.p + f.size;
         if (old.p >= end_new || f.p >= end_old) {
@@ -1577,7 +1593,7 @@ bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
             break;
         }
     }
-    fills = std::move(left);
+    std::swap(fills, left);
     if (!known || f.size % f.width) return false;
     fills.push_back(f), report.fills++;
     return true;

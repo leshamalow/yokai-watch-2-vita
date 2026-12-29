@@ -48,7 +48,8 @@ double seconds() { return double(sceKernelGetProcessTimeWide()) / 1e6; }
 
 // the screen to show now, after what the game has drawn
 layout::View arrange(const hud::Sight *sight) {
-    pica::SceneInfo scene = pica::scene_info();
+    static pica::SceneInfo scene; // for the thread that shows the pictures alone
+    pica::scene_info(&scene);
     std::lock_guard lk(director_lock);
     static layout::View before;
     if (sight) director.see(*sight, seconds());
@@ -305,7 +306,7 @@ Input input() {
         fresh = true, frame_ready.notify_one();
     }
     static Presses presses;
-    presses.keep(in, pica::scene_info().frames, seconds());
+    presses.keep(in, pica::pictures(), seconds());
     return in;
 }
 
