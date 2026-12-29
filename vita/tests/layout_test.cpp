@@ -13,18 +13,25 @@ static void check(bool good, const char *what) {
 }
 
 static uint64_t serial = 0;
-static bool pad = false;
+static bool pad = false, map = false, window = false; // what is known by its textures
 static pica::SceneInfo scene(int top, int top3d, int bottom, int textures) {
     pica::SceneInfo s;
     s.top_draws = top, s.top_3d_draws = top3d, s.bottom_draws = bottom;
     for (int i = 0; i < textures; i++) s.bottom_textures.push_back(uint64_t(i));
     if (pad) s.bottom_textures.push_back(0x5325A30E), s.bottom_textures.push_back(0x100000000ull | (0x5D13C3EC ^ 1));
+    if (map) s.bottom_textures.push_back(0x2C6CE384), s.bottom_textures.push_back(0xFEB6DB66);
+    if (window) s.bottom_textures.push_back(0x63740802), s.bottom_textures.push_back(0x7D447076);
     s.serial = ++serial;
     return s;
 }
 static double now = 0;
 static void play(Director &d, int top, int top3d, int bottom, int textures, double seconds) { // 30 frames a second
     for (double end = now + seconds; now < end; now += 1.0 / 60) d.follow(scene(top, top3d, bottom, textures), now);
+}
+static void explore(Director &d, double seconds) {
+    map = true;
+    play(d, 40, 38, 13, 2, seconds);
+    map = false;
 }
 
 int main() {
@@ -36,11 +43,11 @@ int main() {
     }
 
     Director d;
-    play(d, 40, 38, 8, 5, 1);
+    explore(d, 1);
     check(d.scene() == FIELD && d.kind() == MAP, "exploring: the map");
     play(d, 40, 38, 1, 1, 0.1);
     check(d.scene() == FIELD, "a moment of something else changes nothing");
-    play(d, 40, 38, 8, 5, 0.1);
+    explore(d, 0.1);
     play(d, 40, 38, 1, 1, 1);
     check(d.scene() == CUTSCENE && !d.view(now).screen[1].w, "a scene: the top screen alone");
     play(d, 1, 0, 1, 0, 1);
@@ -68,10 +75,10 @@ int main() {
     d.touch({true, r.x + 10, 100}, now);
     Touch t = d.touch({true, 5, 100}, now);
     check(t.down && t.x == 0, "a finger that slides off keeps the edge");
-    play(d, 40, 38, 8, 5, 1);
+    explore(d, 1);
     check(d.scene() == BACKDROP, "nothing moves under the finger");
     d.touch({}, now);
-    play(d, 40, 38, 8, 5, 1);
+    explore(d, 1);
     check(d.scene() == FIELD, "and then it does");
 
     r = d.view(now).screen[1];
@@ -101,12 +108,20 @@ int main() {
     check(d.flick(Flick::Left, now) && d.kind() == MAP, "and left");
     d.flick(Flick::Left, now);
 
-    play(d, 60, 50, 30, 12, 1);
+    play(d, 41, 17, 57, 7, 1); // as counted in the game
     check(d.scene() == BATTLE && d.kind() == CONTROLS, "a battle: the controls, for the fingers");
-    play(d, 60, 50, 8, 4, 1);
+    play(d, 28, 6, 4, 3, 1);
+    check(d.scene() == BATTLE, "what it brought: still readable");
+    explore(d, 1);
     check(d.scene() == BATTLE, "a battle isn't left at once");
-    play(d, 60, 50, 8, 4, 1);
+    explore(d, 1);
     check(d.scene() == FIELD, "but it is left");
+    window = true;
+    explore(d, 1);
+    check(d.kind() == CONTROLS, "a question in front of the map: large enough to be answered");
+    window = false;
+    explore(d, 2.5);
+    check(d.scene() == FIELD, "and the map again");
 
     Director other;
     other.choose("field=side\r\nbattle=nonsense\nhello\n" + std::string("menu=controls"));

@@ -29,24 +29,31 @@ bool View::operator==(const View &o) const {
     return alpha == o.alpha && light == o.light;
 }
 
-// Yo-kai Watch 2's Yo-kai Pad, by two textures that are behind all of its menus. Its first page has 3D above and
-// as much below as a battle
-static bool yokai_pad(const pica::SceneInfo &s) {
-    int found = 0;
+// What Yo-kai Watch 2's bottom screen shows, by two textures that are always there and nowhere else
+struct Pair {
+    uint32_t a, b;
+};
+constexpr Pair PAD = {0x5325A30E, 0x5D13C3EC};    // behind all menus of the Yo-kai Pad. Its first page has 3D above
+constexpr Pair MINIMAP = {0x2C6CE384, 0xFEB6DB66}; // every place's
+constexpr Pair WINDOW = {0x63740802, 0x7D447076};  // a question and its answers, also in front of the map
+
+static bool shows(const pica::SceneInfo &s, Pair p) {
+    bool a = false, b = false;
     for (uint64_t t : s.bottom_textures) {
         uint32_t short_one = uint32_t(t ^ t >> 32);
-        found += short_one == 0x5325A30E || short_one == 0x5D13C3EC;
+        a |= short_one == p.a, b |= short_one == p.b;
     }
-    return found == 2;
+    return a && b;
 }
 
 Scene classify(const pica::SceneInfo &s) {
-    if (yokai_pad(s)) return MENU;
+    if (shows(s, PAD)) return MENU;
     if (s.bottom_draws <= 1) return CUTSCENE; // nothing on the bottom screen
     if (s.top_3d_draws > 0) {
-        // a crowded map reaches a battle's number of draws, but not of textures
-        if (s.bottom_draws > 14 && s.bottom_textures.size() >= 8) return BATTLE;
-        return s.bottom_draws >= 4 ? FIELD : CUTSCENE;
+        // Numbers don't tell a battle from a map: 57 draws and 7 textures, then 4 and 3 for what it brought; a map
+        // has up to 21 and 6. So whatever isn't known to be a map is large enough to be read and touched
+        if (s.bottom_draws < 4) return CUTSCENE;
+        return shows(s, MINIMAP) && !shows(s, WINDOW) ? FIELD : BATTLE;
     }
     if (s.top_draws <= 3 && s.bottom_draws >= 4) return BACKDROP;
     return s.bottom_draws >= 4 ? DUAL : OTHER;

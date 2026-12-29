@@ -13,7 +13,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Vitesse dans la rue | 10 à 17 vraies images par seconde le 28 au soir. Accélérations écrites depuis, **pas encore mesurées sur console** |
 | Sauvegarde | Celle du jeu fini est en place ; se charge sur PC, **pas encore essayée sur console** |
 | Un seul écran, tactile dans cette disposition | Fait, vérifié sur PC, **pas encore essayé sur console** |
-| Combats | Jamais rencontrés pendant les essais : vitesse et disposition non vérifiées |
+| Combats | Rencontrés sur PC, sans plantage ; disposition corrigée d'après eux. **Jamais essayés sur console** |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Multijoueur | Non porté |
 
@@ -323,7 +323,7 @@ réutilisé est celui de Clockwork lui-même (`runtime/src/frontend/sdl.cpp`, li
 | Scène, film | Absent |
 | Yo-kai Pad (menu principal et sous-menus) | Côte à côte, 480 de large chacun |
 | Autre menu sans rien en haut | Aussi grand que possible, sur le fond assombri |
-| Combat | Commandes en bas à droite, 407 x 305 |
+| Combat, résultat du combat, question « oui / non » | Commandes en bas à droite, 407 x 305 |
 | Deux écrans utiles | Côte à côte |
 
 Stick droit : bas = grand écran du bas (ou retour), haut = le cacher (ou retour), gauche et droite = autre disposition pour ce type
@@ -336,8 +336,10 @@ calculée en 800 x 480 (`detail=2` dans `layouts.txt`), vers le bas : retour à 
 (aucune tache d'écart avec le rendu logiciel). Le coût sur console n'est pas mesuré : quatre fois plus de pixels à calculer.
 
 - `vita/src/layout.{h,cpp}` : scènes, positions, transitions, tactile. Rien de propre à la Vita.
-- Le Yo-kai Pad est reconnu à deux textures présentes derrière tous ses menus ; d'après les seuls nombres de dessins, sa première
-  page passait pour un combat.
+- Trois choses sont reconnues à deux textures présentes à chaque fois : le Yo-kai Pad, le cadre de la mini-carte, et les fenêtres de
+  question. Tout ce qui n'est pas une carte s'affiche assez grand pour être lu et touché. Les nombres de dessins ne suffisent pas :
+  un combat en a 57 en bas avec 7 textures, son résultat 4 à 10 avec 3, une carte jusqu'à 21 avec 6. La première règle, d'après ces
+  nombres, montrait les commandes de combat en miniature (combats rencontrés sur PC dans la troisième partie de la sauvegarde).
 - Le reste du dessin est dans `screen::show` (transparence, fond assombri, liseré).
 
 Vérifié sur PC avec `vita/tests/run_layout_test.bat` (géométrie, conversions tactiles, changements de scène), puis dans le jeu avec
