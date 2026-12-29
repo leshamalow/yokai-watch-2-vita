@@ -129,12 +129,27 @@ void wait_for(uint32_t which) {
     finished = scene - 1, ring_at = drawing ? ring_at : 0;
 }
 
+void set_stencil(const StencilTest &t) {
+    static constexpr SceGxmStencilFunc FUNCTIONS[8] = {SCE_GXM_STENCIL_FUNC_NEVER, SCE_GXM_STENCIL_FUNC_ALWAYS, SCE_GXM_STENCIL_FUNC_EQUAL, SCE_GXM_STENCIL_FUNC_NOT_EQUAL,
+                                                       SCE_GXM_STENCIL_FUNC_LESS, SCE_GXM_STENCIL_FUNC_LESS_EQUAL, SCE_GXM_STENCIL_FUNC_GREATER, SCE_GXM_STENCIL_FUNC_GREATER_EQUAL};
+    static constexpr SceGxmStencilOp CHANGES[8] = {SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_ZERO, SCE_GXM_STENCIL_OP_REPLACE, SCE_GXM_STENCIL_OP_INCR,
+                                                   SCE_GXM_STENCIL_OP_DECR, SCE_GXM_STENCIL_OP_INVERT, SCE_GXM_STENCIL_OP_INCR_WRAP, SCE_GXM_STENCIL_OP_DECR_WRAP};
+    SceGxmContext *c = gxm::context();
+    auto function = t.on ? FUNCTIONS[t.compare & 7] : SCE_GXM_STENCIL_FUNC_ALWAYS;
+    auto change = [&](uint8_t op) { return t.on ? CHANGES[op & 7] : SCE_GXM_STENCIL_OP_KEEP; };
+    uint8_t writes = t.on ? t.write_mask : uint8_t(0);
+    sceGxmSetFrontStencilFunc(c, function, change(t.fails), change(t.too_deep), change(t.passes), t.mask, writes);
+    sceGxmSetBackStencilFunc(c, function, change(t.fails), change(t.too_deep), change(t.passes), t.mask, writes);
+    sceGxmSetFrontStencilRef(c, t.reference), sceGxmSetBackStencilRef(c, t.reference);
+}
+
 void set_up() { // what a new scene forgets
     SceGxmContext *c = gxm::context();
     sceGxmSetVertexProgram(c, vertex_program);
     sceGxmSetCullMode(c, SCE_GXM_CULL_NONE);
     sceGxmSetFrontDepthFunc(c, SCE_GXM_DEPTH_FUNC_ALWAYS), sceGxmSetBackDepthFunc(c, SCE_GXM_DEPTH_FUNC_ALWAYS);
     sceGxmSetFrontDepthWriteEnable(c, SCE_GXM_DEPTH_WRITE_DISABLED), sceGxmSetBackDepthWriteEnable(c, SCE_GXM_DEPTH_WRITE_DISABLED);
+    set_stencil({});
     depth_now = {}, cull_now = Cull::None;
 }
 
@@ -147,6 +162,7 @@ void set_cull(Cull cull) {
 
 void set_depth_test(DepthTest t) {
     if (!drawing_depth) t = {};
+    if (t.stencil != depth_now.stencil) set_stencil(depth_now.stencil = t.stencil);
     if (t.compare == depth_now.compare && t.write == depth_now.write) return;
     static constexpr SceGxmDepthFunc FUNCTIONS[8] = {SCE_GXM_DEPTH_FUNC_NEVER, SCE_GXM_DEPTH_FUNC_ALWAYS, SCE_GXM_DEPTH_FUNC_EQUAL,   SCE_GXM_DEPTH_FUNC_NOT_EQUAL,
                                                      SCE_GXM_DEPTH_FUNC_LESS,  SCE_GXM_DEPTH_FUNC_LESS_EQUAL, SCE_GXM_DEPTH_FUNC_GREATER, SCE_GXM_DEPTH_FUNC_GREATER_EQUAL};

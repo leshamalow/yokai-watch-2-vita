@@ -13,6 +13,7 @@
 #include "log.h"
 #include "perf_vita.h"
 #include "platform.h"
+#include "presses.h"
 
 #include <algorithm>
 #include <atomic>
@@ -300,6 +301,8 @@ Input input() {
     }
     layout::Touch t = director.touch(finger, seconds());
     in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
+    static Presses presses;
+    presses.keep(in, pica::scene_info().frames, seconds());
     return in;
 }
 

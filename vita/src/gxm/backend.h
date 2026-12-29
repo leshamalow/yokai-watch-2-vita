@@ -74,9 +74,16 @@ constexpr int SAMPLERS = 4; // tex0 to tex2, luts
 #define NORMAL_FROM_QUAT \
     "    float4 nq = oQuat / max(length(oQuat), 0.000001f);\n" \
     "    oNormal = float3(2.0f * (nq.x * nq.z + nq.y * nq.w), 2.0f * (nq.y * nq.z - nq.x * nq.w), 1.0f - 2.0f * (nq.x * nq.x + nq.y * nq.y));\n"
+struct StencilTest { // `reference` compared with what is there; what each result does to it: the PICA's numbers, 0: nothing
+    bool on = false;
+    uint8_t compare = 1, reference = 0, mask = 0xFF, write_mask = 0;
+    uint8_t fails = 0, too_deep = 0, passes = 0;
+    bool operator==(const StencilTest &) const = default;
+};
 struct DepthTest { // the PICA's comparison numbers; 1: always
     uint8_t compare = 1;
     bool write = false;
+    StencilTest stencil = {};
 };
 struct Output { // the PICA's own numbers (BLEND_FUNC register)
     bool blend = false;

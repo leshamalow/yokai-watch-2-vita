@@ -1,6 +1,6 @@
 #pragma once
 // The Vita's renderer behind runtime/src/video/gpu/gpu.h: textures, colors, lighting, fog, transparency
-// and depth. The software rasterizer keeps what is left (stencil and a few rarities), and the two share
+// depth and stencil. The software rasterizer keeps what is left (a few rarities), and the two share
 // a render target by copying it to and from the game's memory when they take turns.
 #include "backend.h"
 
@@ -27,6 +27,8 @@ bool defers_fill(uint32_t start, uint32_t end, uint32_t value, uint32_t control)
 extern void (*show_picture)(int screen, backend::Image *image);
 // Each new program's source as the console has it, for a list of them (headless.cpp)
 extern void (*new_program)(const std::string &cg, bool vertex);
+// Each draw whose vertices the GPU does: its target's width, whether it has a stencil test, and its constants (headless.cpp)
+extern void (*new_draw)(uint32_t width, bool stencil, const float (*constants)[4]);
 
 // draws at random with both renderers, in the game's video memory (before the game starts), and
 // compares. False where they disagree more than rounding explains
@@ -34,16 +36,18 @@ struct Check {
     bool flat = false;  // textures, colors, transparency
     bool solid = false; // with lighting, depth or fog
     bool shapes = false; // the vertex programs
+    bool stencil = false;
 };
 Check self_check(int draws);
 // The top screen's pictures at 1 or 2 times the game's 400 by 240, from the next command list on. Any thread
 void set_detail(int times);
 int detail();
 void leave_3d(); // draws with lighting, depth or fog go to the software rasterizer from now on
+void leave_stencil(); // the same for draws with a stencil test
 void leave_shapes(); // the processor runs the vertex programs from now on
 
 struct Report { // since the last call
-    int shapes = 0, foggy = 0; // of the GPU's draws, those whose vertices it did too; with fog
+    int shapes = 0, foggy = 0, stencils = 0; // of the GPU's draws, those whose vertices it did too; with fog; with a stencil test
     int gpu_draws = 0, cpu_draws = 0, loads = 0, readbacks = 0, textures = 0, scenes = 0;
     int kept = 0, stale_meshes = 0; // draws from vertices the GPU had already; of them, found changed without having been flushed
     int checked_kb = 0, unannounced = 0; // textures read again; found changed without having been flushed

@@ -34,6 +34,7 @@ namespace pica::gpu {
 Costs costs;
 void (*show_picture)(int, backend::Image *) = nullptr;
 void (*new_program)(const std::string &, bool) = nullptr;
+void (*new_draw)(uint32_t, bool, const float (*)[4]) = nullptr;
 
 namespace {
 using backend::Image;
@@ -615,7 +616,7 @@ backend::Program *program_for(const Combiner &c, const backend::Output &o, backe
     return it->second;
 }
 
-bool no_3d = false;
+bool no_3d = false, no_stencil = false;
 int refuse(Reason r) {
     report.reasons |= 1u << r;
     return r;
@@ -632,13 +633,19 @@ int prepare() {
     if (depth_used) test = {uint8_t(dm & 1 ? dm >> 4 & 7 : 1), depth_write};
     bool uses_depth = test.compare != 1 || test.write;
     if ((uses_depth || fog) && !(regs[DEPTHMAP_ENABLE] & 1)) return refuse(W_BUFFER);
-    if (depth_used && (regs[DEPTH_FORMAT] & 3) == 3 && (regs[STENCIL_TEST] & 1)) return refuse(STENCIL);
+    if (uint32_t s = regs[STENCIL_TEST]; depth_used && (regs[DEPTH_FORMAT] & 3) == 3 && (s & 1)) {
+        if (no_stencil) return refuse(STENCIL);
+        uint32_t ops = regs[STENCIL_OP];
+        test.stencil = {true, uint8_t(s >> 4 & 7), uint8_t(s >> 16), uint8_t(s >> 24), regs[DEPTH_STENCIL_WRITE_ALLOW] ? uint8_t(s >> 8) : uint8_t(0),
+                        uint8_t(ops & 7), uint8_t(ops >> 4 & 7), uint8_t(ops >> 8 & 7)};
+        uses_depth = true;
+    }
     backend::Output out;
     out.blend = regs[COLOR_OP] >> 8 & 1;
     if (!out.blend && (regs[LOGIC_OP] & 0xF) != 3) return refuse(LOGIC);
     if (out.blend && !blend_supported(regs[BLEND_FUNC])) return refuse(BLEND);
     if ((regs[SCISSOR_MODE] & 3) == 1) return refuse(SCISSOR);
-    if (b.w < 8 || b.h < 8 || b.w > 1024 || b.h > 1024 || (b.w | b.h) & 7 || b.format > 4 || !regs[COLOR_WRITE_ALLOW] ||
+    if (b.w < 8 || b.h < 8 || b.w > 1024 || b.h > 1024 || (b.w | b.h) & 7 || b.format > 4 || !(regs[COLOR_WRITE_ALLOW] || uses_depth) ||
         !phys(b.color, b.w * b.h * fb_bpp(b.format)) || (uses_depth && ((regs[DEPTH_FORMAT] & 3) == 1 || !phys(b.depth, b.depth_bytes))))
         return refuse(TARGET);
 
@@ -656,7 +663,7 @@ int prepare() {
     }
     cur = Current{};
     out.blend_func = out.blend ? regs[BLEND_FUNC] : 0;
-    out.mask = uint8_t(dm >> 8 & 15);
+    out.mask = regs[COLOR_WRITE_ALLOW] ? uint8_t(dm >> 8 & 15) : uint8_t(0);
     if (!has_alpha(b.format)) out.mask &= 7; // the target's alpha reads as 1
     cur.program = program_for(c, out);
     cur.combiner = c, cur.output = out;
@@ -799,7 +806,8 @@ Report take_report(bool by_check) {
 }
 const char *reason_name(int bit) { return bit < REASONS ? REASON_NAMES[bit] : nullptr; }
 
-void leave_3d() { no_3d = true; }
+void leave_3d() { no_3d = no_stencil = true; }
+void leave_stencil() { no_stencil = true; }
 
 static std::atomic<bool> compare_next{false};
 void compare_from_now_on() { compare_next = true; }
@@ -844,7 +852,15 @@ bool takes_draw() {
         if (b.w && b.format <= 4) settle_fills(b.color, b.w * b.h * fb_bpp(b.format)), settle_fills(b.depth, b.depth_bytes);
     }
     if (prepare() < 0) {
-        report.gpu_draws++, report.foggy += cur.combiner.fog();
+        report.gpu_draws++, report.foggy += cur.combiner.fog(), report.stencils += cur.test.stencil.on;
+#ifndef __vita__
+        char line[300]; // for the lists of draws of vita/tests/headless.cpp
+        std::snprintf(line, sizeof line, "gpu: to %08x %ux%u, depth %u write %d, stencil %08x ops %03x, mask %x writes %x, blend %08x, alpha %x, units %x, textures %08x %ux%u, vertices %u\n",
+                      cur.surface->address, cur.surface->width, cur.surface->height, cur.test.compare, cur.test.write, cur.test.stencil.on ? regs[STENCIL_TEST] : 0, regs[STENCIL_OP] & 0x777,
+                      cur.output.mask, regs[COLOR_WRITE_ALLOW], cur.output.blend ? cur.output.blend_func : 0, regs[ALPHA_TEST], regs[TEX_CONFIG] & 7, regs[TEX0_ADDR] << 3,
+                      regs[TEX0_DIM] >> 16 & 0x7FF, regs[TEX0_DIM] & 0x7FF, regs[VERTEX_COUNT]);
+        pica::draw_log_note(line);
+#endif
         return true;
     }
     report.cpu_draws++;
@@ -1060,6 +1076,7 @@ bool draw_shape(const ShapeDraw &d) {
     auto set_uniforms = [&] {
         std::memcpy(u.c, vs.f, sizeof u.c), std::memcpy(u.f, d.constant, sizeof u.f);
         for (int i = 0; i < 3 && cur.combiner.fog() && u.c[7][1] != 0; i++) eye[i] = u.c[7][i]; // some programs leave it empty
+        if (new_draw) new_draw(cur.surface->width, cur.test.stencil.on, u.c);
         u.view[0] = cur.ax, u.view[1] = cur.bx, u.view[2] = cur.ay, u.view[3] = cur.by;
         u.range[0] = cur.depth_scale, u.range[1] = cur.depth_offset;
         if (cur.test.compare == 1 && !cur.test.write && !cur.combiner.fog()) u.range[0] = 0, u.range[1] = 0.5f; // no depth here

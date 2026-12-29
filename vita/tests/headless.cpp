@@ -3,10 +3,12 @@
 //   headless <dump> <data folder> <seconds> [gpu=on|verify] [compare=<s>] [check=<draws>] [slow=<n>] [profile=<s>] [draws=<s>] [<second>:<button bits in hex> ...]
 // gpu: draw with vita/src/gxm on Direct3D, or with both renderers and compare
 // (compare: from second s on); check: random draws first.
-// <second>:w<degrees>,<length> holds the stick that way (0: right, 90: up). compare=fog, slowfog=<n>: from the
+// <second>:w<degrees>,<length> holds the stick that way (0: right, 90: up). compare=fog, compare=stencil, slowfog=<n>: from the
 // first fog on. scenes: lists what layout.h goes by. sources=<folder>: see gxm::prepare_todo.
-// detail=2: the top screen at twice the size. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
+// detail=2: the top screen at twice the size. giveup=<n>: seconds for each goal; reach=<n>: how near is there; +<second>:draws: as draws=. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
 // to each goal=<x>,<z> given
+// search: after the last goal, A here and around it until the game shows something else than the map; +<second>:...
+// then counts from there. sweep: from there on, the stick takes the Yo-kai Lens to what is hidden.
 // <second>:t<x>,<y>,<length> is a finger on the Vita's screen, 960 by 544.
 // Presses last 0.3 s. slow: the game's own code is held up n ms for each ms or two it runs, to get the
 // timing of a slow processor, while the clocks and the drawing keep their pace. profile: from second s on,
@@ -28,6 +30,7 @@
 #include "mods.h"
 #include "perf_vita.h"
 #include "platform.h"
+#include "presses.h"
 #include "video/pica.h"
 
 #include <atomic>
@@ -59,18 +62,24 @@ struct Press {
     double angle = 0, walk = 0; // seconds of the stick, or 0
 };
 std::atomic<bool> compare_at_fog{false};
+bool compare_at_stencil = false;
 std::atomic<int> slow_at_fog{0};
 int roam_from = 0;
 std::atomic<int> heading{-1}; // of roam(), in eighths of a turn
 std::atomic<uint32_t> roam_buttons{0};
 std::vector<std::pair<double, double>> goals;
-std::vector<Press> presses;
+bool search = false;
+std::atomic<bool> stencil_seen{false}; 
+int reach = 24, give_up = 40; // seconds on the way to a goal
+std::vector<double> draws_after;
+std::atomic<double> found{0}; // when search ended, or 0
+std::vector<Press> presses, after;
 struct Tap { // of a finger on the Vita's screen, through the arrangement of the screens (layout.h)
     double at;
     float x, y;
     double length;
 };
-std::vector<Tap> taps;
+std::vector<Tap> taps, taps_after;
 bool list_scenes = false;
 layout::Director director;
 std::mutex director_lock;
@@ -172,6 +181,15 @@ void report_cpu(double seconds, uint64_t frames) {
     raster = r, vertices = v, count = c;
     if (gpu_mode == pica::gpu::Mode::Off) return;
     pica::gpu::Report g = pica::gpu::take_report();
+    if ((g.stencils || g.reasons & 4) && !stencil_seen.exchange(true)) {
+        LOG("STENCIL from about %.1f s on", ::seconds());
+        found = ::seconds();
+        if (compare_at_stencil) {
+            gpu_mode = pica::gpu::Mode::Verify;
+            pica::gpu::compare_from_now_on();
+            LOG("comparing the two renderers from here on");
+        }
+    }
     if (g.foggy)
         if (int slow = slow_at_fog.exchange(0)) std::thread(slow_down, slow).detach(), LOG("fog: slow from here on");
     if (g.foggy && compare_at_fog.exchange(false)) {
@@ -182,8 +200,8 @@ void report_cpu(double seconds, uint64_t frames) {
     std::string why;
     for (int i = 0; const char *name = pica::gpu::reason_name(i); i++)
         if (g.reasons >> i & 1) why += std::string(" ") + name;
-    LOG("  gpu: %d draws (%d with their vertices, %d with fog), %d left to the processor (%s ), %d loads, %d readbacks, %d copies by itself, %d textures; a frame: textures %.2f + %.2f ms, copies %.2f ms, waits %.2f ms",
-        g.gpu_draws, g.shapes, g.foggy, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.copied, g.textures, double(g.hash_us) / 1000 / f, double(g.texture_us) / 1000 / f,
+    LOG("  gpu: %d draws (%d with their vertices, %d with fog, %d with a stencil), %d left to the processor (%s ), %d loads, %d readbacks, %d copies by itself, %d textures; a frame: textures %.2f + %.2f ms, copies %.2f ms, waits %.2f ms",
+        g.gpu_draws, g.shapes, g.foggy, g.stencils, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.copied, g.textures, double(g.hash_us) / 1000 / f, double(g.texture_us) / 1000 / f,
         double(g.copy_us) / 1000 / f, double(g.wait_us) / 1000 / f);
     LOG("  plain: %d%% of the top screen, %d%% at most; camera at %.0f %.0f %.0f", plain.load(), most_plain.exchange(0), pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
     LOG("  vertices: %d of %d draws with those of earlier pictures, %d of them changed without notice", g.kept, g.shapes, g.stale_meshes);
@@ -239,6 +257,61 @@ void slow_down(int factor) {
     }
 }
 
+// The Yo-kai Lens. Its glass is a small picture of its own, 72 pixels wide, with a projection moved to where the
+// lens is; what is hidden is drawn with a stencil test, to be seen in the glass alone. So both places are known
+std::atomic<bool> hidden_seen{false};
+std::atomic<float> lens_at[2], hidden_at[2]; // up and to the right, -1 to 1
+void watch_lens(uint32_t width, bool stencil, const float (*c)[4]) {
+    if (c[3][2] != -1) return; // flat
+    if (width == 72) {
+        lens_at[0] = c[0][2] * 0.3f, lens_at[1] = c[1][2] * 0.3f; // it magnifies 3.33 times
+        if (found > 0 && !hidden_seen.exchange(true)) LOG("lens: %.1f s, something is hidden here", seconds());
+    } else if (width == 480 && stencil) {
+        // LENS_SLOW=<ms>: as if this draw took that long, which it did on the console while the processor made it
+        static const int slow = std::getenv("LENS_SLOW") ? std::atoi(std::getenv("LENS_SLOW")) : 0;
+        static uint64_t frame = 0;
+        if (uint64_t now = pica::scene_info().frames; slow && now != frame) frame = now, Sleep(slow);
+        float eye[3];
+        for (int i = 0; i < 3; i++) eye[i] = c[4 + i][0] * c[8][3] + c[4 + i][1] * c[9][3] + c[4 + i][2] * c[10][3] + c[4 + i][3];
+        if (eye[2] < 0) hidden_at[0] = c[0][1] * eye[1] / -eye[2], hidden_at[1] = c[1][0] * eye[0] / -eye[2];
+    }
+}
+
+// Moves the lens over what is hidden, if anything is, and keeps it there
+std::atomic<float> stick[2];
+bool sweeping = false;
+void sweep() {
+    double since = seconds(), said = 0, pressed = 0, moved = seconds();
+    float last[2] = {};
+    int message = 0;
+    while (sweeping && (hidden_seen ? director.scene() != layout::FIELD : seconds() < since + 6)) {
+        Sleep(30);
+        if (!hidden_seen) continue;
+        // a message on the bottom screen: nothing goes on until it is closed. PRESS=<ms>: how long A is held for that
+        bool open = false;
+        for (uint64_t t : pica::scene_info().bottom_textures) open |= uint32_t(t ^ t >> 32) == 0x63740802;
+        message = open ? message + 1 : 0;
+        if (lens_at[0] != last[0] || lens_at[1] != last[1]) last[0] = lens_at[0], last[1] = lens_at[1], moved = seconds();
+        int below = pica::scene_info().bottom_draws;
+        if (below >= 40) { // caught, and it fights
+            LOG("lens: %.1f s, a battle", seconds());
+            break;
+        }
+        // or it has been caught, and talks on the top screen
+        if ((message > 40 || seconds() > moved + 3) && seconds() > pressed + 2) {
+            static const int length = std::getenv("PRESS") ? std::atoi(std::getenv("PRESS")) : 200;
+            LOG("lens: %.1f s, A for the message %s, %d ms", pressed = seconds(), message ? "below" : "above", length);
+            roam_buttons = 1, Sleep(length), roam_buttons = 0;
+        }
+        // its middle is somewhat above its feet, by how much depends on what it is
+        float up = hidden_at[0] + 0.05f * float(int(seconds() / 3) % 6) - lens_at[0], right = hidden_at[1] - lens_at[1], far_ = std::hypot(up, right);
+        float push = far_ < 0.02f ? 0 : std::clamp(far_ * 500, 50.0f, 150.0f);
+        stick[0] = push * right / std::max(far_, 0.001f), stick[1] = push * up / std::max(far_, 0.001f);
+        if (seconds() > said + 2) said = seconds(), LOG("lens: %.1f s, at %.2f %.2f, what is hidden at %.2f %.2f", said, lens_at[0].load(), lens_at[1].load(), hidden_at[0].load(), hidden_at[1].load());
+    }
+    stick[0] = stick[1] = 0;
+}
+
 // Walks by the camera's position: to each goal in turn, around the walls it runs into, then wherever it
 // hasn't been yet
 void roam(unsigned seed) {
@@ -258,7 +331,10 @@ void roam(unsigned seed) {
         Sleep(200);
         float nx = pica::gpu::eye[0], nz = pica::gpu::eye[2];
         float moved = std::hypot(nx - x, nz - z);
+        if (moved > 400) std::memset(wall, 0, sizeof wall); // another place
         x = nx, z = nz;
+        static int turn = 0;
+        if (++turn % 3 == 0) LOG("way %.1f %.0f %.0f %.0f", seconds(), x, pica::gpu::eye[1].load(), z);
         if (plain >= 8) LOG("roam: %.1f s, %d%% plain at %.0f %.0f", seconds(), plain.load(), x, z);
         int cx = square(x), cz = square(z), h = heading;
         for (int a = -2; a <= 2; a++)
@@ -267,12 +343,33 @@ void roam(unsigned seed) {
         if (still >= 2) wall[cz + DZ[h]][cx + DX[h]] = 1; // the first time may be the way it turns
         roam_buttons = still > 12 && still & 1 ? 2 : 0; // someone is talking. B goes on, and doesn't start again
         if (still > 40) std::memset(wall, 0, sizeof wall), still = 0;
-        bool there = std::hypot(goal[0] - x, goal[1] - z) < 24;
+        bool there = std::hypot(goal[0] - x, goal[1] - z) < reach;
         if (wander && next < goals.size()) goal[0] = goals[next].first, goal[1] = goals[next].second, wander = false, next++, wandering = seconds();
-        else if (there || seconds() - wandering > (wander ? 8 : 40)) {
+        else if (there || seconds() - wandering > (wander ? 8 : give_up)) {
             LOG("roam: %.1f s, %s %.0f %.0f, at %.0f %.0f", seconds(), there ? "reached" : "gave up", goal[0], goal[1], x, z);
             if (next < goals.size()) goal[0] = goals[next].first, goal[1] = goals[next].second, next++;
-            else { // the nearest of a few places it hasn't seen
+            else if (search && !found) { // A here and all around, until the game shows something else
+                double since = seconds();
+                for (int i = 0; seconds() < since + 20 && !found; i++) {
+                    heading = int(random() % 8), Sleep(i % 3 ? 250 : 500), heading = -1, Sleep(250);
+                    roam_buttons = 1, Sleep(200), roam_buttons = 0, Sleep(900);
+                    std::unique_lock lk(director_lock);
+                    if (director.scene() != layout::FIELD) {
+                        lk.unlock();
+                        LOG("search: %.1f s, something else than the map at %.0f %.0f", seconds(), pica::gpu::eye[0].load(), pica::gpu::eye[2].load());
+                        found = seconds();
+                    }
+                }
+                if (found && sweeping) { // nothing there, or it got away: out again, and on
+                    sweep();
+                    if (pica::scene_info().bottom_draws >= 40) return;
+                    for (int i = 0; i < 12 && director.scene() != layout::FIELD; i++) roam_buttons = 2, Sleep(200), roam_buttons = 0, Sleep(300);
+                    LOG("search: %.1f s, on", seconds());
+                    found = 0, hidden_seen = false;
+                }
+                if (found) return;
+                wander = true, wandering = 0;
+            } else { // the nearest of a few places it hasn't seen
                 double best = 1e9;
                 for (int i = 0; i < 40; i++) {
                     double gx = x + double(random() % 800) - 400, gz = z + double(random() % 800) - 400, d = std::hypot(gx - x, gz - z);
@@ -314,9 +411,10 @@ void game_main() {
         if (!good.flat || !good.solid) LOG("the GPU renderer fails its self-check");
         if (!good.solid || std::getenv("NO_3D")) pica::gpu::leave_3d(); // NO_3D: to try that
         if (!good.shapes) LOG("and the vertex programs");
+        if (!good.stencil || std::getenv("NO_STENCIL")) pica::gpu::leave_stencil(); // NO_STENCIL: as before it was drawn
         if (!good.shapes || std::getenv("NO_SHAPES")) pica::gpu::leave_shapes();
     }
-    pica::gpu::show_picture = shown;
+    pica::gpu::show_picture = shown, pica::gpu::new_draw = watch_lens;
     pica::gpu::start(gpu_mode);
     kernel::run(game);
 }
@@ -360,12 +458,17 @@ Input input() {
     double s = seconds();
     in.buttons |= roam_buttons;
     if (int h = heading; h >= 0) in.circle_x = int16_t(150 * std::cos(h * 0.7853982)), in.circle_y = int16_t(150 * std::sin(h * 0.7853982));
+    if (stick[0] != 0 || stick[1] != 0) in.circle_x = int16_t(stick[0]), in.circle_y = int16_t(stick[1]);
+    for (auto &p : after)
+        if (found > 0 && s >= found + p.at && s < found + p.at + 0.3) in.buttons |= p.buttons;
     for (auto &p : presses)
         if (p.walk > 0 && s >= p.at && s < p.at + p.walk) in.circle_x = int16_t(150 * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(150 * std::sin(p.angle / 57.2958));
         else if (p.walk == 0 && s >= p.at && s < p.at + 0.3) in.buttons |= p.buttons;
     layout::Finger finger;
     for (auto &t : taps)
         if (s >= t.at && s < t.at + t.length) finger = {true, t.x, t.y};
+    for (auto &t : taps_after)
+        if (found > 0 && s >= found + t.at && s < found + t.at + t.length) finger = {true, t.x, t.y};
     std::lock_guard lk(director_lock);
     if (director.follow(pica::scene_info(), s)) LOG("layout: %.1f s, %s scene, %s", s, layout::SCENE_NAMES[director.scene()], layout::KIND_NAMES[director.kind()]);
     if (list_scenes) { // what tells the scenes apart: the draws, and which textures the bottom screen has
@@ -387,6 +490,8 @@ Input input() {
         if (finger.down) LOG("layout: %.1f s, finger at %.0f %.0f, %s: %s %d %d, then %s", s, finger.x, finger.y, layout::KIND_NAMES[before], t.down ? "the game gets" : "not for the game", t.x, t.y, layout::KIND_NAMES[director.kind()]);
     }
     in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
+    static Presses presses;
+    if (static const bool lose = std::getenv("LOSE_PRESSES"); !lose) presses.keep(in, pica::scene_info().frames, s); // LOSE_PRESSES: as before
     return in;
 }
 void present(int screen, const uint8_t *rgba, int width, int height) {
@@ -427,6 +532,11 @@ int main(int argc, char **argv) {
             continue;
         }
         if (std::sscanf(argv[i], "check=%d", &check_draws) == 1 || std::sscanf(argv[i], "compare=%d", &compare_from) == 1) continue;
+        if (std::sscanf(argv[i], "giveup=%d", &give_up) == 1 || std::sscanf(argv[i], "reach=%d", &reach) == 1) continue;
+        if (double at; std::strstr(argv[i], ":draws") && std::sscanf(argv[i], "+%lf:", &at) == 1) {
+            draws_after.push_back(at);
+            continue;
+        }
         if (std::sscanf(argv[i], "roam=%d", &roam_from) == 1 || std::sscanf(argv[i], "seed=%u", &seed) == 1) continue;
         if (double gx, gz; std::sscanf(argv[i], "goal=%lf,%lf", &gx, &gz) == 2) {
             goals.push_back({gx, gz});
@@ -451,8 +561,28 @@ int main(int argc, char **argv) {
             pica::gpu::set_detail(n);
             continue;
         }
+        if (!std::strcmp(argv[i], "sweep")) {
+            sweeping = true;
+            continue;
+        }
+        if (!std::strcmp(argv[i], "search")) {
+            search = true;
+            continue;
+        }
+        if (Tap t{0, 0, 0, 0.15}; std::sscanf(argv[i], "+%lf:t%f,%f,%lf", &t.at, &t.x, &t.y, &t.length) >= 3) {
+            taps_after.push_back(t);
+            continue;
+        }
+        if (double at; argv[i][0] == '+' && std::sscanf(argv[i], "+%lf:", &at) == 1) {
+            after.push_back({at, uint32_t(std::strtoul(std::strchr(argv[i], ':') + 1, nullptr, 16))});
+            continue;
+        }
         if (!std::strcmp(argv[i], "scenes")) {
             list_scenes = true;
+            continue;
+        }
+        if (!std::strcmp(argv[i], "compare=stencil")) {
+            compare_at_stencil = true;
             continue;
         }
         if (!std::strcmp(argv[i], "compare=fog")) {
@@ -493,6 +623,7 @@ int main(int argc, char **argv) {
             pica::gpu::compare_from_now_on();
             LOG("comparing the two renderers from here on");
         }
+        if (found > 0 && !draws_after.empty() && now >= found + draws_after.front()) draws_at.insert(draws_at.begin(), int(now)), draws_after.erase(draws_after.begin());
         if (!draws_at.empty() && now >= draws_at.front()) {
             auto dir = data / ("draws" + std::to_string(draws_at.front()));
             std::filesystem::create_directories(dir);

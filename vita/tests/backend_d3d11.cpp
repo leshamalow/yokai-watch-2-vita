@@ -60,7 +60,7 @@ ID3D11DeviceContext *context;
 ID3D11VertexShader *vertex_shader;
 ID3D11InputLayout *layout;
 ID3D11RasterizerState *rasterizer[3]; // by Cull
-std::map<int, ID3D11DepthStencilState *> depth_states;
+std::map<uint64_t, ID3D11DepthStencilState *> depth_states;
 bool has_depth = false;
 ID3D11Buffer *vertex_buffer, *constants;
 constexpr uint32_t MAX_VERTICES = 65535;
@@ -300,13 +300,23 @@ void begin(Image *i, Depth *depth, const float *clear, uint8_t clear_stencil) {
 
 static void set_fragment(Program *p, const Sampler s[SAMPLERS], const Uniforms &u, DepthTest test, Cull cull) {
     if (!has_depth) test = {};
-    auto &depth_state = depth_states[test.compare | test.write << 3];
+    const StencilTest &stencil = test.stencil;
+    uint64_t key = uint64_t(test.compare | test.write << 3);
+    if (stencil.on)
+        key |= 1ull << 4 | uint64_t(stencil.compare & 7) << 8 | uint64_t(stencil.fails & 7) << 12 | uint64_t(stencil.too_deep & 7) << 16 | uint64_t(stencil.passes & 7) << 20 |
+               uint64_t(stencil.mask) << 24 | uint64_t(stencil.write_mask) << 32;
+    auto &depth_state = depth_states[key];
     if (!depth_state) {
         static constexpr D3D11_COMPARISON_FUNC COMPARE[8] = {D3D11_COMPARISON_NEVER, D3D11_COMPARISON_ALWAYS, D3D11_COMPARISON_EQUAL, D3D11_COMPARISON_NOT_EQUAL,
                                                              D3D11_COMPARISON_LESS, D3D11_COMPARISON_LESS_EQUAL, D3D11_COMPARISON_GREATER, D3D11_COMPARISON_GREATER_EQUAL};
         D3D11_DEPTH_STENCIL_DESC d{};
         d.DepthEnable = TRUE, d.DepthFunc = COMPARE[test.compare & 7];
         d.DepthWriteMask = test.write ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+        if (stencil.on) {
+            d.StencilEnable = TRUE, d.StencilReadMask = stencil.mask, d.StencilWriteMask = stencil.write_mask;
+            auto change = [](uint8_t op) { return D3D11_STENCIL_OP((op & 7) + 1); }; // the same ones, counted from 1
+            d.FrontFace = d.BackFace = {change(stencil.fails), change(stencil.too_deep), change(stencil.passes), COMPARE[stencil.compare & 7]};
+        }
         device->CreateDepthStencilState(&d, &depth_state);
     }
     float block[sizeof(Uniforms) / sizeof(float)] = {};
@@ -331,7 +341,7 @@ static void set_fragment(Program *p, const Sampler s[SAMPLERS], const Uniforms &
     context->PSSetShader(p->shader, nullptr, 0);
     context->PSSetConstantBuffers(0, 1, &constants);
     context->RSSetState(rasterizer[int(cull)]);
-    context->OMSetDepthStencilState(depth_state, 0);
+    context->OMSetDepthStencilState(depth_state, stencil.reference);
     context->OMSetBlendState(p->blend, nullptr, 0xFFFFFFFF);
 }
 

@@ -10,10 +10,11 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Exécution sur une vraie Vita | Le jeu démarre, charge une partie et se joue dans la rue (essai du joueur, 28 décembre, 23 h 19) |
 | Rendu par la puce de la Vita | Fait : 2D, 3D, éclairage, brouillard, sommets. Contrôle au lancement conforme, 100 sur 100 et 25 sur 25 |
 | Décors | Complets autour de la maison, confirmé sur console |
-| Vitesse dans la rue | 10 à 17 vraies images par seconde le 28 au soir. Accélérations écrites depuis, **pas encore mesurées sur console** |
-| Sauvegarde | Celle du jeu fini est en place ; se charge sur PC, **pas encore essayée sur console** |
+| Vitesse dans la rue | **16 à 30 vraies images par seconde, le plus souvent au-dessus de 23** (console, 29 décembre au matin), contre 10 à 17 la veille |
+| Sauvegarde | Celle du jeu fini est en place et se charge, confirmé sur console |
 | Un seul écran, tactile dans cette disposition | Fait, vérifié sur PC, **pas encore essayé sur console** |
-| Combats | Rencontrés sur PC, sans plantage ; disposition corrigée d'après eux. **Jamais essayés sur console** |
+| Loupe Yo-kai | Se figeait sur console : 3,4 images par seconde. Corrigé et vérifié sur PC, **pas encore réessayé sur console** |
+| Combats | Rencontrés sur PC, sans plantage. **Jamais essayés sur console** |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Multijoueur | Non porté |
 
@@ -90,6 +91,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `memory_paged.cpp` | `memory.cpp` | Blocs contigus et table `recomp_page` |
 | `frontend_vita.cpp` | `frontend/` | `sceDisplay`, `sceCtrl`, `sceTouch`, `sceAudioOut` (32 728 vers 48 000 Hz) |
 | `main_vita.cpp` | `main.cpp`, lanceur | Horloges, journal, choix du dump, auto-test sans jeu |
+| `presses.h` | - | Garde un appui bref jusqu'à ce que le jeu l'ait vu, quand il est lent |
 | `platform_vita.cpp` | `platform.cpp` | Données dans `ux0:data/clockwork` |
 | `game_code_vita.cpp` | `game_code.cpp` | Code du jeu lié dans l'eboot |
 | `gxm/renderer.*` | `video/gpu/gpu.cpp` | Rendu par la puce : surfaces, profondeur, textures, copies vers les écrans |
@@ -183,8 +185,8 @@ avec des branches simples et des palettes de matrices.
 
 ### Rendu 3D par la puce
 
-La puce fait aussi l'éclairage (`gxm/lights.*`, un programme par réglage), le test et l'écriture de profondeur. Restent au
-rendu logiciel : stencil, W-buffer, opérations logiques, mélange avec une couleur constante. Pour les sommets,
+La puce fait aussi l'éclairage (`gxm/lights.*`, un programme par réglage), le test et l'écriture de profondeur. Le stencil
+aussi depuis le 29 décembre (voir « Blocage dans la loupe Yo-kai »). Restent au rendu logiciel : W-buffer, opérations logiques, mélange avec une couleur constante. Pour les sommets,
 voir plus bas.
 
 - Les 24 tables de lumière du jeu sont rangées par contenu dans une seule image de 256 lignes : changer de table ne
@@ -382,7 +384,8 @@ Recherche faite sur PC, en attribuant chaque pixel différent entre les deux ren
 
 - **Aucune tache d'écart**, seulement des bords d'un pixel, surtout ceux des feuillages (0,1 à 0,8 % de l'écran). Sans effet visible.
 - Aucune texture changée à l'insu du rendu dans les journaux de la console, et presque aucun mipmap fourni par le jeu.
-- Le jeu ne demande rien que le rendu ne sache faire : ni stencil, ni ombre, ni texture procédurale ou cube, ni W-buffer.
+- Dans les scènes parcourues, le jeu ne demandait rien que le rendu ne sache faire : ni ombre, ni texture procédurale ou cube, ni
+  W-buffer. La même liste disait « ni stencil » : **c'était faux**, la loupe s'en sert et aucun de ces parcours ne l'avait ouverte.
 - **Corrigé : éclats clairs au bord des silhouettes.** Les normales voyagent en quaternions, et `q` et `-q` désignent la même. La 3DS
   aligne les signes dans chaque triangle ; ni Clockwork ni ce rendu ne le faisaient, et la normale du milieu se tournait vers la
   caméra. Jusqu'à 3 % des triangles éclairés sont concernés, presque tous de face arrière ou au contour des personnages. Le
@@ -392,6 +395,55 @@ Recherche faite sur PC, en attribuant chaque pixel différent entre les deux ren
 
 Les artefacts vus par le joueur n'ont pas pu être observés directement : rien d'anormal sur ses vidéos. Pour la suite, une vidéo de
 l'endroit et le journal (qui donne la position) permettraient de les rejouer sur PC.
+
+### Blocage dans la loupe Yo-kai, avant un combat
+
+**Symptôme** (console, 29 décembre au matin) : le radar signale un Yo-kai, la loupe s'ouvre, le combat devrait suivre, et tout se fige.
+
+**Cause.** Ni plantage, ni boucle infinie, ni blocage entre threads. Deux choses se combinaient :
+
+1. **Le jeu attendait qu'un message soit fermé.** Quand quelque chose est caché à cet endroit, un message s'ouvre sur l'**écran du bas**
+   et la loupe ne bouge pas tant qu'il n'est pas fermé, par A ou au doigt. Le jeu attend sans limite de temps.
+2. **L'appui se perdait, car le jeu tournait à 3,4 images par seconde.** Il lit les boutons une fois par image, donc toutes les 300 ms :
+   un appui bref tombait entre deux lectures.
+
+La lenteur vient du **stencil**, un masque qui limite le dessin au verre de la loupe. C'est la seule vue rencontrée qui s'en sert, et le
+rendu par la puce ne savait pas le faire : trois dessins par image repassaient au processeur. Chaque fois, l'image et sa profondeur
+quittaient la puce puis y revenaient, et cette vue est en 480 x 400, le double de la normale.
+
+| Par image, dans la loupe | Console, avant |
+|---|---|
+| Dessins par la puce / par le processeur | 20 / 3 |
+| Aller-retour entre la puce et la mémoire du jeu | 6 envois, 4 relectures : 100 ms |
+| Sommets, par le processeur | 100 ms |
+| **Total des listes de commandes** | **300 ms**, pour 33 disponibles à 30 images par seconde |
+
+Le journal de la console s'arrête après 75 secondes dans cet état, toujours le même (`layout: battle scene`, 23 dessins par image).
+
+**Reproduit sur PC**, au même endroit, avec la sauvegarde de la console et la même scène ralentie de 270 ms par image
+(`LENS_SLOW=270 PRESS=100 LOSE_PRESSES=1 headless.exe ... search sweep`) : 3,3 images par seconde, et 14 appuis de 0,1 s sur A restés
+sans effet pendant 30 secondes. À pleine vitesse, le premier appui ferme le message.
+
+**Corrections.**
+
+- La puce fait le test de stencil : `StencilTest` (`backend.h`), `set_stencil` (`backend_gxm.cpp`), `prepare` (`renderer.cpp`). La
+  profondeur était déjà gardée avec ses 8 bits de stencil. Un dessin qui n'écrit que la profondeur ou le stencil reste aussi sur la puce.
+- `presses.h` : sous 11 images par seconde, un appui bref (bouton ou doigt) est gardé jusqu'à ce que le jeu ait fait deux images, 0,7 s
+  au plus. Une autre scène lente ne pourra donc plus sembler figée de cette façon. À vitesse normale, rien ne change.
+
+**Garde-fou.** Au premier lancement de chaque version, 25 paires de dessins au stencil, tirées au hasard, sont comparées au rendu
+logiciel. Si la puce de la console ne donne pas le même résultat, le journal le dit (`but stencils wrong`) et ces dessins reviennent
+au processeur.
+
+**Vérifié sur PC** (la console n'a pas encore réessayé) :
+
+- Stencil au hasard, y compris après un effacement à une valeur donnée : 100 paires sur 100. Avec une erreur volontaire, le contrôle tombe
+  à 5 et 20 sur 25 : il la voit bien.
+- Dans la loupe, puce et processeur comparés pendant 90 secondes : 0,26 à 0,40 % de pixels différents, tous au bord des formes ou presque
+  (0,004 % en taches au pire). Aucun dessin rendu au processeur, plus de 30 images par seconde.
+- Parcours complet par un pilote automatique, qui lit la place de la loupe et du Yo-kai dans les matrices du jeu : loupe, message, Yo-kai
+  attrapé (4 fois sur 4 à vitesse normale), dialogue, transition, **combat lancé** et suivi 50 secondes.
+- `vita/tests/run_presses_test.bat` : 87 appuis brefs perdus sur 129 à 3,3 images par seconde, 0 avec `presses.h`.
 
 ### Programmes compilés en arrière-plan
 
@@ -423,6 +475,9 @@ processeur lent. Quand le jeu ne dessine plus, l'outil liste ce que ses threads 
 même relevé va dans `ux0:data/clockwork/threads.txt` après 10 à 15 s sans image.
 
 À vitesse normale, le jeu passe ses logos, crée sa sauvegarde et anime l'écran suivant, avec du son.
+
+Pour la loupe : `roam=<s> goal=<x>,<z>... search sweep` marche jusqu'à un endroit relevé dans le journal de la console (`camera at`), y
+cherche avec A, puis mène la loupe sur ce qui est caché et répond aux messages. `compare=stencil` compare alors les deux rendus.
 
 ### Mire de la puce graphique
 

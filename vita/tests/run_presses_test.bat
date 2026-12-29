@@ -1,0 +1,12 @@
+@echo off
+rem usage: run_presses_test.bat <build folder>
+setlocal
+set "HERE=%~dp0"
+set "OUT=%~f1"
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+if not defined VS echo Visual Studio Build Tools not found & exit /b 1
+call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul || exit /b 1
+if not exist "%OUT%" mkdir "%OUT%"
+cd /d "%OUT%"
+cl /nologo /std:c++20 /EHsc /W4 /WX /I"%HERE%..\src" /I"%HERE%..\..\runtime\src" /Fe:presses_test.exe "%HERE%presses_test.cpp" || exit /b 1
+"%OUT%\presses_test.exe"

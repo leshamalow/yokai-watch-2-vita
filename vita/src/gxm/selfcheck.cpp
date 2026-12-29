@@ -202,6 +202,83 @@ bool check_shapes(int draws) {
     return wrong * 5 <= draws;
 }
 
+// Two draws after one another with different tests, over a stencil buffer of 8 by 8 squares: colors, depths and
+// the stencil itself compared
+bool check_stencil(int draws) {
+    int wrong = 0;
+    constexpr uint32_t SIZE = PICTURE_SIZE, BYTES = SIZE * SIZE * 4;
+    uint8_t *picture = phys(PICTURE, BYTES), *depth = phys(DEPTHS, BYTES);
+    if (!picture || !depth) return false;
+    for (int n = 0; n < draws; n++) {
+        seed = uint32_t(n) * 32452843u + 5u;
+        std::fill(regs, regs + REG_COUNT, 0u);
+        regs[COLOR_ADDR] = PICTURE >> 3, regs[FB_DIM] = SIZE | (SIZE - 1) << 12, regs[COLOR_WRITE_ALLOW] = 0xF, regs[DEPTH_COLOR_MASK] = 0xF00;
+        regs[LIGHTING_OFF] = 1, regs[DEPTHMAP_ENABLE] = 1, regs[LOGIC_OP] = 3, regs[VIEWPORT_WIDTH] = regs[VIEWPORT_HEIGHT] = to_f24(SIZE / 2);
+        regs[DEPTH_ADDR] = DEPTHS >> 3, regs[DEPTH_FORMAT] = 3, regs[DEPTH_STENCIL_READ_ALLOW] = regs[DEPTH_STENCIL_WRITE_ALLOW] = 0xF;
+        regs[DEPTH_SCALE] = to_f24(-1.0f);
+        for (uint32_t b : {0x0C0u, 0x0C8u, 0x0D0u, 0x0D8u, 0x0F0u, 0x0F8u}) stage(b, 0x000F000F, 0, 0, 0);
+        stage(0x0C0, 0, 0, 0, 0);                                        // the vertices' color
+        if (n % 3 == 2) regs[ALPHA_TEST] = 1 | 6 << 4 | 128 << 8;        // what this leaves out doesn't touch the stencil
+        for (uint32_t i = 0; i < SIZE * SIZE; i++) {
+            uint32_t block = i >> 6, z = 0x300000 + block * 0x18000; // as in the other checks, by 8 by 8 tiles
+            picture[4 * i] = picture[4 * i + 1] = picture[4 * i + 2] = picture[4 * i + 3] = 0x50;
+            depth[4 * i] = uint8_t(z), depth[4 * i + 1] = uint8_t(z >> 8), depth[4 * i + 2] = uint8_t(z >> 16);
+            depth[4 * i + 3] = uint8_t(block % 5 == 0 ? 0 : block % 5 == 1 ? 1 : block % 5 == 2 ? 0x80 : block % 5 == 3 ? 0xFF : block);
+        }
+        bool filled = n % 4 == 3; // all the same, by a fill, which the GPU does itself when it starts to draw
+        uint32_t fill = one_of({1, 0, 0x80}) << 24 | 0x600000;
+        for (uint32_t i = 0; i < SIZE * SIZE && filled; i++) std::memcpy(depth + 4 * i, &fill, 4);
+        std::vector<uint8_t> before(picture, picture + BYTES), depth_before(depth, depth + BYTES);
+        invalidate(mem::VRAM_BASE, 0x110000);
+        if (filled) start(Mode::On), memory_fill(mem::VRAM_BASE + (DEPTHS - PICTURE), mem::VRAM_BASE + (DEPTHS - PICTURE) + BYTES, fill, 2 << 8);
+        uint32_t tests[2], changes[2], masks[2], colors[2];
+        for (int i = 0; i < 2; i++) {
+            tests[i] = 1 | (n < 8 ? uint32_t(n) : random(8)) << 4 | one_of({0xFF, 0xFF, 0x0F, 0x81}) << 8 | one_of({0, 1, 0x80, 0xFF, 7}) << 16 | one_of({0xFF, 0xFF, 0x7F, 0x03}) << 24;
+            changes[i] = random(8) | random(8) << 4 | random(8) << 8;
+            masks[i] = (random(3) ? 0xF00u : 0u) | 1 | one_of({1, 4, 6}) << 4 | random(2) << 12;
+            colors[i] = random(4);
+        }
+        auto draw = [&](Mode m) {
+            for (int i = 0; i < 2; i++) {
+                start(m);
+                regs[STENCIL_TEST] = tests[i], regs[STENCIL_OP] = changes[i], regs[DEPTH_COLOR_MASK] = masks[i], regs[COLOR_WRITE_ALLOW] = colors[i] ? 0xF : 0;
+                Vertex v[4] = {};
+                for (int k = 0; k < 4; k++) {
+                    float *a = v[k].a, reach = i ? 0.75f : 1.0f; // the second a little smaller
+                    a[POS] = k & 1 ? reach : -reach, a[POS + 1] = k & 2 ? reach : -reach, a[POS + 2] = -0.2f - 0.2f * float(k), a[POS + 3] = 1;
+                    a[COLOR] = i ? 0.9f : 0.2f, a[COLOR + 1] = 0.1f + 0.2f * float(k), a[COLOR + 2] = 0.6f, a[COLOR + 3] = 0.3f + 0.2f * float(k);
+                }
+                pica::begin_draw();
+                pica::draw_triangle(v[0], v[1], v[2]), pica::draw_triangle(v[2], v[1], v[3]);
+                pica::end_draw();
+                flush_draws();
+            }
+        };
+        gpu::begin_list();
+        draw(Mode::On);
+        Report r = take_report(true);
+        before_cpu_read(mem::VRAM_BASE, BYTES), before_cpu_read(mem::VRAM_BASE + (DEPTHS - PICTURE), BYTES);
+        std::vector<uint8_t> ours(picture, picture + BYTES), depth_ours(depth, depth + BYTES);
+        std::copy(before.begin(), before.end(), picture), std::copy(depth_before.begin(), depth_before.end(), depth);
+        draw(Mode::Off);
+        start(Mode::On);
+        int bad = 0, bad_stencil = 0, bad_depth = 0, changed = 0;
+        for (uint32_t i = 0; i < SIZE * SIZE; i++) {
+            int d = 0;
+            for (uint32_t c = 0; c < 4; c++) d = std::max(d, std::abs(int(ours[4 * i + c]) - int(picture[4 * i + c])));
+            bad += d > 14, bad_stencil += depth_ours[4 * i + 3] != depth[4 * i + 3], bad_depth += std::abs(int(depth_ours[4 * i + 2]) - int(depth[4 * i + 2])) > 1;
+            changed += depth[4 * i + 3] != depth_before[4 * i + 3];
+        }
+        if (std::max({bad, bad_stencil, bad_depth}) * 100 < int(SIZE * SIZE) * 6 && r.gpu_draws == 2) continue;
+        wrong++;
+        LOG("self-check, stencil %d%s: %d of 2 draws by the GPU; %d%% of colors, %d%% of stencils and %d%% of depths off, %d%% changed; tests %08x %03x %04x, %08x %03x %04x, alpha %x", n, filled ? ", filled" : "", r.gpu_draws,
+            bad * 100 / int(SIZE * SIZE), bad_stencil * 100 / int(SIZE * SIZE), bad_depth * 100 / int(SIZE * SIZE), changed * 100 / int(SIZE * SIZE), tests[0], changes[0], masks[0],
+            tests[1], changes[1], masks[1], regs[ALPHA_TEST]);
+    }
+    LOG("self-check: %d of %d stencils agree", draws - wrong, draws);
+    return wrong * 10 <= draws;
+}
+
 } // namespace
 
 Check self_check(int draws) {
@@ -358,14 +435,14 @@ Check self_check(int draws) {
                 regs[LIGHTING_LUT_INPUT], foggy ? 1 + (regs[TEV_BUFFER_CONFIG] >> 16 & 1) : 0u);
         }
     }
-    bool shapes = check_shapes(std::max(draws / 4, 20));
+    bool shapes = check_shapes(std::max(draws / 4, 20)), stencil = check_stencil(std::max(draws / 4, 20));
     std::copy(saved.begin(), saved.end(), regs), std::copy(saved_fog.begin(), saved_fog.end(), fog_lut);
     std::copy(saved_tables.begin(), saved_tables.end(), &lighting_lut[0][0]), lighting_lut_version++;
     if (uint8_t *p = phys(PICTURE, 0x110000)) std::memset(p, 0, 0x110000);
     invalidate(mem::VRAM_BASE, 0x110000);
     take_report(true);
     LOG("self-check: %d of %d draws agree (%d of the %d with lights, depth or fog)", draws - wrong, draws, solid - wrong_solid, solid);
-    return {(wrong - wrong_solid) * 5 <= draws - solid, wrong_solid * 5 <= solid, shapes};
+    return {(wrong - wrong_solid) * 5 <= draws - solid, wrong_solid * 5 <= solid, shapes, stencil};
 }
 
 } // namespace pica::gpu

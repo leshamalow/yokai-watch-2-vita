@@ -145,9 +145,9 @@ void report(uint64_t elapsed) {
     std::string why;
     for (int i = 0; const char *name = pica::gpu::reason_name(i); i++)
         if (g.reasons >> i & 1) why += std::string(" ") + name;
-    LOG("gpu: %d draws (%d with their vertices, %d with fog) in %d scenes, %d left to the processor (%s ), %d loads, %d readbacks, %d copies by itself, %d textures (%d KB read again, %d changed without notice), "
+    LOG("gpu: %d draws (%d with their vertices, %d with fog, %d with a stencil) in %d scenes, %d left to the processor (%s ), %d loads, %d readbacks, %d copies by itself, %d textures (%d KB read again, %d changed without notice), "
         "%d fills of %d done; ms a second: checking textures %.0f, converting them %.0f, copies %.0f, waiting for the GPU %.0f",
-        g.gpu_draws, g.shapes, g.foggy, g.scenes, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.copied, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
+        g.gpu_draws, g.shapes, g.foggy, g.stencils, g.scenes, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.copied, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
         double(g.copy_us) / 1000 / s, double(g.wait_us) / 1000 / s);
     LOG("gpu: %d draws with earlier pictures' vertices, %d of them changed without notice", g.kept, g.stale_meshes);
     if (int n = backend::take_failures()) LOG("gpu: %d draws REFUSED by sceGxm", n);

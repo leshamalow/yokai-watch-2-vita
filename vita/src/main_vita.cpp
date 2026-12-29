@@ -74,14 +74,14 @@ pica::gpu::Check checked_gpu() {
     auto path = platform::data_dir() / "gpu_check.txt";
     std::ifstream in(path);
     std::string before;
-    int flat = 0, solid = 0, shapes = 0;
-    if (std::getline(in, before) && before == version && in >> flat >> solid >> shapes) {
-        LOG("gpu: checked before, with this version: %d %d %d", flat, solid, shapes);
-        return {flat != 0, solid != 0, shapes != 0};
+    int flat = 0, solid = 0, shapes = 0, stencil = 0;
+    if (std::getline(in, before) && before == version && in >> flat >> solid >> shapes >> stencil) {
+        LOG("gpu: checked before, with this version: %d %d %d %d", flat, solid, shapes, stencil);
+        return {flat != 0, solid != 0, shapes != 0, stencil != 0};
     }
     in.close();
     pica::gpu::Check good = pica::gpu::self_check(100);
-    std::snprintf(line, sizeof line, "%s\n%d %d %d\n", version, good.flat, good.solid, good.shapes);
+    std::snprintf(line, sizeof line, "%s\n%d %d %d %d\n", version, good.flat, good.solid, good.shapes, good.stencil);
     std::ofstream(path) << line;
     return good;
 }
@@ -100,6 +100,7 @@ void *game_main(void *) {
         pica::gpu::Check good = checked_gpu();
         LOG("gpu: %s", !good.flat || !good.solid || good.shapes ? "vertex programs too" : "but the processor does the vertices, wrong there");
         if (!good.shapes) pica::gpu::leave_shapes();
+        if (!good.stencil) LOG("gpu: but stencils wrong: the processor does those draws"), pica::gpu::leave_stencil();
         LOG("gpu: %s", !good.flat ? "draws wrong here: the processor does it" : good.solid ? "draws everything" : "draws 2D, but 3D wrong: the processor does that");
         if (!good.solid) pica::gpu::leave_3d();
         pica::gpu::start(good.flat ? frontend_vita::gpu_mode() : pica::gpu::Mode::Off);
