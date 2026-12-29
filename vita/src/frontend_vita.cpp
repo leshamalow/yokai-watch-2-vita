@@ -160,6 +160,7 @@ void display_loop_gpu() {
             frame_ready.wait(lk, [] { return fresh; });
             fresh = false;
             sources[compose::CARDS] = pending_cards;
+            for (int k = 0; k < pica::gpu::KEPT; k++) sources[compose::UNDER_TOP + k] = pica::gpu::kept(k);
             for (int s = 0; s < 2; s++) {
                 shown[s].image = pending[s].image, shown[s].count = pending[s].count;
                 if (!pending[s].image && pending[s].serial != shown[s].serial) shown[s] = pending[s];
@@ -172,8 +173,9 @@ void display_loop_gpu() {
         bool same = v.screen == shown_view.screen && v.overlay == shown_view.overlay, news[2] = {shown[0].count != shown_count[0], shown[1].count != shown_count[1]};
         // the bottom screen's signs go with the next picture of the top one, which is on its way: both come thirty times a second
         if (same && !news[v.screen] && !(v.overlay && news[1] && now - last > 0.03)) continue;
-        // drawn as signs without their background, it isn't the whole bottom screen: one more picture
-        if (v.screen == layout::BOTTOM && sight.layer && now - last < 0.2) continue;
+        // drawn as signs without their background, it isn't the whole screen: one more picture. And a menu isn't shown before all of it is there
+        const bool menu = hud::is_menu(v.overlay);
+        if (now - last < 0.4 && (menu ? !sight.composed : (v.screen == layout::BOTTOM && sight.layer) || (shown[v.screen].image && pica::gpu::is_layer(shown[v.screen].image)))) continue;
         for (int s = 0; s < 2; s++) {
             Frame &f = shown[s];
             sources[s] = f.image;
@@ -191,7 +193,7 @@ void display_loop_gpu() {
             sources[s] = pictures[s][turn[s]];
         }
         if (!sources[v.screen]) continue;
-        if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, v.player, &arrangement, v.strength);
+        if (v.screen == layout::TOP || menu) hud::arrange(v.overlay, sight, v.player, &arrangement, v.strength);
         else {
             arrangement.piece_count = 1, arrangement.pieces[0] = {};
             arrangement.pieces[0].source = compose::BOTTOM, arrangement.pieces[0].from = {0, 0, 320, 240}, arrangement.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};

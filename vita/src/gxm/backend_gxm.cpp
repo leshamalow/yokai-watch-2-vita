@@ -591,13 +591,13 @@ void show(const compose::Piece *pieces, int count, backend::Image *const picture
             std::memcpy(to + compose::VERTICES, v, sizeof v);
             draw_now(plain, nullptr, u, to + compose::VERTICES, 6);
         }
-        static Program *whole_only = compose::plain_program();
+        static Program *whole_only = compose::plain_program(), *flat = compose::flat_program();
         for (int i = 0; i < draws; i++) {
             Image *image = pictures[batches[i].source];
             Sampler s[SAMPLERS];
             s[0] = {image, true, CLAMP, CLAMP};
             compose::uniforms(image, &u);
-            draw_now(batches[i].whole && whole_only ? whole_only : program, s, u, to + batches[i].first, batches[i].count);
+            draw_now(batches[i].whole && whole_only ? whole_only : batches[i].flat && flat ? flat : program, s, u, to + batches[i].first, batches[i].count);
         }
         gxm::end_frame_scene();
         scene++;

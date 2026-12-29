@@ -63,6 +63,7 @@ bool Director::follow(const pica::SceneInfo &scene, double now) {
     Scene s = classify(scene);
     if (scene_ == BATTLE && s == CUTSCENE && scene.bottom_draws >= 2) s = BATTLE; // an order that needs a finger may have little to it
     if (results_) s = RESULT; // seen for what it is, however many draws it has
+    if (hud::is_menu(sight_.menu)) s = MENU; // the same: their textures change with the color the player has chosen for the Yo-kai Pad
     if (s != candidate_) candidate_ = s, seen_ = 0, since_ = now;
     seen_++;
     if (s == scene_) return false;
@@ -91,8 +92,9 @@ void Director::see(const hud::Sight &sight, double now) {
         // an order that needs the bottom screen whole: it opens, even if the player preferred to watch the last time
         if (battle_ == TASK && chosen_[BATTLE] == TOP + 1) chosen_[BATTLE] = 0;
     }
-    if (sight.results == results_) results_since_ = now;
-    else if (now - results_since_ > 0.12) results_ = sight.results;
+    const bool results = sight.results && !hud::is_menu(sight.menu); // the Yo-kai Pad has the same six cards above
+    if (results == results_) results_since_ = now;
+    else if (now - results_since_ > 0.12) results_ = results;
     if (sight.talking) talked_ = now;
     talking_ = now - talked_ < 0.4; // from one line to the next the box may be gone for a moment
     if (overlay() == hud::NONE || (overlay() == hud::EXPLORING && (!sight.map || sight.shaded))) without_ = now;
@@ -103,6 +105,7 @@ void Director::see(const hud::Sight &sight, double now) {
     player_.zoom += (ZOOMS[zoom_] - player_.zoom) * share, player_.drop += ((sight.banner ? 62.0f : 0.0f) - player_.drop) * share;
     player_.gauge += ((sight.gauge ? 1.0f : 0.0f) - player_.gauge) * share;
     if (sight.gauge) player_.gauge_box = sight.gauge_box;
+    player_.drift = float(std::fmod(now * 6.2, 128)); // as fast as the game has it
 }
 
 Screen Director::home() const {
@@ -111,6 +114,7 @@ Screen Director::home() const {
 }
 
 hud::Overlay Director::overlay() const {
+    if (scene_ == MENU && hud_ && shown() == BOTTOM) return sight_.menu; // or none yet
     if (!hud_ || !seen_once_ || shown() != TOP || talking_) return hud::NONE;
     if (scene_ == BATTLE) return battle_ == ORDERS ? hud::FIGHTING : battle_ == AIMING ? hud::AIMING : battle_ == TOUCHING ? hud::TOUCHING : hud::NONE;
     return scene_ == FIELD ? hud::EXPLORING : scene_ == LENS ? hud::LENS_OPEN : scene_ == RESULT && results_ ? hud::RESULTS : hud::NONE;
@@ -118,7 +122,7 @@ hud::Overlay Director::overlay() const {
 
 View Director::view() const {
     View v = view_of(shown());
-    v.overlay = overlay(), v.strength = strength_, v.player = player_;
+    v.overlay = overlay(), v.strength = hud::is_menu(v.overlay) ? 1 : strength_, v.player = player_;
     return v;
 }
 
@@ -181,7 +185,7 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
     else if (finger_ == FREE) { // what is it on?
         finger_ = IGNORED;
         const Rect whole = view_of(BOTTOM).place;
-        if (shown() == BOTTOM) {
+        if (shown() == BOTTOM && overlay() == hud::NONE) {
             if (whole.holds(f.x, f.y)) finger_ = GAME, spot_ = {{whole.x, whole.y, whole.w, whole.h}, {0, 0, 320, 240}};
         } else if (overlay() != hud::NONE) {
             hud::arrange(overlay(), sight_, player_, &places_);

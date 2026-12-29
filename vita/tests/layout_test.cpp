@@ -437,6 +437,55 @@ int main() {
     off.choose("hud=off"), off.see(sight, now), explore(off, 1);
     check(off.shown() == TOP && off.overlay() == hud::NONE, "hud=off: whole screens only");
 
+    // menus: both screens side by side
+    {
+        Director m;
+        hud::Sight menu;
+        menu.map = true;
+        auto shows = [&](int top, int top3d, int bottom, double seconds) {
+            for (double end = now + seconds; now < end; now += 1.0 / 60) m.see(menu, now), m.follow(scene(top, top3d, bottom, 8), now);
+        };
+        map = true, shows(40, 38, 13, 1), map = false;
+        check(m.scene() == FIELD, "exploring, before the Yo-kai Pad is opened");
+        menu = {}, menu.menu = hud::SHEET, menu.leads = 2, menu.slots = 11, menu.band = menu.header_right = menu.spare = menu.results = true; // six friends above: the same cards as after a battle
+        shows(20, 14, 24, 0.3);
+        check(m.scene() == MENU && m.shown() == BOTTOM && m.overlay() == hud::SHEET && m.view().strength == 1, "the Yo-kai Pad: a menu whatever its colors, not what a battle brought");
+        shows(20, 14, 24, 1), check(m.scene() == MENU, "and it stays one");
+        for (uint32_t b : {BTN_A, BTN_B, BTN_X, BTN_Y, BTN_L, BTN_R, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_START}) check(buttons(m, b) == b, "every button is the game's there"), buttons(m, 0);
+        check(stick(m), "and the stick");
+        // the bar below: the way back, the action, the choice; what is between them does nothing
+        struct {
+            float x, y;
+            int to_x, to_y;
+        } places[] = {{84, 515, 40, 224}, {406, 515, 120, 224}, {876, 515, 280, 224}};
+        for (auto &p : places) {
+            Touch got = touch(m, {true, p.x, p.y});
+            check(got.down && std::abs(got.x - p.to_x) < 5 && std::abs(got.y - p.to_y) < 5, "a finger on each button below, wherever it has gone");
+            touch(m, {});
+        }
+        check(!touch(m, {true, 640, 520}).down, "nothing between them"), touch(m, {});
+        check(!touch(m, {true, 240, 230}).down, "nor on the left, which is only to look at"), touch(m, {});
+        Touch icon = touch(m, {true, 488 + 58 * 1.45f, 86 + 70 * 1.45f});
+        check(icon.down && std::abs(icon.x - 58) <= 1 && std::abs(icon.y - 70) <= 1, "the first icon, on the right");
+        Touch far_ = touch(m, {true, 20, 86 + 70 * 1.45f});
+        check(far_.down && far_.x == 0 && std::abs(far_.y - 70) <= 1, "a finger that draws a list along may leave it"), touch(m, {});
+        select(m), check(m.shown() == TOP && m.overlay() == hud::NONE && m.scene() == MENU, "SELECT: the top screen, whole");
+        select(m), check(m.shown() == BOTTOM && m.overlay() == hud::SHEET, "and back to both");
+        menu.shade = true, menu.window = {6, 70, 308, 108}, shows(20, 14, 30, 0.1);
+        check(!touch(m, {true, 84, 515}).down, "under a question the buttons are in the shade"), touch(m, {});
+        Touch answer = touch(m, {true, 488 + 100 * 1.45f, 86 + 146 * 1.45f});
+        check(answer.down && std::abs(answer.x - 100) <= 1 && std::abs(answer.y - 146) <= 1, "and its answers are where they are seen"), touch(m, {});
+        menu = {}, menu.menu = hud::TITLE, menu.leads = 1, menu.logo = true, shows(5, 0, 6, 0.5);
+        Touch go_on = touch(m, {true, 752, 60 + (113 - 28) * 1.82f});
+        check(m.overlay() == hud::TITLE && go_on.down && std::abs(go_on.x - 160) <= 1 && std::abs(go_on.y - 113) <= 1, "the title's second button"), touch(m, {});
+        menu = {}, menu.map = true, map = true, shows(40, 38, 13, 1), map = false;
+        check(m.scene() == FIELD && m.overlay() == hud::EXPLORING, "closed: exploring again");
+        Director plain;
+        plain.choose("hud=off"), menu = {}, menu.menu = hud::SHEET;
+        for (int i = 0; i < 60; i++) plain.see(menu, now += 1.0 / 60), plain.follow(scene(20, 14, 24, 8), now);
+        check(plain.shown() == BOTTOM && plain.overlay() == hud::NONE, "hud=off: the bottom screen whole there too");
+    }
+
     Director other;
     other.choose("field=map\r\nbattle=top\nhello\n" + std::string("menu=side"));
     explore(other, 1);

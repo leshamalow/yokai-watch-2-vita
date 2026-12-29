@@ -18,12 +18,12 @@ enum Scene {
     FIELD,    // exploring: the map is below
     CUTSCENE, // little or nothing below
     LENS,     // the Yo-kai Lens, moved about above
-    MENU,     // the Yo-kai Pad
-    BACKDROP, // another menu, with nothing to see above
+    MENU,     // the Yo-kai Pad, the title and all others that hud.h can tell: both screens side by side
+    BACKDROP, // one that it can't, with nothing to see above
     BATTLE,   // and whatever else has 3D above and something to touch below
     RESULT,   // what a battle brought
     QUESTION, // a window with answers to choose from, or a message: the game waits until it is closed
-    DUAL,     // no 3D, something on both: the title's menus
+    DUAL,     // no 3D, something on both
     SCENES
 };
 enum Screen { TOP, BOTTOM };
@@ -33,7 +33,7 @@ struct Rect {
     float x = 0, y = 0, w = 0, h = 0;
     bool holds(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
-struct View { // the one screen shown, where, and what goes over it
+struct View { // the one screen shown, where, and what goes over it; or a menu, which is made of both
     Screen screen = TOP;
     Rect place;
     hud::Overlay overlay = hud::NONE;

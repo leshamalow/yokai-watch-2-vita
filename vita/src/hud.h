@@ -11,7 +11,9 @@
 
 namespace hud {
 
-enum Overlay { NONE, EXPLORING, FIGHTING, AIMING, TOUCHING, RESULTS, LENS_OPEN, OVERLAYS };
+// The last two are menus: both screens side by side, taken apart and put together again on one ground
+enum Overlay { NONE, EXPLORING, FIGHTING, AIMING, TOUCHING, RESULTS, LENS_OPEN, TITLE, SHEET, OVERLAYS };
+constexpr bool is_menu(Overlay o) { return o >= TITLE && o <= SHEET; }
 extern const char *const OVERLAY_NAMES[OVERLAYS];
 
 enum Icon { PAD, LENS, RADAR, BIKE, ICONS };
@@ -28,6 +30,9 @@ struct Above { // what the latest picture of the top screen has shown
     uint32_t bars = 0;    // the names and gauges of those in front, one bit each
     bool gauge = false;   // around the lens: how far something hidden has been found
     compose::Box gauge_box;
+    int leads = 0;        // how many draws all over the screen come first, up to two: a ground and a pattern on it
+    bool book = false;    // or the page of a book
+    bool logo = false;    // the game's name, as on its title
 };
 struct Sight : Above { // and that of the bottom one
     bool layer = false;      // it was drawn as signs without their background
@@ -54,6 +59,17 @@ struct Sight : Above { // and that of the bottom one
     float turn[6] = {};      // how far each face is turned
     bool unity[2] = {};      // the first in front and the second are of one tribe; the second and the third
     bool ok = false;         // what a battle brought: the button that goes on
+    // a menu. All of them have the same things in the same places on the bottom screen
+    Overlay menu = NONE;     // which kind it is
+    bool diaries = false;    // three of them to choose from
+    uint32_t slots = 0;      // its buttons along the lower edge, one bit each: B, Y, X, A
+    bool band = false;       // a line of help above them
+    bool header_right = false; // something on the right of its name, as the money is
+    bool spare = false;      // a number in the place of the third button
+    compose::Box window;     // something over the rest
+    bool answers = false;    // the buttons are its own; else they are below it too, and do nothing
+    bool shade = false;      // and what is around it is in the shade
+    bool composed = false;   // all that is needed to put it together has been drawn
 };
 struct Player { // what is the player's alone, and the game doesn't know of
     int pick = SOULTIMATE; // in the orders at the side
@@ -61,6 +77,7 @@ struct Player { // what is the player's alone, and the game doesn't know of
     float drop = 0;        // how far the signs in the upper corner make way for a line of text
     float gauge = 0;       // how much of the lens's gauge is there, as it comes and goes; and where it was last
     compose::Box gauge_box;
+    float drift = 0;       // how far a menu's pattern has come, in its own pixels
 };
 
 class Tracker : public pica::gpu::Observer {
@@ -68,12 +85,20 @@ public:
     void show(Overlay overlay) { overlay_ = overlay; } // what the console shows from now on. Any thread
     Sight sight();
     bool wants(int screen) override;
-    bool wants_texture(int screen, uint32_t vertices) override { return screen == 1 && !corners_ && (framed_ || vertices == 6 || vertices == 54); } // the map's
+    bool wants_texture(int screen, uint32_t vertices) override {
+        if (leads_[screen] ? screen == 1 && (vertices == 6 || vertices == 60) : is_menu(now_[screen])) return true; // a menu's ground, a shade over it
+        return screen == 1 && !corners_ && (framed_ || vertices == 6 || vertices == 54); // the map's
+    }
     // What is seen must never depend on what is shown, or the two would chase each other
-    bool wants_draw(int screen, uint32_t vertices) override { return vertices <= (screen == 0 ? 4096u : 240u); }
-    bool wants_deep(int screen) override { return screen == 0 && now_[0] == RESULTS; } // levels are written so on the cards
+    bool wants_draw(int screen, uint32_t vertices, bool fog = false) override { return vertices <= (screen == 0 && !fog ? 4096u : 240u) || is_menu(now_[screen]); }
+    bool wants_deep(int screen) override { return (screen == 0 && now_[0] == RESULTS) || is_menu(now_[screen]); } // levels are written so on the cards
+    bool wants_look(int screen) override { return screen == 1 && is_menu(now_[1]); }
+    pica::gpu::Plan untold(int screen) override {
+        pica::gpu::Plan p;
+        return p.layer = is_menu(now_[screen]), p.skip = p.layer && part_[screen] != CONTENT, p;
+    }
     pica::gpu::Plan draw(const pica::gpu::Flat &flat) override;
-    bool done(int screen) override;
+    pica::gpu::Picture done(int screen) override;
 
 private:
     std::atomic<Overlay> overlay_{NONE};
@@ -84,6 +109,21 @@ private:
     bool objective_ = false, talked_ = false; // what the player is to do is along its lower edge; there was a box of text in the last one
     bool covered_ = false, back_ = false, pin_ = false, frame_ = false, round_ = false;
     bool apart_ = false, begun_ = false; // results: this picture has the cards, the next one what is behind them; it has a draw
+    // Menus. Most pictures have all but what is behind; that comes on its own, a part in each of the first ones and again when it changes
+    enum Part { CONTENT, GROUND, STARS, BARS };
+    Part part_[2] = {};          // what this picture is for
+    int turn_[2] = {};           // pictures since the menu came, or another page of it
+    uint32_t drawn_[2] = {};     // which parts there have been since then, one bit each
+    uint32_t page_[2] = {}, page_now_[2] = {}, bars_ = 0, bars_now_ = 0; // changes with the ground; with the bars
+    int bars_turn_ = 0;
+    bool bars_due_ = false;
+    bool past_[2] = {}, cleared_[2] = {}, buttons_ = false; // past what comes first; made empty; there has been a button
+    enum { NEITHER, LEAD, BAR, BUTTON, SHADE, LOGO, BLACK } is_ = NEITHER; // this draw: what comes first, one of the bars or buttons, what makes the rest darker, or all black for a change of scene
+    bool header_ = false;
+    int leads_[2] = {}, rows_ = 0, choices_ = 0; // of diaries; of the title
+    void look(const pica::gpu::Flat &flat);
+    pica::gpu::Plan menu(const pica::gpu::Flat &flat);
+    pica::gpu::Plan signs(const pica::gpu::Flat &flat);
     pica::gpu::Plan results(const pica::gpu::Flat &flat);
     pica::gpu::Plan battle(const pica::gpu::Flat &flat);
     Sight building_, published_;

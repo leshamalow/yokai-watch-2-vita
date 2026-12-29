@@ -333,7 +333,8 @@ autre cœur. Désactivé d'origine sur PC.
 L'image du haut remplit **toute la Vita** (960 x 544, soit 6 % plus large que sur 3DS). Les signes utiles de l'écran du bas sont repris un
 par un et ancrés **sur les côtés et les bords**, avec leur propre transparence. Le centre n'est jamais couvert. La disposition s'inspire du
 mode à un seul écran de *Yo-kai Watch 3* sur PC (ordres empilés à gauche, mini-jeux découpés à gauche, petite carte en bas à gauche), avec les éléments
-de *Yo-kai Watch 2*. L'écran du bas entier ne sert plus qu'aux menus, aux messages, aux questions, à la liste d'objets, et sur demande avec **SELECT**.
+de *Yo-kai Watch 2*. Les menus en plein écran mettent les deux écrans **côte à côte** (voir « Menus côte à côte »). L'écran du bas entier ne sert plus qu'aux messages et questions
+de l'exploration, à la liste d'objets en combat, et sur demande avec **SELECT**.
 
 | Le jeu montre | Affiché d'office |
 |---|---|
@@ -348,7 +349,8 @@ de *Yo-kai Watch 2*. L'écran du bas entier ne sert plus qu'aux menus, aux messa
 | Carte entière de la région | Haut, avec la petite carte et le bouton Retour |
 | Résultat du combat | Les deux réunis : les six cartes à gauche, expérience, argent et objets à droite |
 | Scène, film, dialogue | Haut |
-| Yo-kai Pad, objets en combat, message à fermer, question, menus du titre | **Bas** |
+| Écran titre, choix du journal, Yo-kai Pad et toutes ses pages, carte des trains | Les deux, **côte à côte** |
+| Objets en combat, message à fermer, question | **Bas** |
 
 **Ce qui vient de l'écran du haut** : le radar, le jour ou la nuit, le bandeau « Objectif » (il apparaît quand on s'arrête), les noms, la vie
 et l'âme des trois Yo-kai de devant, le titre et le total des résultats. *Yo-kai Watch 2* les y dessine déjà. Trois retouches : en combat,
@@ -411,6 +413,55 @@ leur contour (`Sight::charging`, `Sight::choosing`) ; tout écran qui n'est ni l
 
 Résultats : Rond (A), ou un doigt sur OK. Le stick droit ne fait rien.
 
+#### Menus côte à côte
+
+Refonte du 29 décembre au soir, d'après quatre captures du portage PC (écran titre, choix du journal, Yo-kai Pad, Médailles). Un seul fond continu sur toute la largeur, celui de l'écran du haut (du rouge au bleu,
+ou la couleur choisie par le joueur pour son Yo-kai Pad), avec les étoiles qui glissent lentement. Tout ce qui est écrit ou dessiné vient du jeu ; seules les places changent.
+
+| Zone | Contenu | Place sur la Vita |
+|---|---|---|
+| Bandeau du haut | nom du menu à gauche, argent ou compteurs à droite | 0 à 46, sur toute la largeur |
+| Colonne de gauche | écran du haut : équipe, fiche et modèle 3D, aperçu de l'objet, carte | 480 x 288 (x 1,2), à partir de 90 |
+| Colonne de droite | écran du bas : icônes, onglets, listes, curseur | 464 x 348 (x 1,45), à partir de 488,86 |
+| Ligne d'aide | bandeau bleu et son texte, centrés | 421 à 490, sur toute la largeur |
+| Barre d'actions | jusqu'à quatre gros boutons collés au bord, avec la touche de la Vita à la place de la lettre de la 3DS | 486 à 544 |
+
+Cas particuliers :
+- **Écran titre** : décor et lanternes sur tout l'écran, logo à gauche (x 1,57), boutons empilés à droite (x 1,82), mention légale en bas au milieu.
+- **Choix du journal** (et page Journal du Yo-kai Pad) : la page du livre remplit la moitié gauche sur toute la hauteur. Elle est étirée, mais pas ce qui y est écrit : chaque ligne est reprise à part et posée sur
+  la réglure correspondante. À droite, le fond violet du journal, les trois emplacements espacés, l'aide et les boutons.
+- **Une fenêtre par-dessus** (question, « utiliser sur qui ? ») : elle s'ouvre dans la colonne de droite, à l'échelle de celle-ci ; le reste passe dans l'ombre. Si elle a ses propres boutons, ils prennent la barre d'actions, et la fiche
+  de gauche reste claire.
+
+Touches, les mêmes partout :
+
+| Bouton de la barre | Touche de la 3DS | Touche de la Vita | Place | Au doigt |
+|---|---|---|---|---|
+| Quitter, Retour | B | **Croix** | coin gauche | sur le bouton |
+| Déplacer, et autres actions | Y | **Carré** | à gauche du milieu | sur le bouton |
+| Infos, page 1/2, et autres actions | X | **Triangle** | à droite du milieu | sur le bouton |
+| Choisir | A | **Rond** | coin droit | sur le bouton |
+| Page ou catégorie, tri | L, R | **L, R** | bouts de la ligne d'onglets, à droite | sur L ou R |
+| Curseur | croix, stick | **Croix directionnelle, stick** | colonne de droite | sur l'élément, ou glisser pour faire défiler |
+| Écran du haut entier, puis retour | - | **SELECT** | - | - |
+
+La colonne de gauche ne réagit pas au doigt : c'est l'écran du haut de la 3DS, qui n'est pas tactile. Une liste que l'on fait glisser suit le doigt même s'il sort de la colonne.
+
+Comment c'est fait :
+- `Tracker::look` reconnaît un menu à sa structure, pas à ses textures, car elles changent avec la couleur du Yo-kai Pad : un fond sur chaque écran, un bandeau de 24 pixels en haut de celui du bas, des boutons de 76 x 32 à
+  partir de la ligne 208. Toute page qui a cette structure est donc mise côte à côte, même celles qui n'ont pas été visitées. `Sight::menu` dit laquelle des deux sortes c'est (`TITLE`, `SHEET`).
+- **Le fond est dessiné à part.** À l'ouverture d'un menu, une image de l'écran du haut et trois du bas ne servent qu'à garder le fond, les étoiles et les bandeaux (`Observer::done` → `Picture::kept`) ; ensuite, chaque image contient tout le reste,
+  « sur rien », avec sa transparence. L'ouverture attend donc quatre images (0,13 s) ; ensuite, une image n'est perdue que quand un bandeau change (un nom, l'argent, ou son arrivée en glissant : `Flat::look`) ou quand la page change de fond.
+  Sur l'écran titre, dont les lanternes bougent, une image du haut sur deux est le décor ; les boutons gardent la vitesse normale.
+- Le jeu laisse le brouillard de la rue activé dans les menus de certains lieux (vu à la gare). Il n'y change rien, mais ces dessins étaient mis de côté comme des morceaux de décor 3D : ils sont maintenant annoncés avec `Flat::fog`,
+  et ne comptent que pour reconnaître un menu.
+- Une liste continue sous les bandeaux et sous les boutons, qui ne sont plus au-dessus d'elle : ces lignes sont effacées au moment où le jeu dessine le bandeau ou le premier bouton.
+- `compose::flat_program` : un programme plus léger pour les grandes surfaces sans arrondi. Un menu tient en 13 à 24 morceaux et 3 à 8 dessins, sans demande de mémoire.
+
+Vu dans le vrai jeu sur PC : l'écran titre et le journal menés au doigt du début à la fin, le Yo-kai Pad (ses trois feuilles), une quinzaine de ses pages, la roue des médailles avec sa fiche et son modèle 3D, l'inventaire et ses fenêtres,
+la carte des trains à la gare avec sa question. **Pas vu : une boutique.** Aucun pilote n'en a atteint une ; si elle a la même structure, elle passera côte à côte, sinon elle s'ouvrira comme avant, sur l'écran du bas entier.
+**Pas encore essayé sur console.**
+
 #### Inventaire de l'écran du bas
 
 Relevé dans le jeu, dessin par dessin (`headless.exe ... <s>:quads`), et comparé au manuel de Nintendo.
@@ -431,7 +482,7 @@ Relevé dans le jeu, dessin par dessin (`headless.exe ... <s>:quads`), et compar
 | Flèches de la roue | L et R |
 | Choix d'un Yo-kai, mini-jeux, consigne, Retour | cadran à gauche |
 | Target et Poke : Retour, retirer l'épingle | deux boutons en bas, sous les jauges |
-| Objets, messages, menus | l'écran du bas entier s'ouvre tout seul |
+| Objets, messages | l'écran du bas entier s'ouvre tout seul |
 | **Loupe** : Retour | en bas à gauche |
 | **Résultats** : expérience, argent, objets | panneau de droite |
 
@@ -470,7 +521,7 @@ Dans `ux0:data/clockwork/layouts.txt` : `hud=off` pour revenir aux écrans entie
 `detail=2` pour calculer l'image du haut en 800 x 480 (coût non mesuré).
 
 **Confirmé sur console** : exploration (13 h 27), puis combat complet, bouton Zéro, Unité et résultats (vidéo de 17 h 33, 26 à 29 images par seconde). La disposition décrite ici, avec les ordres
-à gauche, a été faite après : **pas encore essayée sur console**.
+à gauche, y a été jouée le soir même (journal de 18 h 48) : 28 à 30 images par seconde dans la rue et la loupe, 24 à 29 en combat avec un creux à 17 à 21 en y entrant et une fois en plein combat, aucune erreur.
 
 **Vérifié sur PC** :
 

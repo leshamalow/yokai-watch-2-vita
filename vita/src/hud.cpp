@@ -14,7 +14,7 @@ using compose::Piece;
 using pica::gpu::Flat;
 using pica::gpu::Plan;
 
-const char *const OVERLAY_NAMES[OVERLAYS] = {"none", "exploring", "fighting", "aiming", "touching", "results", "lens"};
+const char *const OVERLAY_NAMES[OVERLAYS] = {"none", "exploring", "fighting", "aiming", "touching", "results", "lens", "title", "menu"};
 
 // ---- which draw is which ----
 
@@ -22,6 +22,7 @@ const char *const OVERLAY_NAMES[OVERLAYS] = {"none", "exploring", "fighting", "a
 constexpr uint32_t MAP_SIGNS = 0x2C6CE384;   // the arrow, pins
 constexpr uint32_t MAP_FRAME = 0xFEB6DB66;   // the frame and the icons around the map
 constexpr uint32_t FRAME_VERTICES = 54;      // of the frame itself: 9 rectangles, all in one draw
+constexpr uint32_t WINDOWS = 0x63740802;     // windows with something to read, and the shade around them
 
 // the icons, each a dome that the screen's lower edge cuts: the middle and the radius of the whole disc
 struct Dome {
@@ -43,6 +44,8 @@ constexpr Point CARDS[6] = {{18, 46}, {142, 26}, {266, 46}, {266, 142}, {142, 16
 constexpr float BAR_STEP = 122, BAR_TOP = 186, LIFT = 22;
 // what the player is to do is written along the top screen's lower edge, from pixel 211 on. That band is made thinner
 constexpr float THIN = 0.8f;
+// a menu's bottom screen: the band of help, what is written on it, the buttons
+constexpr float BAND_TOP = 173, BAND_H = 43, TEXT_TOP = 182, BUTTONS_TOP = 208;
 
 Sight Tracker::sight() {
     std::lock_guard lk(lock_);
@@ -50,7 +53,20 @@ Sight Tracker::sight() {
 }
 
 bool Tracker::wants(int screen) {
-    if (!started_[screen]) now_[screen] = overlay_, started_[screen] = true;
+    if (started_[screen]) return true;
+    started_[screen] = true;
+    Overlay before = now_[screen];
+    now_[screen] = overlay_;
+    if (!is_menu(now_[screen])) return true;
+    if (before != now_[screen]) turn_[screen] = 0, drawn_[screen] = page_[screen] = 0, bars_ = 0, bars_turn_ = -100;
+    cleared_[screen] = false;
+    int turn = turn_[screen]++;
+    if (now_[screen] == TITLE) part_[screen] = !screen && turn % 2 == 0 ? GROUND : CONTENT; // lanterns swing there
+    else if (!screen) part_[0] = turn % 240 == 0 || turn == 8 || turn == 24 ? GROUND : CONTENT; // the first may be half faded in
+    else {
+        part_[1] = turn == 0 ? GROUND : turn == 1 ? STARS : turn == 2 || (bars_due_ && turn - bars_turn_ >= 3) ? BARS : CONTENT;
+        if (part_[1] == BARS) bars_turn_ = turn;
+    }
     return true;
 }
 
@@ -94,7 +110,86 @@ Plan Tracker::results(const Flat &f) {
     return plan;
 }
 
+// What tells a menu, by where things are: a ground all over both screens, a bar with its name above, buttons below
+void Tracker::look(const Flat &f) {
+    const float w = f.x1 - f.x0, h = f.y1 - f.y0, wide = f.screen ? 320.0f : 400.0f;
+    const bool full = f.x0 < 1 && f.y0 < 1 && f.x1 > wide - 1 && f.y1 > 239;
+    is_ = NEITHER;
+    if (full && f.vertices == 3) return void(is_ = BLACK);
+    if (full && !past_[f.screen] && leads_[f.screen] < 2) {
+        page_now_[f.screen] = page_now_[f.screen] * 31 + (f.texture ^ f.vertices);
+        leads_[f.screen]++, is_ = LEAD;
+        if (!f.screen) above_.book |= !above_.leads && f.vertices == 48 && near_to(f.x0, -16) && near_to(f.x1, 416), above_.leads++;
+        return;
+    }
+    past_[f.screen] = true;
+    if (!f.screen) {
+        if (near_to(f.x0, 44) && near_to(f.y0, 22) && near_to(f.x1, 356) && near_to(f.y1, 214)) above_.logo = true, is_ = LOGO;
+        else if (near_to(f.x0, 112) && near_to(f.x1, 288) && near_to(f.y0, 215) && near_to(f.y1, 232)) is_ = LOGO; // whose it is
+        return;
+    }
+    if (!leads_[1]) return;
+    compose::Box &over = building_.window;
+    if (full && (f.texture == WINDOWS || header_)) { // what belongs to the page itself comes before its header
+        building_.shade = true, over = {}, is_ = SHADE;
+        return;
+    }
+    const bool button = f.y0 > 206 && f.y0 < 239 && near_to(h, 32) && w > 73 && w < 80; // they come from below, and leave that way
+    if (!button && (building_.shade || over.w || (header_ && w > 290 && h > 150))) {
+        // Over the rest (a list as large comes before the header): from here on nothing else is told from it but its buttons
+        const float x0 = std::max(f.x0, 0.0f), y0 = std::max(f.y0, 0.0f), x1 = std::min(f.x1, 320.0f), y1 = std::min(f.y1, 240.0f);
+        if (x1 <= x0 || y1 <= y0) return;
+        if (!over.w) over = {x0, y0, x1 - x0, y1 - y0};
+        if (over.w > 250) return; // that is its frame. A list within it goes on where nothing is seen of it
+        const float right = std::max(over.x + over.w, x1), low = std::max(over.y + over.h, y1);
+        over.x = std::min(over.x, x0), over.y = std::min(over.y, y0), over.w = right - over.x, over.h = low - over.y;
+        return;
+    }
+    if ((f.y0 < 4 && f.y1 < 30) || (header_ && f.y1 < 24)) {
+        const bool all = near_to(f.x0, 0) && near_to(f.x1, 320) && near_to(h, 24, 0.6f) && f.y0 < 0.6f; // it comes from above. What a battle brought has rows of 25
+        header_ |= all, is_ = header_ ? BAR : NEITHER, building_.header_right |= header_ && (all ? f.vertices == 48 : f.x0 > 178 && f.x0 < 318);
+    } else if (near_to(f.x0, 0) && near_to(f.x1, 320) && near_to(f.y0, 173) && near_to(f.y1, 216)) building_.band = true, is_ = BAR;
+    else if (button) {
+        is_ = BUTTON;
+        if (building_.shade && !building_.answers) building_.slots = 0, building_.answers = true;
+        for (int i = 0; i < 4; i++)
+            if (near_to(f.x0, 2 + 80.0f * float(i))) building_.slots |= 1u << i;
+    } else if (near_to(f.y0, 214) && near_to(f.y1, 240) && near_to(f.x0, 162)) building_.spare = true;
+    if (is_ == BAR) bars_now_ = bars_now_ * 31 + (f.look ^ f.vertices ^ uint32_t(int(f.x0 + 64)) << 20 ^ uint32_t(int(f.y0 * 2 + 128)) << 10); // they slide in
+    if (f.vertices == 78 && near_to(f.x0, 14) && near_to(w, 292) && near_to(h, 50)) rows_++;
+    if (near_to(f.x0 + f.x1, 320, 3) && w > 150 && w < 212 && h > 30 && h < 64) choices_++;
+}
+
+Plan Tracker::menu(const Flat &f) {
+    Plan plan;
+    const int screen = f.screen;
+    bool lead = is_ == LEAD;
+    if (now_[screen] == TITLE && !screen) lead = is_ != LOGO; // lanterns, spirits, and the light over all of it
+    const bool one = leads_[screen] == 1;
+    switch (part_[screen]) {
+    case GROUND: return plan.solid = f.vertices <= 36 && now_[screen] != TITLE /* else it would be seen coming */, plan.skip = is_ == BLACK || !lead || (now_[screen] != TITLE && !one), plan;
+    case STARS: plan.skip = !lead || one; break;
+    case BARS: plan.skip = is_ != BAR; break;
+    case CONTENT: plan.skip = is_ == BLACK || is_ == SHADE /* the console's own goes over both halves */ || lead || (is_ == BAR && now_[screen] != TITLE);
+    }
+    auto empty = [&](float from, float to) { plan.clear = plan.first = true, plan.area[1] = from, plan.area[2] = screen ? 320.0f : 400.0f, plan.area[3] = to; };
+    if (!cleared_[screen]) cleared_[screen] = true, empty(0, 240);
+    else if (screen && part_[1] == CONTENT) { // a list goes on under the bars and the buttons, which won't be over it any more
+        if (is_ == BAR && f.x1 - f.x0 > 318) f.y0 > 100 ? empty(BAND_TOP + 4, 240) : empty(0, 22);
+        if (is_ == BUTTON && !buttons_) buttons_ = true, empty(BUTTONS_TOP, 240);
+    }
+    plan.layer = true;
+    return plan;
+}
+
 Plan Tracker::draw(const Flat &f) {
+    look(f);
+    if (f.fog && !is_menu(now_[f.screen])) return {}; // the 3D scene's
+    Plan plan = signs(f); // whatever is shown
+    return is_menu(now_[f.screen]) ? menu(f) : plan;
+}
+
+Plan Tracker::signs(const Flat &f) {
     Plan plan;
     if (f.screen == 0) {
         float w = f.x1 - f.x0, h = f.y1 - f.y0;
@@ -147,8 +242,22 @@ Plan Tracker::draw(const Flat &f) {
     return plan;
 }
 
-bool Tracker::done(int screen) {
-    started_[screen] = false;
+pica::gpu::Picture Tracker::done(int screen) {
+    using pica::gpu::Picture;
+    const bool menu = is_menu(now_[screen]);
+    const Part part = part_[screen];
+    Picture of_menu;
+    of_menu.layer = part != GROUND;
+    if (part != CONTENT) of_menu.kept = (part == GROUND ? screen ? compose::UNDER_BOTTOM : compose::UNDER_TOP : part == STARS ? compose::STARS : compose::BARS) - compose::UNDER_TOP;
+    if (menu) {
+        drawn_[screen] |= 1u << part;
+        if (part == BARS) bars_ = bars_now_;
+        if (screen) bars_due_ = bars_now_ != bars_;
+        if (now_[screen] == TITLE) page_[screen] = 0; // its ground changes all the time
+        else if (!page_[screen]) page_[screen] = page_now_[screen];
+        else if (page_now_[screen] && page_now_[screen] != page_[screen]) page_[screen] = page_now_[screen], turn_[screen] = 0, drawn_[screen] = 0; // another one: from the start
+    }
+    started_[screen] = past_[screen] = false, page_now_[screen] = 0, leads_[screen] = screen ? leads_[1] : 0;
     if (screen != 1) {
         std::lock_guard lk(lock_);
         above_.results = cards_ >= 5, cards_ = 0;
@@ -156,7 +265,7 @@ bool Tracker::done(int screen) {
         static_cast<Above &>(published_) = above_, above_ = {};
         bool cards = now_[0] == RESULTS && apart_ && begun_;
         apart_ = now_[0] == RESULTS && !apart_, begun_ = false;
-        return cards;
+        return menu ? of_menu : Picture{cards};
     }
     bool layer = now_[1] == EXPLORING && framed_;
     building_.layer = layer;
@@ -164,6 +273,11 @@ bool Tracker::done(int screen) {
     building_.aiming = !corners_ && back_ && pin_, building_.poking = back_ && frame_ && below_ == 2 && dial_ <= 6;
     building_.choosing = corners_ == 4 && faces_ == 6 && back_ && !covered_, building_.charging = round_ && !corners_;
     building_.task = covered_ || (back_ && !building_.aiming && !building_.poking), building_.begun = building_.task && !covered_, building_.bare = building_.begun && !corners_;
+    building_.diaries = rows_ == 3;
+    if (leads_[1] && !framed_ && published_.leads) building_.menu = published_.logo ? choices_ ? TITLE : NONE : header_ ? SHEET : NONE;
+    const uint32_t all = 1u << CONTENT | 1u << GROUND, rest = 1u << STARS | 1u << BARS;
+    building_.composed = drawn_[0] == all && drawn_[1] == (now_[1] == TITLE ? 1u << CONTENT : all | rest);
+    if (menu) building_.layer = true;
     if (building_.title[0] >= building_.title[1]) building_.title[0] = 60, building_.title[1] = 260;
     {
         std::lock_guard lk(lock_);
@@ -171,8 +285,8 @@ bool Tracker::done(int screen) {
         published_ = building_;
     }
     building_ = {}, building_.title[0] = 320, building_.title[1] = 0;
-    framed_ = covered_ = back_ = pin_ = frame_ = round_ = false, corners_ = faces_ = below_ = dial_ = 0;
-    return layer;
+    framed_ = covered_ = back_ = pin_ = frame_ = round_ = false, corners_ = faces_ = below_ = dial_ = leads_[1] = rows_ = choices_ = 0, header_ = buttons_ = false, bars_now_ = 0;
+    return menu ? of_menu : Picture{layer};
 }
 
 // ---- where each goes ----
@@ -454,6 +568,133 @@ void results(const Sight &s, Builder b) {
     b.piece(compose::MARKS, marks::at(marks::KEY_OK), OK, 0, 1);
     b.spot(OK, {262, 206, 36, 20});
 }
+
+// ---- menus ----
+
+// Both screens side by side, half the console's each: the top one on the left, the bottom one on the right, on one ground. The bar with the
+// menu's name goes along the upper edge, the line of help and the buttons below them along the lower one, from side to side, each with the
+// console's own button on it. What is between them keeps one size and one place in every menu, so that nothing jumps from one to the next
+
+constexpr float HALF = compose::WIDTH / 2.0f, WIDE_ = compose::WIDTH, HIGH_ = compose::HEIGHT;
+constexpr float NAME = 46;                          // the upper bar's height, from 24 pixels
+constexpr float BIG = 1.8f, BUTTON_W = 78 * BIG, BUTTON_H = 32 * BIG, BUTTON_Y = HIGH_ - BUTTON_H;
+constexpr float TILE = 128;                         // the pattern's, which is the same again after that
+
+struct Lay { // from the bottom screen to the console's
+    float x, y, times;
+    Box operator()(const Box &b) const { return {x + b.x * times, y + b.y * times, b.w * times, b.h * times}; }
+};
+constexpr Lay RIGHT_HALF = {HALF + 8, 86, 1.45f};
+
+// the pattern, going slowly over the ground: windows of it, each within one picture wherever it has come to
+void pattern(Builder b, const Player &player, float x, float w) {
+    constexpr float TIMES = 2.6f;
+    const int across = w > HALF ? 2 : 1;
+    const float wide = w / float(across), high = HIGH_ / 2;
+    for (int i = 0; i < 2 * across; i++) {
+        float left = float(i % across) * wide, up = float(i / across) * high;
+        b.piece(compose::STARS, {std::fmod(left / TIMES + player.drift, TILE), std::fmod(up / TIMES + player.drift, TILE), wide / TIMES, high / TIMES}, {x + left, up, wide, high}, 0, 1);
+    }
+}
+void part(Builder b, compose::Source source, Box from, const Lay &lay) { b.piece(source, from, lay(from), 0, 1); }
+
+// one of the four places for a button below: 0 and 3 in the corners, the others beside the middle
+void button(Builder b, int place, float x, float times, bool works) {
+    const Box from = {1 + 80 * float(place), BUTTONS_TOP, 78, 32}, to = {x, HIGH_ - 32 * times, 78 * times, 32 * times};
+    b.piece(compose::BOTTOM, from, to, 0, 1);
+    if (works) b.spot({to.x - 6, to.y - 6, to.w + 12, to.h + 6}, {from.x + 8, from.y + 6, 62, 20});
+}
+void button_key(Builder b, int place, float x, float times) {
+    static constexpr marks::Mark KEYS[4] = {marks::CROSS, marks::SQUARE, marks::TRIANGLE, marks::CIRCLE};
+    b.mark(KEYS[place], x + 13.7f * times, HIGH_ - 13.5f * times, 23 * times);
+}
+
+void title(const Sight &s, Builder b) {
+    b.piece(compose::UNDER_TOP, {0, 0, 400, 240}, {0, 0, WIDE_, HIGH_}, 0, 1);
+    constexpr float LOGO = 1.57f, CHOICE = 1.82f;
+    b.piece(compose::CARDS, {40, 18, 320, 198}, {31, 79, 320 * LOGO, 198 * LOGO}, 0, 1);
+    b.piece(compose::CARDS, {104, 214, 192, 20}, {WIDE_ / 2 - 192, 486, 384, 40}, 0, 1);
+    const Box all = {54, 20, 212, 216};
+    constexpr Lay CHOICES = {752 - 160 * CHOICE, 60 - 28 * CHOICE, CHOICE};
+    if (!s.window.w) return part(b, compose::BOTTOM, all, CHOICES), void(b.spot(CHOICES(all), all));
+    b.band({0, 0, WIDE_, HIGH_}, 0, 0, 0, 0, 0.5f); // something to read or to answer
+    part(b, compose::BOTTOM, s.window, RIGHT_HALF), b.spot(RIGHT_HALF(s.window), s.window);
+}
+
+void sheet(const Sight &s, const Player &player, Builder b) {
+    const bool book = s.book; // its page is all of the left half; the other half has a ground of its own
+    const float left = book ? HALF : 0, wide = WIDE_ - left;
+    b.piece(book ? compose::UNDER_BOTTOM : compose::UNDER_TOP, {0, 0, book ? 320.0f : 400.0f, 240}, {left, 0, wide, HIGH_}, 0, 1);
+    pattern(b, player, left, wide);
+    // the bars, their ends and what is in the middle as wide as it was drawn
+    constexpr float TALL = NAME / 24;
+    if (book) b.piece(compose::BARS, {0, 0, HALF / TALL, 24}, {HALF, 0, HALF, NAME}, 0, 1);
+    else {
+        constexpr float NAME_W = 160, MONEY = 176, AFTER = 307; // whole pixels: no seams
+        const float end = s.header_right ? 684 : WIDE_;
+        b.piece(compose::BARS, {0, 0, NAME_W, 24}, {0, 0, AFTER, NAME}, 0, 1);
+        b.piece(compose::BARS, {NAME_W, 0, s.header_right ? 14.0f : 320 - NAME_W, 24}, {AFTER, 0, end - AFTER, NAME}, 0, 1);
+        if (s.header_right) b.piece(compose::BARS, {MONEY, 0, 320 - MONEY, 24}, {end, 0, WIDE_ - end, NAME}, 0, 1);
+    }
+    const float low = s.window.y + s.window.h; // of what lies over the rest
+    const bool help = s.band && low < TEXT_TOP, buttons = s.slots && low < BUTTONS_TOP + 4;
+    constexpr float HELP = 1.6f;
+    const Lay line = {left + wide / 2 - 160 * (book ? 1.45f : HELP), 455 - 194.5f * HELP, book ? 1.45f : HELP};
+    if (s.band) {
+        Box core = line({6, BAND_TOP, 308, BAND_H});
+        core = {std::round(core.x), std::round(core.y), std::round(core.w), std::round(core.h)};
+        b.piece(compose::BARS, {2, BAND_TOP, 4, BAND_H}, {left, core.y, core.x - left, core.h}, 0, 1);
+        b.piece(compose::BARS, {6, BAND_TOP, 308, BAND_H}, core, 0, 1);
+        b.piece(compose::BARS, {314, BAND_TOP, 4, BAND_H}, {core.x + core.w, core.y, WIDE_ - core.x - core.w, core.h}, 0, 1);
+    }
+    // on the left
+    if (book) {
+        // As high as the console's screen, but what is written keeps its shape: line by line, each where the page's own line has come to
+        constexpr float TIMES = 1.277f, EDGE = 12, DOWN_ = HIGH_ / 240;
+        b.piece(compose::UNDER_TOP, {EDGE, 0, 400 - 2 * EDGE, 240}, {0, 0, HALF, HIGH_}, 0, 1);
+        struct Row {
+            float top, bottom, line, x, w;
+        };
+        static constexpr Row ROWS[] = {{14, 40, 37.8f, 12, 206}, {44, 66, 62.4f, 12, 206}, {30, 71, 58, 218, 150}, {71, 92, 88.7f, 12, 376}, {94, 119, 114.4f, 12, 376}, {121, 171, 157, 12, 376}, {174, 197, 192.4f, 12, 376}, {200, 223, 218.7f, 12, 376}};
+        for (const Row &r : ROWS) b.piece(compose::CARDS, {r.x, r.top, r.w, r.bottom - r.top}, {(r.x - EDGE) * TIMES, r.line * DOWN_ - (r.line - r.top) * TIMES, r.w * TIMES, (r.bottom - r.top) * TIMES}, 0, 1);
+    }
+    auto others = [&] { b.piece(compose::CARDS, {0, 0, 400, 240}, {0, 90, HALF, 288}, 0, 1); };
+    const bool lit = s.shade && s.answers; // what a choice is about stays bright
+    if (!book && !lit) others();
+    // on the right
+    const bool diaries = s.diaries && !s.window.w;
+    if (diaries) {
+        constexpr float TIMES = 1.5f, FIRST = 123, STEP = 106.5f;
+        for (int i = 0; i < 3; i++) {
+            const Box from = {0, 24 + 50 * float(i), 320, 50}, to = {HALF, FIRST + STEP * float(i) - 25 * TIMES, 320 * TIMES, 50 * TIMES};
+            b.piece(compose::BOTTOM, from, to, 0, 1), b.spot({to.x, to.y - 12, to.w, to.h + 24}, from);
+        }
+    }
+    const Box all = {0, 0, 320, help ? TEXT_TOP : buttons || low > BUTTONS_TOP ? BUTTONS_TOP - 1 : 240};
+    if (!diaries) part(b, compose::BOTTOM, all, RIGHT_HALF);
+    if (help) part(b, compose::BOTTOM, {6, TEXT_TOP, 308, BUTTONS_TOP - 1 - TEXT_TOP}, line);
+    if (s.spare && !(s.slots & 4) && buttons) b.piece(compose::BOTTOM, {162, 213, 78, 27}, {WIDE_ - 16 - 78 * 1.42f - (help ? 110 : 160), help ? 382.0f : 500.0f, 78 * 1.42f, 27 * 1.42f}, 0, 1);
+    auto action_bar = [&](bool works) {
+        const float times = book ? 1.65f : BIG, w = 78 * times, middle = left + wide / 2;
+        const bool two = (s.slots & 6) == 6;
+        const float places[4] = {left + (book ? 6 : 14), middle - w - (two || !book ? 4 : -w / 2), middle + (two || !book ? 4 : -w / 2), WIDE_ - w - (book ? 6 : 14)};
+        for (int i = 0; i < 4; i++)
+            if (s.slots >> i & 1) button(b, i, places[i], times, works);
+        for (int i = 0; i < 4; i++)
+            if (s.slots >> i & 1) button_key(b, i, places[i], times);
+    };
+    if (buttons && !lit) action_bar(!s.shade);
+    if (s.window.w) {
+        const float end = std::min(low, buttons ? BUTTONS_TOP - 1 : 240.0f);
+        const Box over = {s.window.x, s.window.y, s.window.w, end - s.window.y};
+        if (s.shade) b.band({0, 0, WIDE_, HIGH_}, 0, 0, 0, 0, 0.5f);
+        if (!book && lit) others();
+        part(b, compose::BOTTOM, over, RIGHT_HALF), b.spot(RIGHT_HALF(over), over);
+    }
+    if (buttons && lit) action_bar(true);
+    if (s.shade) return; // nothing else can be touched
+    if (!diaries) b.spot(RIGHT_HALF(all), all);
+}
 } // namespace
 
 Box touched(int i) {
@@ -464,6 +705,8 @@ Box touched(int i) {
 void arrange(Overlay overlay, const Sight &sight, const Player &player, Arrangement *to, float strength) {
     to->piece_count = to->spot_count = 0;
     Builder b{*to};
+    if (overlay == TITLE) return title(sight, b);
+    if (overlay == SHEET) return sheet(sight, player, b);
     b.piece(compose::TOP, {0, 0, 400, 240}, {0, 0, compose::WIDTH, compose::HEIGHT}, 0, 1); // all of the console's screen
     if (overlay == EXPLORING) exploring(sight, player, b);
     if (overlay == LENS_OPEN) lens(sight, player, b);

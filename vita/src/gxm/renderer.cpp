@@ -798,8 +798,11 @@ struct Lcd {
     Image *images[3] = {}; // in turn: one may be on its way to the screen
     bool layers[3] = {};
     int next = 0, latest = -1;
+    Image *same = nullptr; // what is there instead: the screen's last picture, as this one was set apart
 };
 std::map<uint32_t, Lcd> lcds; // by address
+Lcd set_apart[KEPT]; // for kept()
+Image *last_shown[2] = {};
 std::mutex lcd_lock;
 
 } // namespace
@@ -1006,11 +1009,17 @@ static void open_scene() {
 // ---- what observer.h promises ----
 
 static bool observed() { // is this draw one to tell of?
-    if (!observer || mode != Mode::On || !cur.surface || (cur.surface->height != 320 && cur.surface->height != 400) || cur.test.write || cur.combiner.fog() || !(regs[LIGHTING_OFF] & 1)) return false;
+    if (!observer || mode != Mode::On || !cur.surface || (cur.surface->height != 320 && cur.surface->height != 400) || cur.test.write || !(regs[LIGHTING_OFF] & 1)) return false;
     bool bottom = cur.surface->height == 320;
     return observer->wants(bottom) && (cur.test.compare == 1 || observer->wants_deep(bottom));
 }
-static Plan plan_for(float x0, float y0, float x1, float y1, uint32_t count, float turn = 0) {
+// its colors come out multiplied by how far they cover
+static void onto_nothing() {
+    cur.output.mask = 0xF;
+    if (cur.output.blend && cur.output.blend_func == 0x76760000) cur.output.blend_func = 0x71760000;
+    cur.program = program_for(cur.combiner, cur.output);
+}
+static Plan plan_for(float x0, float y0, float x1, float y1, uint32_t count, float turn = 0, uint32_t look = 0) {
     static uint32_t address = 0, bytes = 0, texture = 0, looked = 0;
     Texture t{};
     bool known = observer->wants_texture(cur.surface->height == 320, count);
@@ -1020,14 +1029,21 @@ static Plan plan_for(float x0, float y0, float x1, float y1, uint32_t count, flo
         for (uint32_t i = 0; t.data && i < std::min<uint32_t>(t.bytes, 256); i++) h = (h ^ t.data[i]) * 0x100000001b3ull;
         address = t.addr, bytes = t.bytes, looked = list, texture = uint32_t(h ^ h >> 32);
     }
-    Plan p = observer->draw({cur.surface->height == 320, known ? texture : 0, count, x0, y0, x1, y1, turn});
-    if (p.layer) { // its colors come out multiplied by how far they cover
-        cur.output.mask = 0xF;
-        if (cur.output.blend && cur.output.blend_func == 0x76760000) cur.output.blend_func = 0x71760000;
-        cur.program = program_for(cur.combiner, cur.output);
-    }
+    Plan p = observer->draw({cur.surface->height == 320, known ? texture : 0, count, x0, y0, x1, y1, turn, look, cur.combiner.fog()});
+    if (p.layer) onto_nothing();
+    else if (p.solid && cur.output.blend) cur.output.blend = false, cur.program = program_for(cur.combiner, cur.output);
     return p;
 }
+// a draw that isn't told of: true if it has no place in this picture
+static bool left_out() {
+    if (!observer || mode != Mode::On || !cur.surface || (cur.surface->height != 320 && cur.surface->height != 400)) return false;
+    bool bottom = cur.surface->height == 320;
+    if (!observer->wants(bottom)) return false;
+    Plan p = observer->untold(bottom);
+    if (p.layer && !p.skip) onto_nothing();
+    return p.skip;
+}
+
 // What a plan makes of the line that is `up` in clip space, from the lower edge to the upper one: up * high + this
 static float raised(const Plan &p) { return (1 - p.high) * (1 - p.foot / 120) - p.dy / 120; }
 // the target is on its side: its x runs from the screen's lower edge up, its y from the left one
@@ -1060,14 +1076,18 @@ void end_draw() {
             float w = std::max(v.position[3], 1e-5f), x = (v.position[1] / w + 1) * wide, y = (1 - v.position[0] / w) * 120;
             x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
         }
-        plan = plan_for(x0, y0, x1, y1, uint32_t(vertices.size()));
+        uint32_t look = 0;
+        if (observer->wants_look(cur.surface->height == 320))
+            for (auto &v : vertices) look = look * 31 + hash_bytes(reinterpret_cast<const uint8_t *>(v.tex0), 8);
+        plan = plan_for(x0, y0, x1, y1, uint32_t(vertices.size()), 0, look);
         for (auto &v : vertices) v.position[1] += plan.dx / wide * v.position[3], v.position[0] = v.position[0] * plan.high + raised(plan) * v.position[3];
-    }
+    } else plan.skip = left_out();
+    if (plan.clear && plan.first) clear_area(plan.area);
     if (!plan.skip) {
         open_scene();
         backend::draw(cur.program, cur.samplers, cur.uniforms, vertices.data(), uint32_t(vertices.size()), cur.test);
     }
-    if (plan.clear) clear_area(plan.area);
+    if (plan.clear && !plan.first) clear_area(plan.area);
     vertices.clear();
 }
 
@@ -1155,16 +1175,19 @@ static KnownShape *shape_for(const ShapeDraw &d, const uint8_t *streams[12]) {
 static bool draw_shape_as_planned(const ShapeDraw &d);
 
 // Yo-kai Watch 2's flat draws: places as three floats, a matrix (constants 8 to 10), then one to clip space (0 and 1)
-static bool box_of(const ShapeDraw &d, float *box) {
+static bool box_of(const ShapeDraw &d, float *box, uint32_t *look) {
     const auto &a = d.attributes[0];
-    if (!a.data || a.type != 3 || a.count < 2 || !observer->wants_draw(cur.surface->height == 320, d.count)) return false;
+    if (!a.data || a.type != 3 || a.count < 2 || !observer->wants_draw(cur.surface->height == 320, d.count, cur.combiner.fog())) return false;
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    bool closer = observer->wants_look(cur.surface->height == 320);
     for (uint32_t i = 0; i < d.count; i++) {
         uint32_t v = !d.indices ? d.first + i : d.wide ? load16(d.indices + 2 * i) : d.indices[i];
         float p[3] = {};
         std::memcpy(p, a.data + size_t(v) * a.stride, a.count * 4);
         float x = vs.f[8].v[0] * p[0] + vs.f[8].v[1] * p[1] + vs.f[8].v[2] * p[2] + vs.f[8].v[3], y = vs.f[9].v[0] * p[0] + vs.f[9].v[1] * p[1] + vs.f[9].v[2] * p[2] + vs.f[9].v[3];
         x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        for (uint32_t k = 1; closer && k < d.attribute_count && k < 12; k++)
+            if (const auto &b = d.attributes[k]; b.data) *look = *look * 31 + hash_bytes(b.data + size_t(v) * b.stride, (b.type == 3 ? 4 : b.type == 2 ? 2 : 1) * b.count);
     }
     float high = float(cur.surface->height) / 2; // to the screen's pixels, whatever the game counts in
     box[0] = (x0 * vs.f[1].v[0] + vs.f[1].v[3] + 1) * high, box[2] = (x1 * vs.f[1].v[0] + vs.f[1].v[3] + 1) * high;
@@ -1176,18 +1199,23 @@ bool draw_shape(const ShapeDraw &d) {
     if (no_shapes) return false;
     if (cur.skip) return true;
     float box[4];
-    if (!observed() || !box_of(d, box)) return draw_shape_as_planned(d);
+    uint32_t look = 0;
     auto output = cur.output;
     auto *program = cur.program;
-    Plan plan = plan_for(box[0], box[1], box[2], box[3], d.count, std::atan2(vs.f[9].v[0], vs.f[8].v[0]));
+    if (!observed() || !box_of(d, box, &look)) {
+        if (left_out() || draw_shape_as_planned(d)) return true;
+        return cur.output = output, cur.program = program, false;
+    }
+    Plan plan = plan_for(box[0], box[1], box[2], box[3], d.count, std::atan2(vs.f[9].v[0], vs.f[8].v[0]), look);
     if (!plan.skip) {
         float times = cur.ax, up = cur.bx, across = cur.by;
+        if (plan.clear && plan.first) clear_area(plan.area);
         cur.ax *= plan.high, cur.bx = up * plan.high + raised(plan), cur.by += plan.dx / (float(cur.surface->height) / 2);
         bool drawn = draw_shape_as_planned(d);
         cur.ax = times, cur.bx = up, cur.by = across;
         if (!drawn) return cur.output = output, cur.program = program, false; // the processor's vertices then: end_draw() asks again
     }
-    if (plan.clear) clear_area(plan.area);
+    if (plan.clear && (!plan.first || plan.skip)) clear_area(plan.area);
     return true;
 }
 
@@ -1475,13 +1503,14 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     uint32_t across = flags >> 24 & 3 ? 2 : 1, down = (flags >> 24 & 3) == 2 ? 2 : 1;
     // the screens are scanned out sideways: the picture's rows are the screen's columns
     int w = int(in_h * from->times / down), h = int(in_w * from->times / across);
-    bool layer = observer && mode == Mode::On && (in_h == 320 || in_h == 400) && observer->done(in_h == 320);
+    Picture kind = observer && mode == Mode::On && (in_h == 320 || in_h == 400) ? observer->done(in_h == 320) : Picture{};
+    bool layer = kind.layer;
     backend::Program *copy = copying(layer);
     Image *image = nullptr;
     int slot;
     {
         std::lock_guard lk(lcd_lock);
-        Lcd &l = lcds[out];
+        Lcd &l = kind.kept >= 0 ? set_apart[kind.kept] : lcds[out];
         slot = l.next;
         image = l.images[slot];
     }
@@ -1511,8 +1540,11 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     }
     passes++;
     std::lock_guard lk(lcd_lock);
-    Lcd &l = lcds[out];
-    l.images[slot] = image, l.layers[slot] = layer, l.latest = slot, l.next = (slot + 1) % 3;
+    Lcd &l = kind.kept >= 0 ? set_apart[kind.kept] : lcds[out];
+    // Nobody is told of what is set apart: the game has two buffers a screen, in turn, and what this one had is older than what is shown
+    if (kind.kept >= 0) lcds[out].same = last_shown[in_h == 320];
+    else l.same = nullptr, last_shown[in_h == 320] = image;
+    l.images[slot] = image, l.layers[slot] = layer, l.latest = slot, l.next = (slot + 1) % (kind.kept >= 0 ? 2 : 3);
     return mode != Mode::Verify; // Verify: the game's memory gets its picture too
 }
 
@@ -1530,7 +1562,7 @@ void invalidate(uint32_t address, uint32_t size) {
     }
     if (mode == Mode::Verify) return; // the software rasterizer's own copies to the screens
     std::lock_guard lk(lcd_lock);
-    if (auto it = lcds.find(address); it != lcds.end()) it->second.latest = -1;
+    if (auto it = lcds.find(address); it != lcds.end()) it->second.latest = -1, it->second.same = nullptr;
 }
 
 void vblank() { perf_vita::vblanks++; }
@@ -1545,12 +1577,18 @@ bool is_layer(const backend::Image *picture) {
     return false;
 }
 
+Image *kept(int number) {
+    std::lock_guard lk(lcd_lock);
+    const Lcd &l = set_apart[number];
+    return l.latest < 0 ? nullptr : l.images[l.latest];
+}
+
 bool present_lcd(int screen, uint32_t address, void (*)(int, SDL_GPUTexture *, int, int)) {
     if (mode == Mode::Off || !show_picture) return false;
     std::unique_lock lk(lcd_lock);
     auto it = lcds.find(address);
-    if (it == lcds.end() || it->second.latest < 0) return false;
-    Image *latest = it->second.images[it->second.latest];
+    if (it == lcds.end() || (it->second.latest < 0 && !it->second.same)) return false;
+    Image *latest = it->second.same ? it->second.same : it->second.images[it->second.latest];
     lk.unlock();
     show_picture(screen, latest);
     return mode != Mode::Verify; // then the game's memory has the other renderer's picture

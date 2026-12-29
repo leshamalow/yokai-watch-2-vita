@@ -148,6 +148,7 @@ backend::Image *latest_image[2], *cards_image;
 void compose_now() {
     static backend::Image *sources[compose::SOURCES];
     sources[0] = latest_image[0], sources[1] = latest_image[1], sources[2] = marks::picture(), sources[3] = cards_image;
+    for (int k = 0; k < pica::gpu::KEPT; k++) sources[compose::UNDER_TOP + k] = pica::gpu::kept(k);
     if (!sources[0] || !sources[1]) return;
     compose_wanted--;
     static hud::Arrangement a;
@@ -157,7 +158,7 @@ void compose_now() {
         std::lock_guard lk(director_lock);
         v = director.view();
     }
-    if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, v.player, &a, v.strength);
+    if (v.screen == layout::TOP || hud::is_menu(v.overlay)) hud::arrange(v.overlay, sight, v.player, &a, v.strength);
     else a.piece_count = 1, a.spot_count = 0, a.pieces[0] = {}, a.pieces[0].source = compose::BOTTOM, a.pieces[0].from = {0, 0, 320, 240}, a.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
     std::vector<uint32_t> rows, below(320 * 240);
     int draws = compose_pc(a, sources, &rows);
@@ -190,12 +191,75 @@ void compose_now() {
             LOG("compose: order %d, its name within %d,%d-%d,%d (light %d)", i, box[0], box[1], box[2], box[3], most);
         }
     }
+    if (hud::is_menu(v.overlay)) { // what it was seen to have; the colors of its ground from top to bottom; how much of each layer there is, by rows of 24
+        LOG("menu: %s, ground of %d, header %d, slots %x, band %d, spare %d, diaries %d, window %.0f,%.0f %.0f by %.0f, shade %d; %d spots; %d in 3D above", hud::OVERLAY_NAMES[v.overlay], sight.leads, sight.header_right, sight.slots, sight.band,
+            sight.spare, sight.diaries, sight.window.x, sight.window.y, sight.window.w, sight.window.h, sight.shade, a.spot_count, pica::scene_info().top_3d_draws);
+        for (int k : {int(compose::UNDER_TOP), int(compose::UNDER_BOTTOM), int(compose::STARS), int(compose::BARS), int(compose::CARDS), int(compose::BOTTOM)}) {
+            if (!sources[k]) continue;
+            const int w = int(backend::width(sources[k])), h = int(backend::height(sources[k]));
+            std::vector<uint32_t> p(size_t(w) * h);
+            backend::read(sources[k], p.data());
+            std::string line;
+            const bool colors = k == compose::UNDER_TOP || k == compose::UNDER_BOTTOM;
+            for (int row = 0; row < 240; row += colors ? 30 : 24) {
+                char n[40];
+                if (colors) {
+                    uint32_t c = p[size_t(row * h / 240) * w + w / 2], e = p[size_t(row * h / 240) * w + 2];
+                    std::snprintf(n, sizeof n, " %02x%02x%02x/%02x%02x%02x", c & 255, c >> 8 & 255, c >> 16 & 255, e & 255, e >> 8 & 255, e >> 16 & 255);
+                } else {
+                    double sum = 0;
+                    for (int y = row * h / 240; y < (row + 24) * h / 240; y++)
+                        for (int x = 0; x < w; x++) sum += p[size_t(y) * w + x] >> 24;
+                    std::snprintf(n, sizeof n, " %.0f", sum / 2.55 / (double(w) * h / 10));
+                }
+                line += n;
+            }
+            static const char *const NAMES[] = {"top", "bottom", "marks", "left", "ground above", "ground below", "pattern", "bars"};
+            LOG("menu: %s%s:%s", NAMES[k], colors ? ", colors" : ", covered %", line.c_str());
+        }
+    }
+    if (hud::is_menu(v.overlay) && sources[3]) { // a model on the left has to cover what is behind it: how much is all there, how much only partly
+        const int w = int(backend::width(sources[3])), h = int(backend::height(sources[3]));
+        std::vector<uint32_t> p(size_t(w) * h);
+        backend::read(sources[3], p.data());
+        std::string line;
+        for (int column = 0; column < 8; column++) {
+            int whole = 0, part = 0;
+            for (int y = h * 100 / 240; y < h * 200 / 240; y++)
+                for (int x = column * w / 8; x < (column + 1) * w / 8; x++) (p[size_t(y) * w + x] >> 24 > 250 ? whole : part) += p[size_t(y) * w + x] >> 24 > 4;
+            char n[32];
+            std::snprintf(n, sizeof n, " %d/%d", whole * 100 / (w * h * 100 / 240 / 8), part * 100 / (w * h * 100 / 240 / 8)), line += n;
+        }
+        LOG("menu: left, rows 100 to 200, by columns of 50, %% all there/partly:%s", line.c_str());
+    }
+    if (hud::is_menu(v.overlay) && sight.slots && backend::width(sources[1]) == 320) { // where each button has the sign of its key: a white disc on its left
+        backend::read(sources[1], below.data());
+        for (int i = 0; i < 4; i++) {
+            if (!(sight.slots >> i & 1)) continue;
+            std::string line;
+            for (int y = 212; y < 240; y += 3) {
+                int best = 0, from = 0;
+                for (int x = 80 * i + 3, run = 0; x < 80 * i + 34; x++) {
+                    uint32_t c = below[size_t(y) * 320 + x];
+                    run = std::min({c & 255, c >> 8 & 255, c >> 16 & 255}) > 235 ? run + 1 : 0;
+                    if (run > best) best = run, from = x - run + 1 - 80 * i;
+                }
+                char n[32];
+                std::snprintf(n, sizeof n, " %d:%d-%d", y - 208, from, from + best), line += n;
+            }
+            LOG("menu: button %d, white in rows%s", i, line.c_str());
+        }
+    }
     static int number = 0;
     if (!pictures_folder.empty()) write_png(pictures_folder + "/" + std::to_string(number++) + "-" + layout::SCENE_NAMES[director.scene()] + ".png", rows.data(), compose::WIDTH, compose::HEIGHT);
 }
 
 void shown(int screen, backend::Image *image) {
-    if (!screen && pica::gpu::is_layer(image)) return void(cards_image = image);
+    if (!screen && pica::gpu::is_layer(image)) {
+        cards_image = image;
+        if (compose_wanted > 0 && hud::is_menu(tracker.sight().menu) && tracker.sight().composed) compose_now();
+        return;
+    }
     latest_image[screen] = image;
     if (!screen && compose_wanted > 0) compose_now();
     // BLIND: hardly any looking at the pictures, which is faster. But now and then: until then Direct3D keeps all it has been given
@@ -212,7 +276,8 @@ pica::gpu::Plan Told::draw(const pica::gpu::Flat &f) {
     pica::gpu::Plan p = Tracker::draw(f);
     static const char *const tell = std::getenv("TELL");
     static int left = 400;
-    if (tell && left > 0 && !std::strcmp(tell, hud::OVERLAY_NAMES[director.overlay()]))
+    static const double from = std::getenv("TELL_FROM") ? std::atof(std::getenv("TELL_FROM")) : 0; // and from which second on
+    if (tell && left > 0 && seconds() >= from && (!std::strcmp(tell, hud::OVERLAY_NAMES[director.overlay()]) || !std::strcmp(tell, layout::SCENE_NAMES[director.scene()])))
         left--, LOG("told: screen %d, %u vertices, %.0f,%.0f-%.0f,%.0f%s%s; %.0f %.0f, high %.2f", f.screen, f.vertices, f.x0, f.y0, f.x1, f.y1, p.skip ? ", skipped" : "", p.layer ? ", as a layer" : "", p.dx, p.dy, p.high);
     return p;
 }
@@ -464,6 +529,28 @@ void sweep() {
     stick[0] = stick[1] = 0, pen_down = false;
 }
 
+// SHOPS: A every now and then on the way; what comes of it is recorded as by :quads, with A again up to four times, then left by B
+void look_into() {
+    static double last = 0;
+    if (seconds() < last + 1.6) return;
+    int before = heading;
+    roam_buttons = 1, Sleep(150), roam_buttons = 0, Sleep(500);
+    last = seconds();
+    layout::Scene s = director.scene();
+    if (s == layout::FIELD) return;
+    heading = -1;
+    for (int i = 0; i < 5; i++) {
+        Sleep(1300);
+        s = director.scene();
+        LOG("shops: %.1f s, %s at %.0f %.0f, step %d", seconds(), layout::SCENE_NAMES[s], pica::gpu::eye[0].load(), pica::gpu::eye[2].load(), i);
+        if (s == layout::FIELD || s == layout::LENS) break;
+        if (s == layout::DUAL || s == layout::BACKDROP || s == layout::MENU) quads_wanted++, compose_wanted++, Sleep(900);
+        roam_buttons = 1, Sleep(150), roam_buttons = 0;
+    }
+    for (int i = 0; i < 14 && director.scene() != layout::FIELD; i++) roam_buttons = 2, Sleep(150), roam_buttons = 0, Sleep(500);
+    heading = before, last = seconds() + 2;
+}
+
 // Walks by the camera's position: to each goal in turn, around the walls it runs into, then wherever it
 // hasn't been yet
 void roam(unsigned seed) {
@@ -493,6 +580,7 @@ void roam(unsigned seed) {
         static int turn = 0;
         if (++turn % 3 == 0) LOG("way %.1f %.0f %.0f %.0f", seconds(), x, pica::gpu::eye[1].load(), z);
         if (plain >= 8) LOG("roam: %.1f s, %d%% plain at %.0f %.0f", seconds(), plain.load(), x, z);
+        if (static const bool shops = std::getenv("SHOPS"); shops) look_into();
         int cx = square(x), cz = square(z), h = heading;
         for (int a = -2; a <= 2; a++)
             for (int b = -2; b <= 2; b++) seen[std::clamp(cz + a, 0, SIDE - 1)][std::clamp(cx + b, 0, SIDE - 1)] = 1;

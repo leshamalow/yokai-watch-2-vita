@@ -13,14 +13,23 @@ struct Flat { // a draw without depth or light
     uint32_t vertices;
     float x0, y0, x1, y1; // the box around it, in the screen's own pixels, from its upper left corner
     float turn = 0;       // how far it is turned, clockwise, in radians
+    uint32_t look = 0;    // changes with which parts of the texture it shows, and where; if asked for
+    bool fog = false;     // drawn in fog: a part of the 3D scene, or the game has left it on in a menu, where it does nothing
 };
 struct Plan {
     bool skip = false;
+    bool solid = false;     // over all that is there, whatever it lets through
     bool layer = false;     // onto nothing: how far each pixel covers what is under it is kept
     float dx = 0, dy = 0;   // moved by so many of the screen's pixels
     float high = 1, foot = 0; // and before that made so many times as high, the line `foot` staying where it is
     bool clear = false;     // then `area` (x0, y0, x1, y1) becomes nothing
+    bool first = false;     // rather before that
     float area[4] = {};
+};
+constexpr int KEPT = 4;
+struct Picture { // what one is that has just been completed
+    bool layer = false; // onto nothing, to go over something
+    int kept = -1;      // set apart instead of shown, under this number: see kept()
 };
 class Observer { // called by the thread that draws
 public:
@@ -28,11 +37,14 @@ public:
     virtual bool wants(int screen) = 0; // asked before each draw: whether to be told of it
     virtual bool wants_texture(int screen, uint32_t vertices) = 0; // and which texture it has: that takes a moment
     virtual bool wants_deep(int) { return false; } // of those too that are only drawn where nothing nearer is
-    virtual bool wants_draw(int screen, uint32_t vertices) = 0; // large ones are hardly worth the time it takes to measure them
+    virtual bool wants_draw(int screen, uint32_t vertices, bool fog) = 0; // large ones are hardly worth the time it takes to measure them
+    virtual bool wants_look(int) { return false; }
     virtual Plan draw(const Flat &flat) = 0;
-    virtual bool done(int screen) = 0;  // its picture is complete. True: it is to be shown as a layer
+    virtual Plan untold(int) { return {}; } // for the others: skip and layer alone count
+    virtual Picture done(int screen) = 0;   // its picture is complete
 };
 extern Observer *observer;
 bool is_layer(const backend::Image *picture); // of a screen, as given to show_picture (renderer.h)
+backend::Image *kept(int number); // the latest one, which stays as it is until the one after the next; or null
 
 } // namespace pica::gpu

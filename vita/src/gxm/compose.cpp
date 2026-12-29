@@ -13,10 +13,12 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
         const Piece &p = pieces[i];
         const backend::Image *image = pictures[p.source];
         if (!image || p.to.w <= 0 || p.to.h <= 0 || p.alpha <= 0) continue;
-        bool whole = !i && p.source == TOP && p.to.w >= WIDTH && p.to.h >= HEIGHT && p.radius == 0 && p.ring == 0 && p.alpha == 1 && p.turn == 0;
+        const bool above = p.source == TOP || p.source == CARDS || p.source == UNDER_TOP, below = p.source == BOTTOM || (p.source >= UNDER_BOTTOM && p.source <= BARS);
+        bool whole = !i && (p.source == TOP || p.source == UNDER_TOP || p.source == UNDER_BOTTOM) && p.to.w >= WIDTH && p.to.h >= HEIGHT && p.radius == 0 && p.ring == 0 && p.alpha == 1 && p.turn == 0;
         if (!draws || batches[draws - 1].source != p.source || batches[draws - 1].whole) batches[draws++] = {p.source, at, 0, whole};
+        batches[draws - 1].flat &= p.radius == 0 && p.ring == 0 && p.rim == 0 && p.tint[0] == 1 && p.tint[1] == 1 && p.tint[2] == 1;
         // pieces are given for the game's 400 or 320 by 240, whatever size the picture was drawn at
-        float w = p.source == TOP || p.source == CARDS ? 400 : p.source == BOTTOM ? 320 : float(backend::width(image)), h = p.source == MARKS ? float(backend::height(image)) : 240;
+        float w = above ? 400 : below ? 320 : float(backend::width(image)), h = p.source == MARKS ? float(backend::height(image)) : 240;
         float scale = std::max(p.to.w / std::max(p.from.w, 1e-3f) * w / float(backend::width(image)), 1.0f);
         for (int c = 0; c < 6; c++) {
             int corner = "012213"[c] - '0';
@@ -46,6 +48,13 @@ backend::Program *plain_program() {
     std::string sampler = backend::HLSL ? " : register(s0)" : " : TEXUNIT0", result = backend::HLSL ? "SV_Target" : "COLOR";
     static backend::Program *made = backend::program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0" + sampler + ", uniform float4 k0) : " + result + " {\n" + PLACE +
                                                      "    return float4(tex2D(tex0, place).rgb, 1.0f);\n}\n", {});
+    return made;
+}
+
+backend::Program *flat_program() {
+    std::string sampler = backend::HLSL ? " : register(s0)" : " : TEXUNIT0", result = backend::HLSL ? "SV_Target" : "COLOR";
+    static backend::Program *made = backend::program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0" + sampler + ", uniform float4 k0) : " + result + " {\n" + PLACE +
+                                                     "    return tex2D(tex0, place) * color.a;\n}\n", {true, 0x71710000});
     return made;
 }
 

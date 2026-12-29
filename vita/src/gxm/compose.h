@@ -8,7 +8,9 @@
 namespace compose {
 
 constexpr int WIDTH = 960, HEIGHT = 544;
-enum Source : uint8_t { TOP, BOTTOM, MARKS, CARDS, SOURCES }; // the game's screens; marks.h; parts of the top screen, without what is behind
+// the game's screens; marks.h; parts of the top screen, without what is behind. Then what is kept of a menu (observer.h's kept(), in this
+// order): what is behind on both screens, the pattern over that, and the bottom screen's bars
+enum Source : uint8_t { TOP, BOTTOM, MARKS, CARDS, UNDER_TOP, UNDER_BOTTOM, STARS, BARS, SOURCES };
 
 struct Box { // x to the right, y down
     float x = 0, y = 0, w = 0, h = 0;
@@ -31,6 +33,7 @@ struct Batch {
     Source source;
     uint32_t first, count; // vertices
     bool whole = false;    // one picture all over the console's screen, for plain_program()
+    bool flat = true;      // only rectangles as they are, for flat_program()
 };
 constexpr int VERTICES = 6 * PIECES;
 // writes the vertices; how many draws they make
@@ -38,6 +41,7 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
 // the program for them; what it blends with is what is there already
 backend::Program *program();
 backend::Program *plain_program(); // the same without shapes nor blending, for half a million pixels each time; or null
+backend::Program *flat_program();  // over what is there, without shapes: large pieces of a menu; or null
 backend::Program *simple_program(); // a whole screen and nothing else, should the compiler not like that one
 void uniforms(const backend::Image *picture, backend::Uniforms *u);
 

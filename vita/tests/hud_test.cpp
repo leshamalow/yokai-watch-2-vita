@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <memory>
 #include <new>
 #include <string>
 
@@ -224,6 +225,8 @@ static void tracks() {
         check(tracker.sight().talking, "someone talking is");
         picture(0, {{0, 9, 18, 0, 211, 400, 243}}), picture(1, map);
         check(!tracker.sight().talking, "which the objective isn't");
+        picture(0, won), picture(1, {{1, 3, 6, 0, 0, 320, 240}, {1, 3, 18, 0, 2, 320, 27}, {1, 3, 30, 80, 6, 240, 23}, {1, 3, 18, 0, 64, 320, 89}});
+        check(tracker.sight().menu == hud::NONE, "what a battle brought isn't a menu"), picture(1, wheel), check(tracker.sight().menu == hud::NONE, "nor is a battle"), picture(1, map), check(tracker.sight().menu == hud::NONE, "nor the map");
         for (int i = 0; i < 3; i++) picture(0, won), picture(1, {}), check(tracker.sight().results && !tracker.sight().talking, "and what it brought is, in each picture");
     }
     lifted = 0, tracker.show(hud::FIGHTING), picture(0, {}), picture(0, bars), picture(1, wheel);
@@ -234,6 +237,13 @@ static void tracks() {
     check(thinner == 2, "what the player is to do is on a thinner band, with its text"), picture(1, wheel);
     skipped = 0, picture(0, {{0, 9, 18, 14, 163, 386, 238}}), picture(0, {{0, 8, 24, 0, 211, 400, 243}, {0, 6, 108, 92, 221, 243, 236}});
     check(skipped == 2, "and not over what someone says"), picture(0, bars), picture(1, wheel);
+    for (int i = 0; i < 3; i++) {
+        Flat far_ = bars[size_t(i)];
+        far_.fog = true, tracker.wants(0);
+        pica::gpu::Plan p = tracker.draw(far_);
+        check(!p.skip && !p.dy && !p.layer && p.high == 1, "something of the scene, in fog, stays as it is");
+    }
+    tracker.done(0);
     for (const Flat &f : bars) tracker.wants(0), tracker.draw(f); // the two screens' pictures, one within the other
     picture(1, wheel), tracker.done(0);
     check(tracker.sight().bars == 7, "in whatever order the screens are drawn");
@@ -243,10 +253,260 @@ static void tracks() {
     check(one + (skipped - one) == int(won.size()) && one && skipped > one, "each part of the results is in one picture of two");
 }
 
+// ---- menus ----
+
+// One of a menu's draws, where the game has it, and what is to be seen of it here
+struct Drawn {
+    uint32_t vertices;
+    float x0, y0, x1, y1;
+    uint32_t color;
+    enum { PLAIN, TEXT, DISC, SHADES, STARS, DARK } how = PLAIN; // DARK: over the rest, half of it goes through
+    uint32_t texture = 1, color2 = 0;
+    bool fog = false;
+};
+using Drawns = std::vector<Drawn>;
+static void paint(Screen &s, const Drawn &d) {
+    auto mix = [](uint32_t a, uint32_t b, float t) {
+        uint32_t c = 0;
+        for (int k = 0; k < 32; k += 8) c |= uint32_t(float(a >> k & 255) * (1 - t) + float(b >> k & 255) * t) << k;
+        return c;
+    };
+    const uint32_t c = rgb(d.color);
+    switch (d.how) {
+    case Drawn::PLAIN: s.fill(d.x0, d.y0, d.x1, d.y1, c, [&](float x, float y) { float r = d.x1 - d.x0 > 60 && d.y1 - d.y0 > 20 && d.x1 - d.x0 < 310 ? 5.0f : 0, qx = std::max(std::fabs(x - (d.x0 + d.x1) / 2) - (d.x1 - d.x0) / 2 + r, 0.0f), qy = std::max(std::fabs(y - (d.y0 + d.y1) / 2) - (d.y1 - d.y0) / 2 + r, 0.0f); return std::hypot(qx, qy) <= r; }); break;
+    case Drawn::TEXT: s.fill(d.x0, d.y0 + 2, d.x1, d.y1 - 2, c, [&](float x, float) { return std::fmod(x - d.x0, 8.0f) < 5.5f; }); break;
+    case Drawn::DISC: s.disc((d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2, (d.x1 - d.x0) / 2, c); break;
+    case Drawn::SHADES:
+        for (int y = 0; y < 240; y++) s.fill(d.x0, float(y), d.x1, float(y + 1), mix(c, rgb(d.color2), float(y) / 240));
+        break;
+    case Drawn::STARS: // the same every 128 pixels
+        for (int y = -1; y < 3; y++)
+            for (int x = -1; x < 5; x++) s.disc(float(x) * 128 + 40, float(y) * 128 + 50, 12, 0x40404040), s.disc(float(x) * 128 + 100, float(y) * 128 + 100, 6, 0x40404040);
+        break;
+    case Drawn::DARK:
+        for (auto &p : s.p) p = mix(p, rgb(0), 0.5f);
+    }
+}
+static Drawns button(int place, uint32_t color) { // below, with a disc for the 3DS's own sign, a dark one
+    float x = 2 + 80 * float(place);
+    return {{6, x, 208, x + 76, 240, color}, {0, x + 3, 217, x + 22, 236, 0x181818, Drawn::DISC}, {0, x + 26, 220, x + 72, 234, 0x202030, Drawn::TEXT}};
+}
+static void add(Drawns &to, const Drawns &more) { to.insert(to.end(), more.begin(), more.end()); }
+
+// Draws both screens as the renderer does, for as many pictures as it takes, and puts the console's together. 0 vertices: a part of the one before
+struct Shown {
+    std::unique_ptr<Screen> kept[pica::gpu::KEPT], layers[2];
+    hud::Sight sight;
+    int pictures = 0;
+    void draw(hud::Overlay overlay, const Drawns (&screens)[2], int most = 12) {
+        tracker.show(overlay);
+        for (int n = 0; n < most; n++, pictures++) {
+            for (int screen = 0; screen < 2; screen++) {
+                Screen s(screen ? 320 : 400);
+                std::fill(s.p.begin(), s.p.end(), rgb(0xFF00FF)); // what the last picture has left
+                pica::gpu::Plan p;
+                for (const Drawn &d : screens[screen]) {
+                    if (d.vertices) {
+                        tracker.wants(screen);
+                        p = tracker.draw({screen, tracker.wants_texture(screen, d.vertices) ? d.texture : 0, d.vertices, d.x0, d.y0, d.x1, d.y1, 0, d.color, d.fog});
+                        if (p.clear) s.fill(p.area[0], p.area[1], p.area[2], p.area[3], 0);
+                    }
+                    if (!p.skip) paint(s, d);
+                }
+                if (screens[screen].empty()) tracker.wants(screen);
+                pica::gpu::Picture is = tracker.done(screen);
+                (is.kept >= 0 ? kept[is.kept] : layers[screen]) = std::make_unique<Screen>(s);
+            }
+            sight = tracker.sight();
+        }
+    }
+};
+
+static void menus(const std::string &folder) {
+    constexpr uint32_t BG = 11, PATTERN = 12, PAGE = 13, UNDER = 14, WHITE = 0xF4F4FA, INK = 0x202028, LILAC = 0xC8A8F0, ORANGE = 0xF09828, YELLOW = 0xF0D020, BLUE = 0x2040B0;
+    const Drawns above = {{12, -32, 0, 432, 240, 0xF05040, Drawn::SHADES, BG, 0x3060D0}, {6, -40, 0, 440, 240, 0, Drawn::STARS, PATTERN}};
+    const Drawns below = {{36, 0, 0, 320, 240, 0x2050C0, Drawn::SHADES, UNDER, 0x5080F0}, {6, 0, 0, 320, 240, 0, Drawn::STARS, PATTERN}};
+    auto name = [&](bool money) {
+        Drawns d = {{money ? 48u : 18u, 0, 0, 320, 24, 0xF8D870}, {6, 8, 0, 136, 22, BLUE, Drawn::TEXT}};
+        if (money) add(d, {{30, 227, 1, 303, 17, YELLOW, Drawn::TEXT}});
+        return d;
+    };
+    const Drawns help = {{18, 0, 173, 320, 216, BLUE}, {0, 14, 185, 34, 205, YELLOW, Drawn::DISC}, {120, 88, 188, 231, 201, WHITE, Drawn::TEXT}};
+    auto team = [&] {
+        Drawns d;
+        for (auto &c : CARD) add(d, {{6, c[0], c[1], c[0] + 64, c[1] + 64, 0xF4E8A0, Drawn::DISC}, {30, c[0] + 62, c[1] + 34, c[0] + 116, c[1] + 62, 0xF0B030}, {30, c[0], c[1] - 22, c[0] + 112, c[1] - 6, 0xF0C8C8}, {30, c[0] + 26, c[1] - 21, c[0] + 86, c[1] - 7, INK, Drawn::TEXT}});
+        add(d, {{30, 150, 92, 250, 140, 0x181818}});
+        return d;
+    };
+    auto stats = [&] { // the band of a Yo-kai's name, its card, and itself
+        return Drawns{{42, 0, 0, 400, 40, YELLOW}, {42, 41, 7, 130, 21, INK, Drawn::TEXT}, {66, 192, 40, 394, 234, 0xE8D8F0}, {90, 200, 60, 380, 74, 0xA02020, Drawn::TEXT}, {90, 200, 90, 380, 104, INK, Drawn::TEXT},
+                      {90, 200, 137, 328, 151, INK, Drawn::TEXT}, {90, 208, 189, 351, 203, INK, Drawn::TEXT}, {18, 348, 224, 392, 238, WHITE}, {0, 60, 110, 150, 200, 0xE8DCC0, Drawn::DISC}};
+    };
+    struct Case {
+        const char *file;
+        hud::Overlay overlay;
+        Drawns screens[2];
+        int spots;
+    };
+    std::vector<Case> cases;
+    { // the title
+        Drawns top = {{24, -17, 0, 417, 240, 0x603018, Drawn::SHADES, BG, 0x3080D0}, {600, -15, 0, 409, 45, 0xF0C040, Drawn::TEXT}, {6, 112, 215, 288, 232, WHITE, Drawn::TEXT}, {24, 44, 22, 356, 214, 0xF0A010}, {0, 60, 60, 340, 130, 0xD02020, Drawn::TEXT}, {0, 80, 160, 320, 200, 0x40C0C0, Drawn::TEXT}, {6, -2, -2, 402, 242, 0, Drawn::STARS}};
+        Drawns bottom = {{6, 0, 0, 320, 240, 0x808080, Drawn::PLAIN, BG}, {192, 0, 0, 320, 240, 0x909090, Drawn::TEXT, PATTERN}, {42, 80, 28, 240, 78, LILAC}, {0, 96, 44, 224, 62, INK, Drawn::TEXT}, {42, 76, 84, 244, 142, 0xC0A820}, {0, 100, 102, 220, 124, INK, Drawn::TEXT}, {30, 60, 154, 260, 189, LILAC}, {0, 72, 164, 248, 178, INK, Drawn::TEXT}, {24, 60, 193, 260, 228, LILAC}, {0, 72, 203, 248, 217, INK, Drawn::TEXT}};
+        cases.push_back({"title", hud::TITLE, {top, bottom}, 1});
+    }
+    const Drawns page = {{48, -16, 0, 416, 240, 0xF8F4E8, Drawn::PLAIN, PAGE}, {0, 0, 0, 400, 8, 0x803830}, {0, 0, 37, 400, 39, 0x2080A0}, {0, 0, 62, 400, 63, 0xA0B0C0}, {0, 0, 88, 400, 89, 0xA0B0C0}, {0, 0, 114, 400, 115, 0xA0B0C0}, {0, 0, 140, 400, 141, 0xA0B0C0}, {0, 0, 166, 400, 167, 0xA0B0C0},
+                         {0, 0, 192, 400, 193, 0xA0B0C0}, {0, 0, 218, 400, 219, 0xA0B0C0}, {30, 222, 32, 362, 69, 0x202020}, {0, 230, 44, 320, 58, WHITE, Drawn::TEXT}, {48, 41, 23, 121, 36, INK, Drawn::TEXT}, {24, 42, 49, 73, 62, 0x408080, Drawn::TEXT}, {174, 41, 74, 279, 90, INK, Drawn::TEXT},
+                         {78, 42, 98, 151, 116, 0x408080, Drawn::TEXT}, {4, 58, 124, 102, 168, 0xE08080, Drawn::DISC}, {4, 106, 124, 150, 168, 0x606080, Drawn::DISC}, {4, 154, 124, 198, 168, 0x40A060, Drawn::DISC}, {4, 202, 124, 246, 168, 0xE04040, Drawn::DISC}, {4, 250, 124, 294, 168, 0x90A040, Drawn::DISC}, {4, 298, 124, 342, 168, 0x4090A0, Drawn::DISC},
+                         {72, 41, 179, 146, 194, 0x408080, Drawn::TEXT}, {36, 304, 179, 356, 192, INK, Drawn::TEXT}, {90, 42, 205, 162, 220, 0x408080, Drawn::TEXT}, {96, 217, 205, 359, 220, INK, Drawn::TEXT}};
+    { // the choice of a diary, then a message over it
+        Drawns bottom = {{18, 0, 0, 320, 240, 0x7050F0, Drawn::SHADES, UNDER, 0xF0E8C0}, {6, 0, 0, 320, 240, 0, Drawn::STARS, PATTERN}, {24, 0, 0, 320, 24, 0xF0E080}, {0, 22, 4, 246, 20, 0x3020A0, Drawn::TEXT}};
+        add(bottom, help);
+        for (int i = 0; i < 3; i++) {
+            float y = 50.0f * float(i);
+            add(bottom, {{78, 14, 24 + y, 306, 74 + y, i ? LILAC : YELLOW}, {42, 21, 31 + y, 66, 42 + y, INK, Drawn::TEXT}, {6, 35, 46 + y, 55, 64 + y, INK}, {48, 136, 47 + y, 216, 60 + y, INK, Drawn::TEXT}, {36, 224, 32 + y, 283, 43 + y, INK, Drawn::TEXT}});
+        }
+        add(bottom, button(0, LILAC)), add(bottom, button(3, ORANGE));
+        cases.push_back({"diary", hud::SHEET, {page, bottom}, 5});
+        add(bottom, {{60, -40, 0, 360, 240, 0, Drawn::DARK, 0x63740802}, {864, 8, 12, 312, 228, 0xF8F0E0}, {1182, 22, 36, 299, 52, INK, Drawn::TEXT}, {0, 22, 70, 280, 86, INK, Drawn::TEXT}, {6, 291, 211, 311, 230, 0xD04040}});
+        cases.push_back({"diary_message", hud::SHEET, {page, bottom}, 1});
+    }
+    { // the Yo-kai Pad
+        Drawns top = above, bottom = below;
+        add(top, team());
+        for (int i = 0; i < 10; i++) {
+            float x = 26 + 68 * float(i / 2), y = i & 1 ? 106.0f : 34.0f;
+            add(bottom, {{i ? 6u : 30u, x - (i ? 0 : 4), y - (i ? 0 : 4), x + 64 + (i ? 0 : 4), y + 72, i ? 0xE0E0F0u : 0xA0A020u}, {0, x + 10, y + 8, x + 54, y + 48, i & 1 ? 0xC05050u : 0x8050C0u, Drawn::DISC}, {0, x + 4, y + 54, x + 60, y + 68, YELLOW, Drawn::TEXT}});
+        }
+        add(bottom, name(true));
+        add(bottom, {{42, 2, 18, 318, 34, 0, Drawn::STARS}, {0, 20, 25, 300, 27, WHITE}, {0, 2, 19, 14, 33, 0x404040}, {0, 306, 19, 318, 33, 0x404040}, {0, 152, 18, 168, 34, WHITE, Drawn::DISC}, {36, 295, 78, 318, 130, WHITE}});
+        add(bottom, help), add(bottom, button(3, ORANGE)), add(bottom, button(0, LILAC)), add(bottom, button(1, LILAC));
+        add(bottom, {{6, 162, 214, 238, 240, WHITE}, {18, 195, 228, 222, 238, INK, Drawn::TEXT}});
+        cases.push_back({"pad", hud::SHEET, {top, bottom}, 4});
+    }
+    { // the medals: the list, and the wheel
+        Drawns top = above, list = below, wheel = below;
+        add(top, stats());
+        for (int i = 0; i < 6; i++) {
+            float y = 62 + 25 * float(i);
+            add(list, {{30, 38, y, 290, y + 23, i ? 0xE8E0F0u : YELLOW}, {6, 44, y + 1, 64, y + 21, 0xE08040, Drawn::DISC}, {48, 68, y + 4, 150, y + 18, INK, Drawn::TEXT}, {30, 180, y + 4, 226, y + 18, BLUE, Drawn::TEXT}, {30, 234, y + 4, 284, y + 18, 0x8030A0, Drawn::TEXT}});
+        }
+        add(list, name(false)), add(list, {{30, 190, 28, 318, 44, BLUE}, {30, 158, 28, 186, 44, WHITE, Drawn::TEXT}, {18, 306, 62, 310, 206, YELLOW}}), add(list, button(0, LILAC)), add(list, button(2, LILAC)), add(list, button(3, ORANGE));
+        cases.push_back({"medals", hud::SHEET, {top, list}, 4});
+        add(wheel, {{150, 56, 10, 264, 218, 0x302840, Drawn::DISC}, {42, 127, 81, 193, 147, 0x9080C0, Drawn::DISC}});
+        constexpr float AT[6][2] = {{88, 64}, {138, 35}, {188, 64}, {88, 120}, {138, 149}, {188, 120}};
+        for (auto &m : AT) wheel.push_back({4, m[0], m[1], m[0] + 44, m[1] + 44, 0xF0D080, Drawn::DISC});
+        add(wheel, name(false));
+        for (int i = 0; i < 4; i++) add(wheel, button(i, i == 3 ? ORANGE : LILAC));
+        cases.push_back({"wheel", hud::SHEET, {top, wheel}, 5});
+    }
+    { // the inventory; whom a thing is for; a question over it
+        Drawns top = above, bottom = below;
+        add(top, {{24, 48, 16, 354, 42, 0xF0E0A0}, {54, 32, 63, 370, 226, 0xF8F0E0}, {6, 44, 76, 108, 140, 0xC08040, Drawn::DISC}, {48, 121, 78, 260, 93, INK, Drawn::TEXT}, {90, 121, 104, 350, 118, 0x606060, Drawn::TEXT}, {90, 50, 175, 340, 189, INK, Drawn::TEXT}});
+        add(bottom, {{108, 25, 64, 297, 193, 0xE8E0F8}});
+        for (int i = 0; i < 24; i++) bottom.push_back({6, 30 + 43 * float(i % 6), 68 + 42 * float(i / 6 % 3), 66 + 43 * float(i % 6), 104 + 42 * float(i / 6 % 3), 0xD0A060, Drawn::DISC});
+        add(bottom, name(false)), add(bottom, {{30, -292, 20, 372, 80, 0, Drawn::STARS}, {42, 29, 21, 291, 52, 0x9070D0}, {12, 2, 33, 318, 44, 0, Drawn::STARS}, {0, 2, 33, 14, 44, WHITE}, {0, 306, 33, 318, 44, WHITE}, {18, 24, 200, 296, 204, YELLOW}});
+        add(bottom, button(0, LILAC)), add(bottom, button(3, ORANGE));
+        cases.push_back({"inventory", hud::SHEET, {top, bottom}, 3});
+        Drawns whom = bottom; // its shade is one of the page's own pictures, and it has other buttons
+        add(whom, {{6, 0, 0, 320, 240, 0, Drawn::DARK}, {72, 6, 2, 314, 206, 0xF0E8D0}, {60, 20, 8, 200, 22, INK, Drawn::TEXT}});
+        for (int i = 0; i < 6; i++) add(whom, {{18, 22, 32 + 28 * float(i), 298, 60 + 28 * float(i), i ? LILAC : YELLOW}, {30, 30, 40 + 28 * float(i), 140, 54 + 28 * float(i), INK, Drawn::TEXT}});
+        add(whom, button(0, LILAC)), add(whom, button(3, ORANGE)), add(whom, button(2, LILAC));
+        cases.push_back({"inventory_whom", hud::SHEET, {top, whom}, 4});
+        add(bottom, {{6, 0, 0, 320, 240, 0, Drawn::DARK, 0x63740802}, {54, 6, 70, 314, 178, 0xF8F0E0}, {60, 30, 84, 290, 98, INK, Drawn::TEXT}, {30, 60, 130, 140, 162, YELLOW}, {30, 180, 130, 260, 162, LILAC}});
+        cases.push_back({"inventory_question", hud::SHEET, {top, bottom}, 1});
+    }
+    { // the settings: rows that go on under the band and the buttons
+        Drawns top = above, bottom = below;
+        add(top, {{36, 180, 94, 342, 208, 0xE0E0E8}});
+        for (int i = 0; i < 7; i++) add(bottom, {{18, 22, 24 + 30 * float(i), 298, 52 + 30 * float(i), i ? LILAC : YELLOW}, {48, 32, 31 + 30 * float(i), 132, 45 + 30 * float(i), INK, Drawn::TEXT}});
+        add(bottom, help), add(bottom, name(false)), add(bottom, button(0, LILAC)), add(bottom, button(3, ORANGE));
+        cases.push_back({"settings", hud::SHEET, {top, bottom}, 3});
+    }
+    { // the map of the trains: a list as large as a window, but under the bars; its own pattern
+        Drawns top = {{12, -16, 0, 416, 240, 0x40A0C0, Drawn::SHADES, BG, 0xF0F0C0}, {6, -16, 0, 416, 240, 0, Drawn::STARS, PATTERN}, {6, -254, -263, 546, 537, 0x80C080}, {126, -129, -20, 583, 309, 0xE04040, Drawn::TEXT}, {42, 0, 181, 400, 243, 0xF8F8F0}, {96, 142, 223, 258, 236, INK, Drawn::TEXT}};
+        Drawns bottom = {{18, 0, 0, 320, 240, 0x40A0C0, Drawn::SHADES, UNDER, 0xF0F0C0}, {6, 0, 0, 320, 240, 0, Drawn::STARS, PATTERN}, {216, 10, 20, 304, 240, 0xE0F0F0}, {0, 20, 30, 200, 44, INK, Drawn::TEXT}, {0, 20, 60, 200, 74, INK, Drawn::TEXT}, {18, 306, 26, 310, 170, YELLOW}};
+        add(bottom, help), add(bottom, {{24, 0, 0, 320, 24, 0xF0E080}}), add(bottom, button(0, LILAC)), add(bottom, button(3, ORANGE));
+        cases.push_back({"trains", hud::SHEET, {top, bottom}, 3});
+    }
+    static backend::Image *pictures[compose::SOURCES] = {nullptr, nullptr, marks::picture()};
+    static hud::Arrangement a;
+    std::vector<uint32_t> rows;
+    hud::Player player;
+    player.drift = 37;
+    int hazy = 0;
+    for (Case &c : cases) {
+        for (Drawns &screen : c.screens)
+            for (Drawn &d : screen) d.fog = hazy % 2; // the game leaves the street's fog on in some
+        hazy++;
+        const std::string what = std::string("menu ") + c.file;
+        auto good = [&](bool is, const char *why) { check(is, (what + ": " + why).c_str()); };
+        Shown shown;
+        shown.draw(hud::NONE, c.screens, 2);
+        good(shown.sight.menu == c.overlay && !shown.sight.layer, "seen while the bottom screen is shown whole");
+        shown.draw(c.overlay, c.screens, 1), good(!shown.sight.composed, "not ready at once");
+        shown.draw(c.overlay, c.screens, 4), good(shown.sight.composed && shown.sight.menu == c.overlay, "ready after a few pictures");
+        for (int k = 0; k < pica::gpu::KEPT; k++) pictures[compose::UNDER_TOP + k] = shown.kept[k] ? shown.kept[k]->image() : nullptr;
+        pictures[compose::CARDS] = shown.layers[0]->image(), pictures[compose::BOTTOM] = shown.layers[1]->image();
+        hud::arrange(c.overlay, shown.sight, player, &a);
+        int draws = compose_pc(a, pictures, &rows);
+        write_png(folder + "/menu_" + c.file + ".png", rows.data(), compose::WIDTH, compose::HEIGHT);
+        int pink = 0;
+        for (uint32_t p : rows) pink += (p & 0xFFFFFF) == 0xFF00FF || (p & 0xFFFFFF) == 0;
+        std::printf("menu %s: %d pieces in %d draws, %d places for a finger, %d of another picture\n", c.file, a.piece_count, draws, a.spot_count, pink);
+        good(!pink, "nothing left of another picture, and no holes");
+        good(draws <= 10 && a.piece_count < compose::PIECES, "few draws");
+        good(a.spot_count == c.spots, "its places for a finger");
+        // a finger ends where the game has drawn what is under it: the bottom screen's pieces and places go the same way
+        for (int i = 0; i < a.spot_count; i++) {
+            const compose::Box &p = a.spots[i].place, &t = a.spots[i].touches;
+            float x = p.x + p.w / 2, y = p.y + p.h / 2, tx = t.x + t.w / 2, ty = t.y + t.h / 2;
+            const compose::Piece *under = nullptr;
+            for (int k = 0; k < a.piece_count; k++) {
+                const compose::Piece &q = a.pieces[k];
+                if (q.source == compose::BOTTOM && x >= q.to.x && x < q.to.x + q.to.w && y >= q.to.y && y < q.to.y + q.to.h) under = &q;
+            }
+            good(under, "something under each of them");
+            if (!under) continue;
+            float gx = under->from.x + (x - under->to.x) * under->from.w / under->to.w, gy = under->from.y + (y - under->to.y) * under->from.h / under->to.h;
+            good(std::fabs(gx - tx) < 9 && std::fabs(gy - ty) < 6, "which is what it touches");
+            if (std::fabs(gx - tx) >= 9 || std::fabs(gy - ty) >= 6) std::printf("   %.0f,%.0f is over %.0f,%.0f but touches %.0f,%.0f\n", x, y, gx, gy, tx, ty);
+        }
+        // once it is there, no picture is lost
+        int content = 0;
+        for (int n = 0; n < 60; n++) {
+            shown.layers[1].reset(), shown.draw(c.overlay, c.screens, 1), content += shown.layers[1] != nullptr;
+        }
+        good(content == 60, "every picture of the bottom screen is shown");
+        Drawns other[2] = {c.screens[0], c.screens[1]};
+        other[0][0].texture = 99, shown.draw(c.overlay, other, 1);
+        if (c.overlay == hud::SHEET) good(!shown.sight.composed, "another page isn't shown on the ground of this one");
+        shown.draw(c.overlay, other, 5), good(shown.sight.composed, "but on its own");
+        if (c.overlay != hud::SHEET) continue;
+        { // the bars slide in: kept where they come to rest, not on their way
+            Drawns still[2] = {other[0], other[1]};
+            for (float y : {-20.0f, -12.0f, -6.0f, -2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}) {
+                Drawns moving[2] = {still[0], still[1]};
+                for (Drawn &d : moving[1])
+                    if (d.y0 < 5 && d.y1 < 25) d.y0 += y, d.y1 += y;
+                shown.draw(c.overlay, moving, 1);
+            }
+            good(shown.kept[compose::BARS - compose::UNDER_TOP]->p[size_t(23) * 320 + 300] != 0, "the bar above, once it has come to rest");
+        }
+        bool named = false; // on its own, over the bar
+        for (Drawn &d : other[1])
+            if (d.y0 == 0 && d.y1 == 22) d.color ^= 0xFF00, named = true; // another name in the bar
+        uint32_t before = shown.kept[compose::BARS - compose::UNDER_TOP]->p[size_t(10) * 320 + 12];
+        shown.draw(c.overlay, other, 8);
+        good(!named || shown.kept[compose::BARS - compose::UNDER_TOP]->p[size_t(10) * 320 + 12] != before, "another name comes at once");
+    }
+    tracker.show(hud::NONE);
+}
+
 int main(int argc, char **argv) {
     tracks();
     std::string folder = argc > 1 ? argv[1] : ".";
     if (!backend::init()) return std::puts("no Direct3D"), 1;
+    menus(folder);
     backend::Image *pictures[compose::SOURCES] = {street().image(), map(15).image(), marks::picture(), nullptr};
     hud::Sight sight;
     sight.map = sight.names = sight.area = true, sight.icons = 15, sight.title[0] = 56, sight.title[1] = 263;
@@ -372,6 +632,7 @@ int main(int argc, char **argv) {
         all.map = all.choosing = all.charging = all.aiming = all.lens_back = all.names = all.area = all.orders = true, all.icons = 15;
         const Flat flat = {1, 0x336EF0F7, 192, 0, 1, 95, 121};
         int before = taken;
+        all.header_right = all.band = all.spare = all.shade = true, all.slots = 15, all.leads = 2, all.window = {6, 6, 300, 200};
         for (int o = 0; o < hud::OVERLAYS; o++) {
             tracker.show(hud::Overlay(o));
             for (int k = 0; k < 2; k++) tracker.wants(k), tracker.draw(flat), tracker.done(k);
