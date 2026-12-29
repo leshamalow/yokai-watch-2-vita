@@ -791,6 +791,7 @@ void scene_frame_done(uint32_t height) {
         scene_published.top_draws = scene_building.top_draws;
         scene_published.top_3d_draws = scene_building.top_3d_draws;
         scene_building.top_draws = scene_building.top_3d_draws = 0;
+        scene_published.frames++;
     } else if (height == 320) {
         scene_published.bottom_draws = scene_building.bottom_draws;
         scene_published.bottom_textures = std::move(scene_building.bottom_textures);

@@ -30,6 +30,7 @@
 namespace perf_vita {
 std::atomic<int> vblanks{0}, frames[2];
 
+void join_game_core() { sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0); }
 void set_priority(int priority) { sceKernelChangeThreadPriority(sceKernelGetThreadId(), priority); }
 
 namespace {
@@ -58,6 +59,13 @@ int priority_for(const char *what) {
     return std::strstr(what, "tupleIJPFvvEEE") ? 128 : 159; // a plain void(): timer_loop, display_loop, audio_loop
 }
 
+// The game's threads run one at a time, and share what they work on: on one core, it stays in that core's
+// cache, and nothing else gets in their way. The others have the two that are left; the drawing helpers any
+int cores_for(const char *what) {
+    if (std::strstr(what, "4Pool") || std::strstr(what, "7Workers")) return SCE_KERNEL_CPU_MASK_USER_ALL;
+    return std::strstr(what, "N6kernel6ThreadE") ? SCE_KERNEL_CPU_MASK_USER_0 : SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2;
+}
+
 void *thread_start(void *p) {
     Start s = *static_cast<Start *>(p);
     delete static_cast<Start *>(p);
@@ -65,6 +73,7 @@ void *thread_start(void *p) {
     const char *what = s.arg ? typeid(*static_cast<State *>(s.arg)).name() : "main";
     SceUID id = sceKernelGetThreadId();
     set_priority(priority_for(what));
+    sceKernelChangeThreadCpuAffinityMask(id, cores_for(what));
     {
         std::lock_guard lk(threads_lock);
         threads.push_back({id, what, 0});
@@ -123,10 +132,10 @@ void report(uint64_t elapsed) {
         double(sceKernelGetProcessTimeWide()) / 1e6, vblanks.exchange(0) / s, frames[0].exchange(0) / s,
         frames[1].exchange(0) / s, int(heap.uordblks >> 20), int(free.size_user >> 20), cpu.c_str());
     static uint64_t frames_before = 0;
-    uint64_t frame = pica::scene_info().serial;
+    uint64_t frame = pica::scene_info().frames;
     auto ms = [s](std::atomic<int64_t> &ns) { return double(ns.exchange(0)) / 1e6 / s; };
     double commands = ms(pica::time_commands), vertices = ms(pica::time_vertices);
-    LOG("game: %.1f frames/s; ms a second: command lists %.0f, of which %lld vertices %.0f; software drawing %.0f, copies to the screens %.0f",
+    LOG("game: %.1f real frames/s (30 at most); ms a second: command lists %.0f, of which %lld vertices %.0f; software drawing %.0f, copies to the screens %.0f",
         double(frame - frames_before) / s, commands, (long long)(double(pica::vertex_count.exchange(0)) / s), vertices, ms(pica::time_raster),
         ms(pica::time_transfer));
     frames_before = frame;
@@ -140,6 +149,7 @@ void report(uint64_t elapsed) {
         "%d fills of %d done; ms a second: checking textures %.0f, converting them %.0f, copies %.0f, waiting for the GPU %.0f",
         g.gpu_draws, g.shapes, g.foggy, g.scenes, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
         double(g.copy_us) / 1000 / s, double(g.wait_us) / 1000 / s);
+    LOG("gpu: %d draws with earlier pictures' vertices, %d of them changed without notice", g.kept, g.stale_meshes);
     if (int n = backend::take_failures()) LOG("gpu: %d draws REFUSED by sceGxm", n);
     if (g.foggy) LOG("camera at %.0f %.0f %.0f", pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
     if (g.compared) LOG("verify: %.3f%% of %lld pixels differ, worst by %d", 100.0 * double(g.different) / double(g.compared), g.compared, g.worst);

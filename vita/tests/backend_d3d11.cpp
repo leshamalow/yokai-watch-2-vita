@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -387,6 +388,34 @@ void draw(Program *p, const Sampler s[SAMPLERS], const Uniforms &u, Shape *shape
     context->VSSetConstantBuffers(0, 1, &cb);
     context->DrawIndexed(in.count, 0, 0);
     vb->Release(), ib->Release(), cb->Release();
+}
+
+struct Mesh {
+    std::vector<uint8_t> streams[12];
+    std::vector<uint16_t> indices;
+    ShapeInput in{};
+};
+static std::vector<std::unique_ptr<Mesh>> meshes;
+static size_t mesh_bytes = 0;
+Mesh *mesh(const ShapeInput &in, const Shape *shape) {
+    static const size_t room = std::getenv("MESH_ROOM") ? size_t(std::atoi(std::getenv("MESH_ROOM"))) * 1024 : 12 * 1024 * 1024;
+    size_t bytes = in.count * 2;
+    for (uint32_t s : shape->strides) bytes += size_t(s) * in.vertices;
+    if (mesh_bytes + bytes > room) return nullptr;
+    mesh_bytes += bytes;
+    auto m = std::make_unique<Mesh>();
+    m->in = in;
+    for (size_t s = 0; s < shape->strides.size(); s++) {
+        m->streams[s].assign(in.streams[s], in.streams[s] + size_t(shape->strides[s]) * in.vertices);
+        m->in.streams[s] = m->streams[s].data();
+    }
+    m->indices.assign(in.indices, in.indices + in.count), m->in.indices = m->indices.data();
+    meshes.push_back(std::move(m));
+    return meshes.back().get();
+}
+void forget_meshes() { meshes.clear(), mesh_bytes = 0; }
+void draw(Program *p, const Sampler s[SAMPLERS], const Uniforms &u, Shape *shape, const ShapeUniforms &su, const Mesh *m, DepthTest test, Cull cull) {
+    draw(p, s, u, shape, su, m->in, test, cull);
 }
 
 void end() {

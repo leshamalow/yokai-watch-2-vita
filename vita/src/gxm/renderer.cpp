@@ -146,7 +146,25 @@ std::map<std::array<uint32_t, 4>, Cached> textures; // by address, width, height
 constexpr uint32_t PIECE = 64 * 1024;
 uint32_t rechecked = 0; // bytes read in this list for textures that nothing says have changed
 
+// Vertices and indices that stay the same are kept in the GPU's memory too: most of a street's are
+struct KeptMesh {
+    backend::Mesh *mesh = nullptr;
+    struct Range {
+        uint32_t address, bytes; // physical
+        const uint8_t *data;
+    } ranges[13];
+    uint32_t range_count = 0, hash = 0;
+    uint32_t used = 0, checked = 0;
+    uint32_t changes = 0; // how often it has: some are written anew for each picture
+    bool written = false;
+};
+using MeshKey = std::array<uint32_t, 28>;
+std::map<MeshKey, KeptMesh> kept_meshes;
+
 void texture_memory_written(uint32_t p, uint32_t size) {
+    for (auto &[key, m] : kept_meshes)
+        for (uint32_t i = 0; i < m.range_count && !m.written; i++)
+            if (p < m.ranges[i].address + m.ranges[i].bytes && m.ranges[i].address < p + size) m.written = true;
     for (auto &[key, c] : textures)
         if (p < key[0] + c.bytes && key[0] < p + size) c.written = true;
 }
@@ -784,6 +802,7 @@ static void change_detail() {
     LOG("gpu: the top screen at %u by %u", 400 * detail_now, 240 * detail_now);
 }
 
+static void tidy_meshes();
 void begin_list() {
     apply_writes();
     if (uint32_t(wanted_detail.load()) != detail_now) change_detail();
@@ -796,6 +815,7 @@ void begin_list() {
         mode = Mode::Verify;
     }
     list++, rechecked = 0;
+    tidy_meshes();
 }
 
 bool takes_draw() {
@@ -912,6 +932,7 @@ void leave_shapes() { no_shapes = true; }
 struct KnownShape {
     backend::Shape *shape = nullptr;
     uint8_t streams = 0, stream_of[12] = {}; // per attribute
+    uint32_t strides[12] = {};
     std::string source; // while it is being compiled
 };
 
@@ -961,7 +982,7 @@ static KnownShape *shape_for(const ShapeDraw &d, const uint8_t *streams[12]) {
         attributes[used++] = {uint8_t(i), uint8_t(s), uint8_t(offset), uint8_t(from.type), uint8_t(from.count)};
         layout[i] = uint16_t(s << 8 | offset);
     }
-    for (uint32_t s = 0; s < made.streams; s++) layout[12 + s] = uint16_t(strides[s]);
+    for (uint32_t s = 0; s < made.streams; s++) layout[12 + s] = uint16_t(strides[s]), made.strides[s] = strides[s];
     auto [it, fresh] = known.try_emplace({k, layout}, made);
     if (!fresh && it->second.source.empty()) return &it->second;
 
@@ -984,6 +1005,28 @@ static KnownShape *shape_for(const ShapeDraw &d, const uint8_t *streams[12]) {
     return &it->second;
 }
 
+static bool mesh_checked = false, meshes_full = false; // in this list; no more room
+static uint32_t meshes_dropped = 0, meshes_paused = 0; // the list they were last dropped in; none are kept before this one
+static uint32_t hash_of(const KeptMesh &m) {
+    uint32_t h = 0;
+    for (uint32_t i = 0; i < m.range_count; i++) h = h * 31 + hash_bytes(m.ranges[i].data, m.ranges[i].bytes);
+    return h;
+}
+// once in a list: those of the last scene are dropped with all the others when room runs out
+static void tidy_meshes() {
+    mesh_checked = false;
+    if (meshes_full) {
+        end_scene();
+        backend::forget_meshes();
+        for (auto &[key, m] : kept_meshes) m.mesh = nullptr;
+        meshes_full = false;
+        // full again already: this scene has more than there is room for, and copying it over and over is worse
+        if (meshes_paused < list && list - meshes_dropped < 240) meshes_paused = list + 1200;
+        meshes_dropped = list;
+    }
+    if (list % 256 == 0) std::erase_if(kept_meshes, [](const auto &m) { return list - m.second.used > 600; }); // their memory stays until then
+}
+
 bool draw_shape(const ShapeDraw &d) {
     if (no_shapes) return false;
     if (cur.skip) return true;
@@ -992,6 +1035,48 @@ bool draw_shape(const ShapeDraw &d) {
     if (!k || !k->shape || !k->streams) return false;
     backend::Program *program = program_for(cur.combiner, cur.output, k->shape);
     if (!program) return false;
+
+    static backend::ShapeUniforms u;
+    static_assert(sizeof u.c == sizeof vs.f);
+    auto set_uniforms = [&] {
+        std::memcpy(u.c, vs.f, sizeof u.c), std::memcpy(u.f, d.constant, sizeof u.f);
+        for (int i = 0; i < 3 && cur.combiner.fog() && u.c[7][1] != 0; i++) eye[i] = u.c[7][i]; // some programs leave it empty
+        u.view[0] = cur.ax, u.view[1] = cur.bx, u.view[2] = cur.ay, u.view[3] = cur.by;
+        u.range[0] = cur.depth_scale, u.range[1] = cur.depth_offset;
+        if (cur.test.compare == 1 && !cur.test.write && !cur.combiner.fog()) u.range[0] = 0, u.range[1] = 0.5f; // no depth here
+        u.bounds[0] = cur.left, u.bounds[1] = cur.right, u.bounds[2] = cur.bottom, u.bounds[3] = cur.top;
+    };
+    auto cull = cur.cull == 1 ? backend::Cull::KeepClockwise : cur.cull == 2 ? backend::Cull::KeepCounterclockwise : backend::Cull::None;
+
+    // the same vertices as in an earlier picture?
+    MeshKey key{};
+    size_t at = 0;
+    auto word = [&](uintptr_t x) { key[at++] = uint32_t(x ^ uint64_t(x) >> 32); };
+    word(uintptr_t(d.indices)), word(d.indices ? 0 : d.first), word(d.count), word((regs[PRIMITIVE_CONFIG] >> 8 & 3) | uint32_t(d.wide) << 2 | uint32_t(k->streams) << 3);
+    for (int s = 0; s < k->streams; s++) word(uintptr_t(streams[s])), word(k->strides[s]);
+    KeptMesh &kept = kept_meshes[key];
+    uint32_t used_before = kept.used;
+    kept.used = list;
+    if (kept.mesh && !kept.written) {
+        // trusted until something is written there, but looked at again now and then, as textures are
+        bool good = true;
+        if (list - kept.checked >= 300 && !mesh_checked) {
+            mesh_checked = true, kept.checked = list;
+            good = hash_of(kept) == kept.hash;
+            if (!good) report.stale_meshes++;
+        }
+        if (good) {
+            set_uniforms();
+            open_scene();
+            backend::draw(program, cur.samplers, cur.uniforms, k->shape, u, kept.mesh, cur.test, cull);
+            report.shapes++, report.kept++;
+            return true;
+        }
+        kept.written = true;
+    }
+    bool keep = false;
+    if (kept.written) kept.written = false, kept.mesh = nullptr, kept.range_count = 0, kept.changes++;
+    else keep = kept.range_count && used_before != list && kept.changes < 4 && list >= meshes_paused; // seen before, and unchanged since
 
     // which vertices, from the first to the last one used
     uint32_t first = d.first, last = d.first + d.count - 1;
@@ -1021,22 +1106,31 @@ bool draw_shape(const ShapeDraw &d) {
     }
     if (list_of.empty()) return true;
 
-    static backend::ShapeUniforms u;
-    static_assert(sizeof u.c == sizeof vs.f);
-    std::memcpy(u.c, vs.f, sizeof u.c), std::memcpy(u.f, d.constant, sizeof u.f);
-    for (int i = 0; i < 3 && cur.combiner.fog() && u.c[7][1] != 0; i++) eye[i] = u.c[7][i]; // some programs leave it empty
-    u.view[0] = cur.ax, u.view[1] = cur.bx, u.view[2] = cur.ay, u.view[3] = cur.by;
-    u.range[0] = cur.depth_scale, u.range[1] = cur.depth_offset;
-    if (cur.test.compare == 1 && !cur.test.write && !cur.combiner.fog()) u.range[0] = 0, u.range[1] = 0.5f; // no depth here
-    u.bounds[0] = cur.left, u.bounds[1] = cur.right, u.bounds[2] = cur.bottom, u.bounds[3] = cur.top;
+    set_uniforms();
     backend::ShapeInput in{};
     for (int s = 0; s < k->streams; s++) in.streams[s] = nullptr;
     for (uint32_t i = 0; i < std::min(d.attribute_count, 12u); i++)
         if (d.attributes[i].data) in.streams[k->stream_of[i]] = streams[k->stream_of[i]] + size_t(first) * d.attributes[i].stride;
     in.vertices = last - first + 1, in.indices = list_of.data(), in.count = uint32_t(list_of.size());
+    if (!kept.range_count) { // where to watch for changes
+        auto add = [&](const uint8_t *data, uint32_t bytes) {
+            uint32_t guest;
+            if (!mem::guest_address(data, &guest)) return false;
+            kept.ranges[kept.range_count++] = {physical(guest), bytes, data};
+            return true;
+        };
+        bool known = !d.indices || add(d.indices, d.count * (d.wide ? 2 : 1));
+        for (int s = 0; s < k->streams && known; s++) known = in.streams[s] && add(in.streams[s], in.vertices * std::max(k->strides[s], 1u));
+        if (!known) kept.range_count = 0;
+    }
     open_scene();
-    auto cull = cur.cull == 1 ? backend::Cull::KeepClockwise : cur.cull == 2 ? backend::Cull::KeepCounterclockwise : backend::Cull::None;
-    backend::draw(program, cur.samplers, cur.uniforms, k->shape, u, in, cur.test, cull);
+    if (keep) {
+        kept.mesh = backend::mesh(in, k->shape);
+        if (kept.mesh) kept.hash = hash_of(kept), kept.checked = list;
+        else meshes_full = true; // begin_list() makes room
+    }
+    if (kept.mesh) backend::draw(program, cur.samplers, cur.uniforms, k->shape, u, kept.mesh, cur.test, cull);
+    else backend::draw(program, cur.samplers, cur.uniforms, k->shape, u, in, cur.test, cull);
     report.shapes++;
     return true;
 }

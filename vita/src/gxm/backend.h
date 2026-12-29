@@ -104,6 +104,10 @@ struct ShapeInput {
     const uint16_t *indices; // of triangles, copied
     uint32_t count;
 };
+// the same, kept for later draws with this shape's streams
+struct Mesh;
+Mesh *mesh(const ShapeInput &input, const Shape *shape); // null: no room left, until
+void forget_meshes();                                    // all of them; between scenes
 enum class Cull : uint8_t { None, KeepClockwise, KeepCounterclockwise }; // as seen on the picture
 
 struct Program;
@@ -117,6 +121,8 @@ void draw(Program *program, const Sampler samplers[SAMPLERS], const Uniforms &un
           DepthTest test = {}, Cull cull = Cull::None);
 void draw(Program *program, const Sampler samplers[SAMPLERS], const Uniforms &uniforms, Shape *shape, const ShapeUniforms &shape_uniforms,
           const ShapeInput &input, DepthTest test, Cull cull);
+void draw(Program *program, const Sampler samplers[SAMPLERS], const Uniforms &uniforms, Shape *shape, const ShapeUniforms &shape_uniforms,
+          const Mesh *mesh, DepthTest test, Cull cull);
 void end();
 
 } // namespace backend

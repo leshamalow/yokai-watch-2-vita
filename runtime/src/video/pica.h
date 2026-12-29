@@ -21,7 +21,8 @@ extern std::atomic<int64_t> time_commands, time_raster, time_transfer, time_setu
 struct SceneInfo {
     int top_draws = 0, top_3d_draws = 0, bottom_draws = 0;
     std::vector<uint64_t> bottom_textures; // signatures
-    uint64_t serial = 0;
+    uint64_t serial = 0; // counts both screens' frames
+    uint64_t frames = 0; // the top screen's alone
 };
 SceneInfo scene_info();
 // records every draw of the next top-screen frame into a text file (F12 captures)

@@ -87,6 +87,7 @@ pica::gpu::Check checked_gpu() {
 }
 
 void *game_main(void *) {
+    perf_vita::join_game_core();
     std::string path = find_game();
     if (path.empty()) fatal("no dump for %s in ux0:data/clockwork/dump", clockwork_binary);
     open_dump(path);

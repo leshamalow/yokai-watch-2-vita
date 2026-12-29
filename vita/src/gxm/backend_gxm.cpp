@@ -456,13 +456,66 @@ void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms
     }
 }
 
-void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms, Shape *s, const ShapeUniforms &shape_uniforms, const ShapeInput &in,
-          DepthTest test, Cull cull) {
+struct Mesh {
+    const uint8_t *streams[12];
+    const uint16_t *indices;
+    uint32_t count;
+};
+constexpr uint32_t MESHES = 12 * 1024 * 1024;
+uint8_t *mesh_memory = nullptr;
+uint32_t meshes_at = 0;
+std::vector<std::unique_ptr<Mesh>> meshes;
+
+uint32_t bytes_of(const ShapeInput &in, const Shape *s) {
     uint32_t bytes = (in.count * 2 + 15) & ~15u;
     for (int i = 0; i < s->streams; i++) bytes += (in.vertices * uint32_t((s->strides[i] + 3) & ~3) + 15) & ~15u;
+    return bytes;
+}
+// copies the streams and the indices to `to`, which has room for bytes_of()
+Mesh lay_out(const ShapeInput &in, const Shape *s, uint8_t *to) {
+    Mesh m{};
+    for (int i = 0; i < s->streams; i++) {
+        uint32_t stride = s->strides[i], padded = (stride + 3) & ~3u;
+        if (stride == padded) std::memcpy(to, in.streams[i], size_t(in.vertices) * stride);
+        else
+            for (uint32_t v = 0; v < in.vertices; v++) std::memcpy(to + v * padded, in.streams[i] + v * stride, stride);
+        m.streams[i] = to;
+        to += (in.vertices * padded + 15) & ~15u;
+    }
+    std::memcpy(to, in.indices, in.count * 2);
+    m.indices = reinterpret_cast<const uint16_t *>(to), m.count = in.count;
+    return m;
+}
+
+Mesh *mesh(const ShapeInput &in, const Shape *s) {
+    std::lock_guard lk(gpu_lock);
+    if (!mesh_memory && !(mesh_memory = static_cast<uint8_t *>(gxm::alloc(gxm::Memory::Main, MESHES)))) return nullptr;
+    uint32_t bytes = bytes_of(in, s);
+    if (meshes_at + bytes > MESHES) return nullptr;
+    meshes.push_back(std::make_unique<Mesh>(lay_out(in, s, mesh_memory + meshes_at)));
+    meshes_at += bytes;
+    return meshes.back().get();
+}
+
+void forget_meshes() {
+    std::lock_guard lk(gpu_lock);
+    wait_for(scene - 1);
+    meshes.clear(), meshes_at = 0;
+}
+
+void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms, Shape *s, const ShapeUniforms &shape_uniforms, const ShapeInput &in,
+          DepthTest test, Cull cull) {
+    uint32_t bytes = bytes_of(in, s);
     if (bytes > RING) return;
     if (((ring_at + 15) & ~15u) + bytes > RING) restart();
     ring_at = (ring_at + 15) & ~15u;
+    Mesh m = lay_out(in, s, ring + ring_at);
+    ring_at += bytes;
+    draw(p, samplers, uniforms, s, shape_uniforms, &m, test, cull);
+}
+
+void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms, Shape *s, const ShapeUniforms &shape_uniforms, const Mesh *m,
+          DepthTest test, Cull cull) {
     set_depth_test(test), set_cull(cull);
     SceGxmContext *c = gxm::context();
     sceGxmSetVertexProgram(c, s->program);
@@ -472,18 +525,8 @@ void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms
         if (sceGxmReserveVertexDefaultUniformBuffer(c, &buffer) < 0) return void(failures++);
         for (auto &i : s->inputs) sceGxmSetUniformDataF(buffer, i.parameter, 0, i.floats, reinterpret_cast<const float *>(&shape_uniforms) + i.offset);
     }
-    for (int i = 0; i < s->streams; i++) {
-        uint32_t stride = s->strides[i], padded = (stride + 3) & ~3u;
-        uint8_t *to = ring + ring_at;
-        if (stride == padded) std::memcpy(to, in.streams[i], size_t(in.vertices) * stride);
-        else
-            for (uint32_t v = 0; v < in.vertices; v++) std::memcpy(to + v * padded, in.streams[i] + v * stride, stride);
-        sceGxmSetVertexStream(c, unsigned(i), to);
-        ring_at += (in.vertices * padded + 15) & ~15u;
-    }
-    std::memcpy(ring + ring_at, in.indices, in.count * 2);
-    if (sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, ring + ring_at, in.count) < 0) failures++;
-    ring_at += (in.count * 2 + 15) & ~15u;
+    for (int i = 0; i < s->streams; i++) sceGxmSetVertexStream(c, unsigned(i), m->streams[i]);
+    if (sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, m->indices, m->count) < 0) failures++;
 }
 
 void end() {

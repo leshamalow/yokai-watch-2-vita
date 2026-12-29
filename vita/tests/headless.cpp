@@ -186,6 +186,7 @@ void report_cpu(double seconds, uint64_t frames) {
         g.gpu_draws, g.shapes, g.foggy, g.cpu_draws, why.c_str(), g.loads, g.readbacks, g.textures, double(g.hash_us) / 1000 / f, double(g.texture_us) / 1000 / f,
         double(g.copy_us) / 1000 / f, double(g.wait_us) / 1000 / f);
     LOG("  plain: %d%% of the top screen, %d%% at most; camera at %.0f %.0f %.0f", plain.load(), most_plain.exchange(0), pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
+    LOG("  vertices: %d of %d draws with those of earlier pictures, %d of them changed without notice", g.kept, g.shapes, g.stale_meshes);
     LOG("  textures read again: %.0f KB a frame, %d changed without notice; fills put off: %d, done: %d", double(g.checked_kb) / f, g.unannounced, g.fills, g.filled);
     if (gpu_mode == pica::gpu::Mode::Verify)
         LOG("  verify: %.3f%% of %lld target pixels differ, %.4f%% in patches, worst by %d; %.3f%% of %lld on the screens", 100.0 * double(g.different) / double(g.compared ? g.compared : 1),
@@ -499,6 +500,10 @@ int main(int argc, char **argv) {
             draws_at.erase(draws_at.begin());
         }
         if (now - last_report >= 5) {
+            static uint64_t frames_before = 0;
+            uint64_t frames = pica::scene_info().frames;
+            LOG("%.1f real frames a second", double(frames - frames_before) / (now - last_report));
+            frames_before = frames;
             LOG("at %.0f s: frame %llu, last one %.1f s ago, %d vblanks, pictures %08x (%d%% lit) %08x (%d%% lit), sound %s", now,
                 (unsigned long long)serial, now - last_drawn, perf_vita::vblanks.exchange(0), picture[0].load(), lit[0].load(),
                 picture[1].load(), lit[1].load(), audible.exchange(false) ? "yes" : "no");

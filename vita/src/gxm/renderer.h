@@ -45,6 +45,7 @@ void leave_shapes(); // the processor runs the vertex programs from now on
 struct Report { // since the last call
     int shapes = 0, foggy = 0; // of the GPU's draws, those whose vertices it did too; with fog
     int gpu_draws = 0, cpu_draws = 0, loads = 0, readbacks = 0, textures = 0, scenes = 0;
+    int kept = 0, stale_meshes = 0; // draws from vertices the GPU had already; of them, found changed without having been flushed
     int checked_kb = 0, unannounced = 0; // textures read again; found changed without having been flushed
     int fills = 0, filled = 0;           // put off; done in the end
     long long hash_us = 0, texture_us = 0, copy_us = 0, wait_us = 0;

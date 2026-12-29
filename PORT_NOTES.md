@@ -61,7 +61,7 @@ test, trop petit, laissait croire à 2,8.
 
 ## 3. Modifications du code d'origine
 
-Dix fichiers seulement. Sans `RECOMP_PAGED_MEMORY` ni `__vita__`, le comportement PC est
+Le code partagé change peu. Sans `RECOMP_PAGED_MEMORY` ni `__vita__`, le comportement PC est
 identique, sauf la file d'interruptions de `gsp.cpp`, la durée des lectures dans `fs.cpp` et la lumière au bord des silhouettes
 dans le rendu logiciel (`raster.cpp`).
 
@@ -72,6 +72,10 @@ dans le rendu logiciel (`raster.cpp`).
 | `runtime/src/dump.cpp` | `std::ifstream` remplacé par `HostFile` | Idem |
 | `runtime/src/video/pica.cpp` | Si `CLOCKWORK_SHARED_DRAWS`, propose chaque dessin à la puce avant de calculer ses sommets | Rendu GXM |
 | `runtime/src/video/raster.cpp` | Si `CLOCKWORK_SHARED_DRAWS`, chaque dessin va à la puce, au processeur, ou aux deux pour comparer | Rendu GXM progressif |
+| `runtime/src/kernel/kernel.cpp` | **Sur PC aussi**, les dernières fonctions appelées par adresse sont retenues | Voir « Vitesse dans la rue » |
+| `runtime/src/audio/dsp_hle.cpp` | **Sur PC aussi**, mixage plus rapide, identique au bit près | Idem |
+| `runtime/src/video/pica.h` | `SceneInfo::frames` : images de l'écran du haut seulement | Mesure juste de la vitesse |
+| `tools/recomp/src/emit.rs` | Un accès proche d'un registre passe par `rd32_by(base, adresse)`, etc. ; sans effet sur PC 64 bits | Idem |
 | `runtime/src/video/internal.h`, `raster.cpp` | **Sur PC aussi**, les trois quaternions d'un triangle prennent le même signe avant d'être mélangés, comme sur la 3DS | Voir « Artefacts » |
 | `runtime/src/hle/fs.cpp` | **Sur PC aussi**, une lecture du RomFS laisse tourner les autres fils du jeu et dure autant que sur la console | Voir « Décor manquant » |
 | `runtime/src/hle/gsp.cpp` | Sur Vita, écrans reconvertis seulement après un changement ; **sur PC aussi**, les VBlanks non lus ne remplissent plus la file d'interruptions | Voir « Vitesse » et « Plantages » |
@@ -265,6 +269,33 @@ la rue de la maison, décor complet (journal du 28 décembre, 23 h 19).
 Outils ajoutés à `headless.exe` : `roam=<s>` marche seul (`goal=<x>,<z>` : étapes, `seed=<n>`), `slowfog=<n>`, et la part de
 l'écran sans détail (`plain`). La position de la caméra est aussi dans le journal de la console.
 
+
+### Vitesse dans la rue
+
+**Les « frames/s » des journaux d'avant le 29 décembre comptent les deux écrans : la vraie vitesse est la moitié.** Le jeu est limité à
+30 images par seconde. Dans la rue, « 30 » voulait dire 15. Le journal dit maintenant `real frames/s (30 at most)`.
+
+À 15 images par seconde, une image demandait environ 48 ms de calcul, les fils du jeu passant l'un après l'autre : 8 ms à recopier
+des sommets, 6 pour le reste du dessin, 34 dans le code du jeu. Il faut moins de 33 ms pour 30 images. Ce qui a été fait :
+
+- **Sommets gardés** (`kept_meshes`, `backend::mesh`) : ceux qui ne changent pas restent dans la mémoire de la puce, sous la même
+  surveillance que les textures. Sur PC, 96 à 100 % des dessins de la rue s'en servent, aucun changement manqué.
+- **Accès mémoire** : chaque accès du jeu cherchait son bloc de mémoire dans une table. Il se cherche maintenant une fois par registre
+  de base (`RECOMP_HOST_BY`, `RECOMP_PAGE_FIXED`) : 10 % d'instructions en moins en moyenne, 30 % dans la fonction la plus chaude, et
+  un code 12 % plus petit. La pile et la mémoire partagée, voisines, ne font plus qu'un bloc, et tous les blocs sont réservés avant le
+  jeu. **Il faut régénérer le C** (`recomp emit`) et le recompiler.
+- **Appels par adresse** : 5 000 par image dans la rue, 16 millions au démarrage, chacun avec une recherche parmi 32 553 fonctions.
+  Les 8 192 dernières trouvées sont retenues (99,6 % des cas).
+- **Mixage du son** : il se fait verrou du noyau tenu, 27 % d'un cœur, et le jeu l'attend à chaque appel système. Il ne redécode plus
+  toute la musique restante à chaque tranche, et saute les sorties muettes (`vita/tests/dsp_test.cpp` : 12 000 tranches identiques).
+- **Fonctions rangées** : environ 3 600 des 32 553 fonctions servent en jeu ; `vita/tools/function_order.py` les met côte à côte
+  (`-DFUNCTION_ORDER=...`).
+- **Cœurs** : les fils du jeu restent sur le premier, le son, l'écran et la compilation ont les deux autres.
+
+**Essayé et abandonné** : mixer hors du verrou, comme la vraie puce du son. Le jeu lit l'état des voix pendant qu'il est écrit, ajoute
+deux fois le même tampon à sa liste, et tourne sans fin (blocage en moins d'une minute, à chaque essai).
+
+Sur PC, la rue est passée à 29,5 vraies images par seconde. **Sur console : pas encore mesuré.**
 
 ### Affichage sur un seul écran
 
