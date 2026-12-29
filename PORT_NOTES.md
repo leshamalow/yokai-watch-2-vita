@@ -79,7 +79,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `tools/recomp/src/emit.rs` | Un accès proche d'un registre passe par `rd32_by(base, adresse)`, etc. ; sans effet sur PC 64 bits. **Sur PC aussi**, drapeaux suivis d'une fonction à l'autre | Idem |
 | `runtime/src/video/internal.h`, `raster.cpp` | **Sur PC aussi**, les trois quaternions d'un triangle prennent le même signe avant d'être mélangés, comme sur la 3DS | Voir « Artefacts » |
 | `runtime/src/hle/fs.cpp` | **Sur PC aussi**, une lecture du RomFS laisse tourner les autres fils du jeu et dure autant que sur la console | Voir « Décor manquant » |
-| `runtime/src/hle/gsp.cpp` | Sur Vita, écrans reconvertis seulement après un changement ; **sur PC aussi**, les VBlanks non lus ne remplissent plus la file d'interruptions | Voir « Vitesse » et « Plantages » |
+| `runtime/src/hle/gsp.cpp` | Sur Vita, dessin par un fil à part, et écrans reconvertis seulement après un changement ; **sur PC aussi**, les VBlanks non lus ne remplissent plus la file d'interruptions | Voir « Vitesse » et « Plantages » |
 | `runtime/src/log.h`, `runtime/src/log.cpp` | Sur Vita, `LOG` appelle `log_line` ; les messages d'erreur passent par `LOG` | stdio sans verrou, voir « Plantages » |
 
 ## 4. Couche Vita (`vita/src`)
@@ -287,8 +287,8 @@ des sommets, 6 pour le reste du dessin, 34 dans le code du jeu. Il faut moins de
 - **Drapeaux du processeur** (n, z, c, v) : le C traduit les écrivait en mémoire à chaque sortie de fonction, au cas où l'appelant
   les lirait. L'analyse porte maintenant sur tout le programme (`Crossings` dans `emit.rs`) : 1 187 fonctions sur 32 553 en
   rendent peut-être, presque toutes écrites à la main en assembleur ; ailleurs ce sont des variables locales. Les comparaisons
-  signées et flottantes ont aussi une forme plus courte. Mesuré sur un des 96 fichiers : 17 % d'instructions en moins dans les
-  fonctions les plus appelées, 6 % dans l'ensemble. `vita/tests/demo/work.h` compare 20 000 séries de conditions (limites, NaN,
+  signées et flottantes ont aussi une forme plus courte. Code du jeu : 21,4 Mo avant, 17,1 après ; 957 fonctions les plus appelées :
+  0,90 Mo avant, 0,67 après (1,03 le 28 décembre). `vita/tests/demo/work.h` compare 20 000 séries de conditions (limites, NaN,
   64 bits) au calcul natif.
 - **Appels par adresse** : 5 000 par image dans la rue, 16 millions au démarrage, chacun avec une recherche parmi 32 553 fonctions.
   Les 8 192 dernières trouvées sont retenues (99,6 % des cas).
