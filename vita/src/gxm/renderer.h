@@ -29,6 +29,8 @@ extern void (*show_picture)(int screen, backend::Image *image);
 extern void (*new_program)(const std::string &cg, bool vertex);
 // Each draw whose vertices the GPU does: its target's width, whether it has a stencil test, and its constants (headless.cpp)
 extern void (*new_draw)(uint32_t width, bool stencil, const float (*constants)[4]);
+// each triangle whose vertices the processor does, as three times 24 numbers (video/internal.h)
+extern void (*new_triangle)(uint32_t width, uint32_t height, const float *a, const float *b, const float *c);
 
 // draws at random with both renderers, in the game's video memory (before the game starts), and
 // compares. False where they disagree more than rounding explains
@@ -44,7 +46,7 @@ void set_detail(int times);
 int detail();
 void leave_3d(); // draws with lighting, depth or fog go to the software rasterizer from now on
 void leave_stencil(); // the same for draws with a stencil test
-void leave_shapes(); // the processor runs the vertex programs from now on
+void leave_shapes(bool leave = true); // the processor runs the vertex programs from now on
 
 struct Report { // since the last call
     int shapes = 0, foggy = 0, stencils = 0; // of the GPU's draws, those whose vertices it did too; with fog; with a stencil test

@@ -1,11 +1,12 @@
 // Replaces runtime/src/frontend: screen, input and sound through the Vita's own libraries.
 //
-// One of the two screens at a time, chosen by layout.h for what the game is showing. SELECT shows the other.
+// The top screen with signs of the bottom one over it (hud.h), or the bottom one, as layout.h has it. SELECT shows the other.
 #include "frontend_vita.h"
 
 #include "frontend/frontend.h"
 #include "frontend/settings.h"
 #include "game_code.h"
+#include "gxm/marks.h"
 #include "gxm/renderer.h"
 #include "gxm/screen.h"
 #include "layout.h"
@@ -41,15 +42,22 @@ constexpr int WIDTH = 960, HEIGHT = 544;
 constexpr uint32_t FB_BYTES = 2 * 1024 * 1024; // 960x544x4 rounded up to 256 KiB, as CDRAM blocks need
 
 layout::Director director;
+hud::Tracker tracker; // sees what the game draws
 std::mutex director_lock;
 double seconds() { return double(sceKernelGetProcessTimeWide()) / 1e6; }
 
 // the screen to show now, after what the game has drawn
-layout::View arrange() {
+layout::View arrange(const hud::Sight *sight) {
     pica::SceneInfo scene = pica::scene_info();
     std::lock_guard lk(director_lock);
-    if (director.follow(scene, seconds())) LOG("layout: %s scene, %s screen", layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[director.shown()]);
-    return director.view();
+    static layout::View before;
+    if (sight) director.see(*sight, seconds());
+    bool other = director.follow(scene, seconds());
+    layout::View v = director.view();
+    if (other || v.screen != before.screen || v.overlay != before.overlay)
+        LOG("layout: %s scene, %s screen, signs: %s", layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay]);
+    tracker.show(v.overlay);
+    return before = v;
 }
 
 uint32_t *buffers[2];
@@ -64,6 +72,7 @@ struct Frame {
     uint32_t count = 0;              // of its pictures, whoever has drawn them
 };
 Frame pending[2];
+backend::Image *pending_cards = nullptr; // parts of the top screen, on their own (hud.cpp)
 bool fresh = false;
 bool gpu_screen = false;          // the GPU fills the screen: display_loop_gpu
 std::atomic<bool> stopped{false}; // status_screen has the screen
@@ -111,7 +120,7 @@ void display_loop() {
             fresh = false;
             for (int s = 0; s < 2; s++) shown[s] = pending[s];
         }
-        layout::View v = arrange();
+        layout::View v = arrange(nullptr);
         if (drawn[back] != v.screen) std::memset(buffers[back], 0, FB_BYTES), drawn[back] = v.screen;
         draw(shown[v.screen], v.place, buffers[back]);
         show(back);
@@ -123,9 +132,11 @@ void display_loop() {
 // from the GPU renderer: a picture that stays valid for its next two
 void show_gpu_picture(int screen, backend::Image *image) {
     perf_vita::frames[screen]++;
+    bool cards = screen == 0 && pica::gpu::is_layer(image);
     {
         std::lock_guard lk(frame_lock);
-        pending[screen].image = image, pending[screen].count++;
+        if (screen == 0 && cards) pending_cards = image, pending[0].count++;
+        else pending[screen].image = image, pending[screen].count++;
         fresh = true;
     }
     frame_ready.notify_one();
@@ -134,30 +145,40 @@ void show_gpu_picture(int screen, backend::Image *image) {
 void display_loop_gpu() {
     perf_vita::set_priority(128);
     constexpr int TURNS = 4; // the GPU may still be reading the last ones
-    static backend::Image *pictures[2][TURNS];
+    static backend::Image *pictures[2][TURNS], *sources[compose::SOURCES];
     int turn[2] = {0, 0};
     uint32_t copied[2] = {0, 0};
     static Frame shown[2];
-    int last_screen = -1; // what the console shows already
-    uint32_t last_count = 0;
+    static hud::Arrangement arrangement;
+    sources[compose::MARKS] = marks::picture();
+    uint32_t shown_count[2] = {0, 0}; // what the console shows already
+    layout::View shown_view;
+    double last = 0;
     for (;;) {
         {
             std::unique_lock lk(frame_lock);
             frame_ready.wait(lk, [] { return fresh; });
             fresh = false;
+            sources[compose::CARDS] = pending_cards;
             for (int s = 0; s < 2; s++) {
                 shown[s].image = pending[s].image, shown[s].count = pending[s].count;
                 if (!pending[s].image && pending[s].serial != shown[s].serial) shown[s] = pending[s];
             }
         }
         if (stopped) return;
-        layout::View v = arrange();
-        int s = v.screen;
-        Frame &f = shown[s];
-        backend::Image *image = f.image;
-        if (!image && !f.w) continue;
-        if (!image) { // drawn by the processor
-            if (copied[s] != f.serial) {
+        hud::Sight sight = tracker.sight();
+        layout::View v = arrange(&sight);
+        double now = seconds();
+        bool same = v.screen == shown_view.screen && v.overlay == shown_view.overlay, news[2] = {shown[0].count != shown_count[0], shown[1].count != shown_count[1]};
+        // the bottom screen's signs go with the next picture of the top one, which is on its way: both come thirty times a second
+        if (same && !news[v.screen] && !(v.overlay && news[1] && now - last > 0.03)) continue;
+        // drawn as signs without their background, it isn't the whole bottom screen: one more picture
+        if (v.screen == layout::BOTTOM && sight.layer && now - last < 0.2) continue;
+        for (int s = 0; s < 2; s++) {
+            Frame &f = shown[s];
+            sources[s] = f.image;
+            if (f.image || !f.w || (s != v.screen && !v.overlay)) continue;
+            if (copied[s] != f.serial) { // drawn by the processor
                 turn[s] = (turn[s] + 1) % TURNS;
                 backend::Image *&p = pictures[s][turn[s]];
                 if (!p) p = backend::create(backend::Kind::Target, f.w, f.h);
@@ -167,12 +188,16 @@ void display_loop_gpu() {
                 for (int y = 0; y < f.h; y++) std::memcpy(to + y * stride, f.pixels.data() + y * f.w, size_t(f.w) * 4);
                 copied[s] = f.serial;
             }
-            image = pictures[s][turn[s]];
+            sources[s] = pictures[s][turn[s]];
         }
-        if (s == last_screen && f.count == last_count) continue; // only the other screen has changed
-        last_screen = s, last_count = f.count;
-        screen::Picture out = {image, v.place.x, v.place.y, v.place.w, v.place.h};
-        screen::show(&out, 1); // waits for the screen when it is ahead
+        if (!sources[v.screen]) continue;
+        if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, &arrangement);
+        else {
+            arrangement.piece_count = 1, arrangement.pieces[0] = {};
+            arrangement.pieces[0].source = compose::BOTTOM, arrangement.pieces[0].from = {0, 0, 320, 240}, arrangement.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
+        }
+        shown_view = v, last = now, shown_count[0] = shown[0].count, shown_count[1] = shown[1].count;
+        screen::show(arrangement.pieces, arrangement.piece_count, sources); // waits for the screen when it is ahead
     }
 }
 
@@ -270,18 +295,13 @@ Input input() {
     sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
     layout::Finger finger;
     if (touch.reportNum > 0) finger = {true, touch.report[0].x / 2.0f, touch.report[0].y / 2.0f}; // the panel reports 1920x1088
-    // only what acts on the screen that is shown
+    // only what acts on what is shown
     std::lock_guard lk(director_lock);
-    layout::Screen before = director.shown();
-    in.buttons = director.buttons(in.buttons);
-    if (director.shown() != before) { // at once, without waiting for the game's next picture
-        LOG("layout: SELECT, %s screen", layout::SCREEN_NAMES[director.shown()]);
+    if (director.act(&in, finger)) { // at once, without waiting for the game's next picture
+        LOG("layout: SELECT or a finger, %s screen", layout::SCREEN_NAMES[director.shown()]);
         std::lock_guard frame(frame_lock);
         fresh = true, frame_ready.notify_one();
     }
-    if (!director.stick()) in.circle_x = in.circle_y = 0;
-    layout::Touch t = director.touch(finger);
-    in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
     static Presses presses;
     presses.keep(in, pica::scene_info().frames, seconds());
     return in;
@@ -364,6 +384,7 @@ void init() {
         LOG("gpu: %s", gpu_screen ? "ready" : "not available, the processor draws");
     }
     pica::gpu::show_picture = show_gpu_picture;
+    if (gpu_screen) pica::gpu::observer = &tracker;
     std::thread(gpu_screen ? display_loop_gpu : display_loop).detach();
     std::thread(audio_loop).detach();
 }

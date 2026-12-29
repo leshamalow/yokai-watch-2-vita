@@ -557,52 +557,42 @@ void end() {
 // ---- the console's screen ----
 
 namespace screen {
-void show(const Picture *pictures, int count) {
+void show(const compose::Piece *pieces, int count, backend::Image *const pictures[compose::SOURCES]) {
     using namespace backend;
-    // Enlarged, a pixel stays one, and only its edge is mixed with the next: k0 has the picture's size and how
-    // many times it is enlarged (1 or less: plain filtering)
-    static Program *copy = program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0 : TEXUNIT0, uniform float4 k0) : COLOR {\n"
-                                   "    float2 at = at0.xy * k0.xy - 0.5f, whole = floor(at);\n"
-                                   "    at = (whole + saturate((at - whole - 0.5f) * k0.zw + 0.5f) + 0.5f) / k0.xy;\n"
-                                   "    return float4(tex2D(tex0, at).rgb * color.rgb, color.a);\n}\n", {true, 0x76760000});
-    if (!copy) // should the compiler not like that one
-        copy = program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0 : TEXUNIT0) : COLOR {\n"
-                       "    return float4(tex2D(tex0, at0.xy).rgb * color.rgb, color.a);\n}\n", {true, 0x76760000});
-    static Program *plain = program("float4 main(float4 color : TEXCOORD0) : COLOR { return color; }\n", {true, 0x76760000});
-    constexpr int SLOTS = 8, EACH = 6 * 5; // no waiting for the GPU here: some frames' vertices are in use
+    static Program *whole = compose::program(), *program = whole ? whole : compose::simple_program();
+    if (!whole) count = std::min(count, 1);
+    static Program *plain = backend::program("float4 main(float4 color : TEXCOORD0) : COLOR { return color; }\n", {});
+    constexpr int SLOTS = 6, EACH = compose::VERTICES + 6; // no waiting for the GPU here: some pictures' vertices are in use
     static auto *vertices = static_cast<Vertex *>(gxm::alloc(gxm::Memory::Main, SLOTS * EACH * sizeof(Vertex)));
     static int slot = 0;
-    if (!copy || !plain || !vertices) return;
+    static compose::Batch batches[compose::PIECES];
+    if (!program || !plain || !vertices) return;
     {
         std::lock_guard lk(gpu_lock);
         if (!gxm::begin_frame()) return;
         set_up();
         Vertex *to = vertices + slot * EACH;
         slot = (slot + 1) % SLOTS;
+        static Vertex built[compose::VERTICES]; // the GPU's memory is slow to go back and forth in
+        int draws = compose::build(pieces, count, pictures, built, batches);
+        uint32_t used = draws ? batches[draws - 1].first + batches[draws - 1].count : 0;
+        std::memcpy(to, built, used * sizeof(Vertex));
         Uniforms u{};
-        auto quad = [&](Program *p, const Sampler *s, float x, float y, float w, float h, float light, float alpha) {
+        if (!count || pieces[0].to.w < compose::WIDTH || pieces[0].to.h < compose::HEIGHT) { // something shows beside it
             Vertex v[6] = {};
             for (int i = 0; i < 6; i++) {
                 int corner = "012213"[i] - '0';
-                bool right = corner & 1, bottom = corner & 2;
-                v[i].position[0] = 2 * (x + (right ? w : 0)) / gxm::WIDTH - 1, v[i].position[1] = 1 - 2 * (y + (bottom ? h : 0)) / gxm::HEIGHT;
-                v[i].position[2] = 0.5f, v[i].position[3] = 1;
-                v[i].tex0[0] = right, v[i].tex0[1] = bottom, v[i].tex0[2] = 1;
-                v[i].color[0] = v[i].color[1] = v[i].color[2] = light, v[i].color[3] = alpha;
+                v[i].position[0] = corner & 1 ? 1.0f : -1.0f, v[i].position[1] = corner & 2 ? 1.0f : -1.0f, v[i].position[2] = 0.5f, v[i].position[3] = 1, v[i].color[3] = 1;
             }
-            std::memcpy(to, v, sizeof v);
-            draw_now(p, s, u, to, 6);
-            to += 6;
-        };
-        quad(plain, nullptr, 0, 0, gxm::WIDTH, gxm::HEIGHT, 0, 1);
-        for (int i = 0; i < count && i < 2; i++) {
+            std::memcpy(to + compose::VERTICES, v, sizeof v);
+            draw_now(plain, nullptr, u, to + compose::VERTICES, 6);
+        }
+        for (int i = 0; i < draws; i++) {
+            Image *image = pictures[batches[i].source];
             Sampler s[SAMPLERS];
-            s[0] = {pictures[i].image, true, CLAMP, CLAMP};
-            const Picture &q = pictures[i];
-            if (q.framed) quad(plain, nullptr, q.x - 2, q.y - 2, q.width + 4, q.height + 4, 0, 0.7f * q.alpha);
-            float iw = float(width(q.image)), ih = float(height(q.image));
-            u.k[0][0] = iw, u.k[0][1] = ih, u.k[0][2] = std::max(q.width / iw, 1.0f), u.k[0][3] = std::max(q.height / ih, 1.0f);
-            quad(copy, s, q.x, q.y, q.width, q.height, q.light, q.alpha);
+            s[0] = {image, true, CLAMP, CLAMP};
+            compose::uniforms(image, &u);
+            draw_now(program, s, u, to + batches[i].first, batches[i].count);
         }
         gxm::end_frame_scene();
         scene++;

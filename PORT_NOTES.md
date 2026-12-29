@@ -12,9 +12,9 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Décors | Complets autour de la maison, confirmé sur console |
 | Vitesse dans la rue | **16 à 30 vraies images par seconde, le plus souvent au-dessus de 23** (console, 29 décembre au matin), contre 10 à 17 la veille |
 | Sauvegarde | Celle du jeu fini est en place et se charge, confirmé sur console |
-| Un seul écran | Un écran à la fois, en grand ; **SELECT** montre l'autre. Vérifié sur PC, **pas encore essayé sur console** (la version à deux images a été essayée et refusée par le joueur) |
-| Loupe Yo-kai | Se figeait sur console : 3,4 images par seconde. Corrigé et vérifié sur PC, **pas encore réessayé sur console** |
-| Combats | Rencontrés sur PC, sans plantage. **Jamais essayés sur console** |
+| Un seul écran | Image du haut sur toute la Vita, avec les signes utiles de l'écran du bas autour (exploration, combat, résultats) ; **SELECT** montre l'écran du bas entier. Vérifié sur PC, **pas encore essayé sur console** |
+| Loupe Yo-kai | **Confirmé sur console** (29 décembre, 11 h 30) : stencil conforme, 25 sur 25, Yo-kai attrapé. Le plus souvent 18 à 30 images par seconde, un creux à 8 |
+| Combats | **Confirmé sur console** : combat lancé par la loupe, gagné, retour dans la rue. 18 à 29 images par seconde |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Multijoueur | Non porté |
 
@@ -91,6 +91,8 @@ dans le rendu logiciel (`raster.cpp`).
 | `memory_paged.cpp` | `memory.cpp` | Blocs contigus et table `recomp_page` |
 | `frontend_vita.cpp` | `frontend/` | `sceDisplay`, `sceCtrl`, `sceTouch`, `sceAudioOut` (32 728 vers 48 000 Hz) |
 | `main_vita.cpp` | `main.cpp`, lanceur | Horloges, journal, choix du dump, auto-test sans jeu |
+| `hud.*`, `layout.*` | - | Signes de l'écran du bas autour de l'image, choix de l'écran, tri des entrées |
+| `gxm/observer.h`, `gxm/compose.*`, `gxm/marks.*` | - | Suivi des dessins plats, montage de l'image, signes des touches |
 | `presses.h` | - | Garde un appui bref jusqu'à ce que le jeu l'ait vu, quand il est lent |
 | `platform_vita.cpp` | `platform.cpp` | Données dans `ux0:data/clockwork` |
 | `game_code_vita.cpp` | `game_code.cpp` | Code du jeu lié dans l'eboot |
@@ -321,52 +323,87 @@ autre cœur. Désactivé d'origine sur PC.
 
 ### Affichage sur un seul écran
 
-**Un seul des deux écrans est affiché, en grand** : celui du haut en 907 x 544, celui du bas en 725 x 544. Aucune image n'est posée sur
-l'autre. (Les versions du 28 et du 29 décembre au matin montraient l'écran du bas en petit : refusé par le joueur, retiré.)
+L'image du haut remplit **toute la Vita** (960 x 544, soit 6 % plus large que sur 3DS). Les signes utiles de l'écran du bas sont repris un
+par un et posés autour, avec leur propre transparence. Le centre n'est jamais couvert. L'écran du bas entier ne sert plus qu'aux menus, aux
+messages, aux questions, aux ordres qui se jouent dessus (tracer, trancher, choisir un objet), et sur demande avec **SELECT**.
 
-**SELECT** montre l'autre écran, tout de suite. Sans rien toucher, l'écran suit ce que le jeu montre :
+| Le jeu montre | Affiché d'office |
+|---|---|
+| Exploration | Haut, avec la carte, le nom du lieu et les bulles |
+| Combat | Haut, avec les six Yo-kai et les quatre ordres. **Bas** pendant un ordre qui se joue dessus |
+| Target | Haut, où se trouve le viseur, avec les deux boutons du bas (Retour, épingle) |
+| Quelqu'un parle | Haut, seul : la bulle de texte occupe la place des signes, qui s'effacent |
+| Résultat du combat | Les deux réunis : les six cartes à gauche, expérience, argent et objets à droite |
+| Loupe, scène, film, dialogue | Haut |
+| Yo-kai Pad, message à fermer, question, menus du titre | **Bas** |
 
-| Le jeu montre | Écran affiché d'office | SELECT montre |
-|---|---|---|
-| Exploration | Haut | La carte et le radar |
-| Scène, film, dialogue | Haut | Le bas |
-| Loupe Yo-kai | Haut, où se déplace la loupe | La montre, au doigt |
-| **Message à fermer ou question** (loupe comprise) | **Bas**, puis retour en haut | Le haut |
-| Yo-kai Pad (menu) et ses pages | **Bas** | Le haut |
-| Combat | **Bas**, avec les ordres | Le combat |
-| Résultat du combat | Haut | Le bas |
-| Menus du titre | Bas | Le haut |
+**Ce qui vient de l'écran du haut** : le radar, le jour ou la nuit, la barre « Objectif » (elle apparaît quand on s'arrête), les noms, la vie
+et l'âme des trois Yo-kai de devant, le titre et le total des résultats. *Yo-kai Watch 2* les y dessine déjà. En combat, les trois barres
+sont seulement remontées de 38 pixels 3DS, pour laisser la place au bandeau.
 
-SELECT vaut pour la scène en cours. Au changement de scène, l'affichage d'office reprend. En combat, le choix tient jusqu'à la fin,
-même après une grande attaque.
+#### Touches et zones tactiles
 
-**Boutons, stick et doigt n'agissent que sur l'écran affiché** (`Director::buttons`, `stick`, `touch`) :
+Exploration :
 
-- Carte ouverte pendant l'exploration : le héros caché ne bouge pas, seuls les doigts comptent.
-- Menu ou question cachés : rien ne leur parvient. Combat vu en haut : seulement L, R (tourner la roue) et X (accélérer), dont l'effet
-  se voit en haut aussi.
-- Écran du haut affiché : toucher la Vita ne fait rien.
-- Un bouton déjà enfoncé quand SELECT ramène l'écran du jeu ne compte qu'une fois relâché puis réappuyé. Un doigt posé pendant la
-  bascule est oublié.
+| Signe | Place | Touche de la Vita | Au doigt |
+|---|---|---|---|
+| Radar / montre | sous le radar | Croix haut | comme sur la 3DS |
+| Loupe Yo-kai | sous le radar | Carré (Y) | comme sur la 3DS |
+| Yo-kai Pad | sous le radar | Triangle (X) | comme sur la 3DS |
+| Vélo | sous le radar, 2e ligne | Croix bas | comme sur la 3DS |
+| Tourner la caméra | coins de la mini-carte | L et R (ensemble : recentrer) | sur L ou R |
+| Carte entière | mini-carte, en bas à gauche | SELECT | sur la mini-carte |
 
-Pour commencer une scène sur l'autre écran, écrire par exemple `battle=top` dans `ux0:data/clockwork/layouts.txt` (scènes : `field`,
-`cutscene`, `lens`, `question`, `menu`, `backdrop`, `battle`, `result`, `dual`, `other`). Les anciennes valeurs sont ignorées.
+Combat :
 
-**Netteté.** L'image du haut, 400 x 240, est agrandie 2,27 fois : un pixel reste un pixel, seul son bord est mélangé au suivant (le
-même principe que le filtre « sharp » de Clockwork). `detail=2` dans `layouts.txt` la calcule en 800 x 480 : quatre fois plus de
-pixels, coût non mesuré sur console. Le raccourci SELECT + stick droit a disparu.
+| Signe | Place | Touche de la Vita | Au doigt |
+|---|---|---|---|
+| Soultimate (Âmultime), Target, Purify, Item | en bas à droite | Croix ou stick pour choisir, Rond (A) pour valider, Croix (B) pour revenir | sur le bouton |
+| Lancer le combat (« FIGHT! ») | à la place de Soultimate, avant le combat | Rond (A) | sur le bouton |
+| Tourner la roue | de part et d'autre de la réserve | L et R | sur L ou R |
+| Un Yo-kai, devant ou en réserve | médaillons | - | comme sur la roue |
+| Avance rapide | en haut à droite | Triangle (X) | sur le signe |
+| Viser un ennemi (Target) | image entière | Stick ou croix, puis Rond (A) ; Croix (B) pour revenir | sur l'image, ou sur les boutons |
+| Pause | en haut à droite | START | sur le signe |
+| La roue entière | - | SELECT | - |
 
-- `vita/src/layout.{h,cpp}` : scènes, choix de l'écran, tri des boutons et du tactile. Rien de propre à la Vita.
-- Cinq choses sont reconnues à leurs textures : le Yo-kai Pad, le cadre de la mini-carte, les questions, les messages et la montre de la
-  loupe. Le reste l'est au nombre de dessins : un combat en a 54 à 61 en bas, son résultat 4 à 10 avec peu de 3D en haut.
-- L'écran n'est redessiné que si l'image affichée a changé.
+Résultats : Rond (A), ou un doigt sur OK. Le jeu ne se sert pas de SELECT, et le stick droit ne fait rien.
 
-Vérifié sur PC avec `vita/tests/run_layout_test.bat`, puis dans le jeu avec la sauvegarde de la console (`headless.exe`, boutons et
-doigts compris) : carte par SELECT, héros immobile et A ignoré, menu ouvert tout seul en bas, menu caché sourd aux boutons, retour dans
-la rue ; loupe en haut, message ouvert tout seul en bas et fermé par A ou d'un doigt, retour immédiat à la loupe ; deux combats ouverts par la
-loupe et suivis deux minutes, bascules comprises. Les trois parties du jeu fini et celle du 28 décembre se chargent. Décors de deux
-d'entre elles comparés entre les deux rendus : aucune tache d'écart, aucun dessin laissé au processeur.
+**Ce qui manque par rapport au modèle demandé, parce que ce jeu ne l'a pas** : « Révolutions » et « Télémir de poche » n'existent pas sur
+l'écran du bas de *Yo-kai Watch 2*, et il n'y a pas de jauge verticale en combat. La roue ne donne pas la vie des Yo-kai en réserve : seule
+leur âme est montrée.
 
+**Ce que le jeu ne montre pas ne s'affiche pas** : au début du jeu, une seule bulle. Une bulle ou un ordre indisponible garde sa teinte
+sombre. L'ordre choisi a un halo clair, posé d'après le curseur du jeu.
+
+#### Comment c'est fait
+
+- `gxm/observer.h` : le rendu annonce chaque dessin plat (sa boîte, son angle) et accepte un petit changement : le sauter, le décaler,
+  effacer une zone, ou le dessiner « sur rien » en gardant sa transparence. Il ne sait rien du jeu.
+- `hud.{h,cpp}` : `Tracker` reconnaît les éléments, `arrange` donne la place de chacun et ce qu'un doigt y fait. Sur la 3DS, chaque icône
+  est un dessin séparé ; le cadre de la carte est effacé sous elles, puis elles sont reprises avec leur vraie transparence. Une bulle est
+  un dôme coupé par le bord de l'écran : le cercle est complété avec sa dernière ligne.
+- Résultats : une image sur deux ne contient que les cartes, l'autre que le fond. Les cartes peuvent ainsi être réduites sans leur décor.
+- `gxm/compose.*` : tous les morceaux d'une même image partent en un seul dessin, avec coins, liseré et force de chacun. **3 à 5 dessins
+  par image** pour tout le HUD, sans allocation. `gxm/marks.*` trace les signes des touches une fois, au démarrage.
+- `layout.{h,cpp}` choisit l'écran et trie boutons, stick et doigt. Un doigt garde ce sur quoi il s'est posé jusqu'à ce qu'il se lève.
+
+Dans `ux0:data/clockwork/layouts.txt` : `hud=off` pour revenir aux écrans entiers, `battle=bottom` pour garder la roue en combat,
+`detail=2` pour calculer l'image du haut en 800 x 480 (coût non mesuré).
+
+**Vérifié sur PC** (la console n'a pas encore essayé) :
+
+- `run_hud_test.bat` : places, tailles, zones tactiles séparées et dans l'écran, centre intact, sur de fausses images de couleurs unies
+  (`hud_*.png`). Il vérifie aussi que ce qui est reconnu ne dépend jamais de ce qui est affiché : un premier réglage faisait osciller
+  l'écran cinq fois par seconde en combat.
+- `run_layout_test.bat` : choix de l'écran et tri des entrées, avec et sans HUD.
+- Dans le vrai jeu, avec la sauvegarde de la console (`headless.exe ... <s>:compose`, qui monte l'image de la Vita et la mesure) : carte,
+  menu et loupe ouverts au doigt sur leurs bulles, une seule bulle au début du jeu, combat complet, Item et Soultimate ouverts en bas puis refermés,
+  Target en haut, résultats réunis, OK au doigt. Les cercles sont calés sur les vraies icônes, mesurées ligne par ligne, et les noms des ordres tombent au milieu
+  des leurs (mesuré en français).
+
+**Coût** : 438 sommets lus par image en exploration, 2 200 en combat, soit moins de 1 ms de processeur estimé par image sur la Vita
+(33 disponibles). Pas encore mesuré sur console.
 
 ### Flou d'écran au début des combats
 
@@ -440,14 +477,14 @@ sans effet pendant 30 secondes. À pleine vitesse, le premier appui ferme le mes
 
 - La puce fait le test de stencil : `StencilTest` (`backend.h`), `set_stencil` (`backend_gxm.cpp`), `prepare` (`renderer.cpp`). La
   profondeur était déjà gardée avec ses 8 bits de stencil. Un dessin qui n'écrit que la profondeur ou le stencil reste aussi sur la puce.
-- `presses.h` : sous 11 images par seconde, un appui bref (bouton ou doigt) est gardé jusqu'à ce que le jeu ait fait deux images, 0,7 s
+- `presses.h` (**absent de la version du 29 décembre à 11 h 22**, effacé par erreur du code de la Vita avec l'affichage, puis remis) : sous 11 images par seconde, un appui bref (bouton ou doigt) est gardé jusqu'à ce que le jeu ait fait deux images, 0,7 s
   au plus. Une autre scène lente ne pourra donc plus sembler figée de cette façon. À vitesse normale, rien ne change.
 
 **Garde-fou.** Au premier lancement de chaque version, 25 paires de dessins au stencil, tirées au hasard, sont comparées au rendu
 logiciel. Si la puce de la console ne donne pas le même résultat, le journal le dit (`but stencils wrong`) et ces dessins reviennent
 au processeur.
 
-**Vérifié sur PC** (la console n'a pas encore réessayé) :
+**Confirmé sur console** le 29 décembre à 11 h 30 : loupe, Yo-kai attrapé, combat, retour dans la rue. Vérifié avant sur PC :
 
 - Stencil au hasard, y compris après un effacement à une valeur donnée : 100 paires sur 100. Avec une erreur volontaire, le contrôle tombe
   à 5 et 20 sur 25 : il la voit bien.
@@ -581,8 +618,9 @@ distribuer.
 9. ~~Décor manquant~~ : fait, confirmé sur console.
 9 bis. ~~Éclats au bord des silhouettes~~, ~~démarrage~~ : faits.
 10. ~~Vitesse dans la rue~~ : mesurée, 16 à 30 images par seconde.
-11. ~~Loupe Yo-kai~~, ~~un écran à la fois~~ : faits, à essayer sur console.
-12. Mesure des combats sur console, et ce qui fige encore l'image pendant les chargements.
+11. ~~Loupe Yo-kai~~, ~~combats~~ : confirmés sur console.
+12. HUD autour de l'image : fait, à essayer sur console.
+13. Ce qui fige encore l'image pendant les chargements, et le creux à 8 images par seconde en entrant dans la loupe.
 
 ### Alternative : l'émulateur Azahar pour Vita
 

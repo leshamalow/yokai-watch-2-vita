@@ -1,8 +1,10 @@
 #pragma once
-// Two screens on one: only one of them is ever shown, as large as the console's screen allows, and the player's
-// buttons, stick and finger only do what can be seen there. Which one follows from what the game is showing;
-// SELECT, which these games don't use, shows the other at once. Nothing here is the Vita's own, so that
-// vita/tests can try it on a PC with the real game.
+// Two screens on one: the top one fills the console's, with what is useful of the bottom one around its edges
+// (hud.h), or the bottom one is shown whole, where it is what the player needs. Buttons, stick and finger only do
+// what can be seen. Which it is follows from what the game is showing; SELECT, which these games don't use, shows
+// the other at once. Nothing here is the Vita's own, so that vita/tests can try it on a PC with the real game.
+#include "frontend/frontend.h"
+#include "hud.h"
 #include "video/pica.h"
 
 #include <string>
@@ -31,9 +33,10 @@ struct Rect {
     float x = 0, y = 0, w = 0, h = 0;
     bool holds(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
 };
-struct View { // the one screen shown, and where
+struct View { // the one screen shown, where, and what goes over it
     Screen screen = TOP;
     Rect place;
+    hud::Overlay overlay = hud::NONE;
 };
 
 Scene classify(const pica::SceneInfo &s);
@@ -44,34 +47,41 @@ struct Finger {
     bool down = false;
     float x = 0, y = 0;
 };
-struct Touch { // the bottom screen's, as the game gets it: 320 by 240
-    bool down = false;
-    int x = 0, y = 0;
-};
 
 // Follows the game and the player. One thread at a time
 class Director {
 public:
     // what the game has drawn, at `now` seconds: to be called often. True: another kind of scene
     bool follow(const pica::SceneInfo &scene, double now);
-    // Of the buttons the player holds (frontend::Button), those the game gets. SELECT shows the other screen and
-    // is never the game's. Where the buttons would act on the screen that isn't shown, the game gets none, and
-    // one held down since then only counts once it is pressed again
-    uint32_t buttons(uint32_t held);
-    bool stick() const; // whether the game gets the stick too
-    // The bottom screen's touches, while it is shown and for as long as the finger stays down
-    Touch touch(Finger finger);
+    // and what of its two screens can go into one: often. Without it, whole screens only
+    void see(const hud::Sight &sight, double now);
+    // From what the player does to what the game gets: `in` holds the console's buttons and stick, and comes back with those of
+    // them that act on what is shown, and with the bottom screen's touches. SELECT shows the other screen and is never the game's.
+    // A button held down since before its screen was shown only counts once it is pressed again; a finger stays with what it was
+    // put on until it is lifted. True: another screen
+    bool act(frontend::Input *in, Finger finger);
 
     Scene scene() const { return scene_; }
-    Screen shown() const { return flipped_[scene_] ? Screen(!home_[scene_]) : home_[scene_]; }
-    View view() const { return view_of(shown()); }
-    // one line for each scene to start on another screen, "battle=top"; unknown ones are ignored
+    Screen shown() const { return chosen_[scene_] ? Screen(chosen_[scene_] - 1) : home(); }
+    hud::Overlay overlay() const;
+    View view() const;
+    // one line for each scene to start on another screen, "battle=bottom", or "hud=off"; unknown ones are ignored
     void choose(const std::string &lines);
 
 private:
-    uint32_t allowed() const;
+    Screen home() const;
+    bool all_act() const; // whether every button does something on what is shown
+    void flip();
     Screen home_[SCENES]; // what each scene starts with
-    bool flipped_[SCENES] = {};
+    uint8_t chosen_[SCENES] = {}; // by the player: a screen and 1, or 0
+    bool hud_ = true, seen_once_ = false;
+    hud::Sight sight_;
+    enum { TASK, ORDERS, AIMING } battle_ = TASK, battle_next_ = TASK; // what a battle's bottom screen has, for long enough: something else
+    bool results_ = false; // than its orders or an aim takes it whole. What it brought
+    double orders_since_ = 0, results_since_ = 0, talked_ = -1; // when there was a box of text last
+    bool talking_ = false;
+    hud::Arrangement places_;
+    hud::Spot spot_; // what the finger is on
     Scene scene_ = OTHER, candidate_ = OTHER;
     int seen_ = 0; // how often the candidate was
     double since_ = 0;

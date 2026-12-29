@@ -71,11 +71,14 @@ add_executable(eboot
     src/big_file.cpp
     src/frontend_vita.cpp
     src/game_code_vita.cpp
+    src/hud.cpp
     src/gxm/backend_gxm.cpp
     src/gxm/combiner.cpp
     src/gxm/compiler.cpp
+    src/gxm/compose.cpp
     src/gxm/device.cpp
     src/gxm/lights.cpp
+    src/gxm/marks.cpp
     src/gxm/renderer.cpp
     src/gxm/selfcheck.cpp
     src/gxm/shapes.cpp

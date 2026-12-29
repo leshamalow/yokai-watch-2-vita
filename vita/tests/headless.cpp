@@ -5,7 +5,7 @@
 // (compare: from second s on); check: random draws first.
 // <second>:w<degrees>,<length> holds the stick that way (0: right, 90: up). compare=fog, compare=stencil, slowfog=<n>: from the
 // first fog on. scenes: lists what layout.h goes by. sources=<folder>: see gxm::prepare_todo.
-// detail=2: the top screen at twice the size. giveup=<n>: seconds for each goal; reach=<n>: how near is there; +<second>:draws: as draws=. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
+// boot: from the title into the first game by itself. detail=2: the top screen at twice the size. giveup=<n>: seconds for each goal; reach=<n>: how near is there; +<second>:draws: as draws=. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
 // to each goal=<x>,<z> given
 // search: after the last goal, A here and around it until the game shows something else than the map; +<second>:...
 // then counts from there, and battle+<second>:<buttons> from the battle that follows. sweep: from there on, the stick takes the Yo-kai Lens to what is hidden.
@@ -22,7 +22,10 @@
 #include "dump.h"
 #include "game_code.h"
 #include "gxm/renderer.h"
+#include "compose_pc.h"
+#include "gxm/marks.h"
 #include "layout.h"
+#include "png.h"
 #include "kernel/kernel.h"
 #include "loader.h"
 #include "log.h"
@@ -31,6 +34,7 @@
 #include "perf_vita.h"
 #include "platform.h"
 #include "presses.h"
+#include "video/internal.h"
 #include "video/pica.h"
 
 #include <atomic>
@@ -74,15 +78,19 @@ int reach = 24, give_up = 40; // seconds on the way to a goal
 std::vector<double> draws_after;
 std::atomic<double> found{0}; // when search ended, or 0
 std::vector<Press> presses, after, in_battle;
+bool booting = false; // START, then A, until the player can walk, however slow this is
+std::atomic<bool> explored{false}, in_menus{false};
+std::vector<double> quads_at, quads_after, quads_in_battle, compose_at, compose_after, compose_in_battle;
 std::atomic<double> battle{0}; // when the one the lens has led to began
 struct Tap { // of a finger on the Vita's screen, through the arrangement of the screens (layout.h)
     double at;
     float x, y;
     double length;
 };
-std::vector<Tap> taps, taps_after;
+std::vector<Tap> taps, taps_after, taps_in_battle;
 bool list_scenes = false;
 layout::Director director;
+hud::Tracker tracker;
 std::mutex director_lock;
 std::atomic<uint32_t> picture[2]; // a hash of each screen's latest picture
 std::atomic<int> lit[2];          // how many of its pixels in 100 aren't black
@@ -120,13 +128,112 @@ void note_picture(int screen, const uint8_t *rgba, int width, int height) {
     plain = blocks ? empty * 100 / blocks : 0, most_plain = std::max(most_plain.load(), plain.load());
 }
 
+// <second>:compose, also after + and battle+: puts the console's picture together from the game's, measures it, and with
+// pictures=<folder> writes it there, for the one who plays to look at
+std::atomic<int> compose_wanted{0};
+std::string pictures_folder;
+backend::Image *latest_image[2], *cards_image;
+void compose_now() {
+    static backend::Image *sources[compose::SOURCES];
+    sources[0] = latest_image[0], sources[1] = latest_image[1], sources[2] = marks::picture(), sources[3] = cards_image;
+    if (!sources[0] || !sources[1]) return;
+    compose_wanted--;
+    static hud::Arrangement a;
+    hud::Sight sight = tracker.sight();
+    layout::View v;
+    {
+        std::lock_guard lk(director_lock);
+        v = director.view();
+    }
+    if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, &a);
+    else a.piece_count = 1, a.spot_count = 0, a.pieces[0] = {}, a.pieces[0].source = compose::BOTTOM, a.pieces[0].from = {0, 0, 320, 240}, a.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
+    std::vector<uint32_t> rows, below(320 * 240);
+    int draws = compose_pc(a, sources, &rows);
+    LOG("compose: %.1f s, %s screen, signs %s: %d pieces in %d draws; map %d at %.0f %.0f, title %.0f-%.0f, icons %x; orders %d ready %d chosen %d bars %x; results %d ok %d", seconds(), layout::SCREEN_NAMES[v.screen],
+        hud::OVERLAY_NAMES[v.overlay], a.piece_count, draws, sight.map, sight.arrow[0], sight.arrow[1], sight.title[0], sight.title[1], sight.icons, sight.orders, sight.ready, sight.chosen, sight.bars, sight.results, sight.ok);
+    LOG("compose: faces turned %.0f %.0f %.0f, %.0f %.0f %.0f degrees", sight.turn[0] * 57.3, sight.turn[1] * 57.3, sight.turn[2] * 57.3, sight.turn[3] * 57.3, sight.turn[4] * 57.3, sight.turn[5] * 57.3);
+    if (sight.layer && backend::width(sources[1]) == 320) { // how the icons' domes really are: the widest run of covered pixels in some rows
+        backend::read(sources[1], below.data());
+        for (int middle : {39, 112, 176, 240}) {
+            std::string line;
+            for (int y = 199; y < 240; y += 5) {
+                int x0 = middle, x1 = middle;
+                while (x0 > 0 && below[size_t(y) * 320 + x0 - 1] >> 24 > 127) x0--;
+                while (x1 < 319 && below[size_t(y) * 320 + x1 + 1] >> 24 > 127) x1++;
+                char n[40];
+                std::snprintf(n, sizeof n, " %d:%d-%d", y, x0, x1), line += below[size_t(y) * 320 + middle] >> 24 > 127 ? n : "";
+            }
+            LOG("compose: icon at %d, rows%s", middle, line.c_str());
+        }
+    }
+    if (v.overlay == hud::FIGHTING && backend::width(sources[1]) == 320) { // where the orders' names are: the brightest pixels of each corner
+        backend::read(sources[1], below.data());
+        for (int i = 0; i < 4; i++) {
+            int left = i & 1 ? 226 : 2, top = i & 2 ? 190 : 4, most = 0, box[4] = {999, 999, -1, -1};
+            auto light = [&](int x, int y) { uint32_t c = below[size_t(y) * 320 + x]; return int(std::min({c & 255, c >> 8 & 255, c >> 16 & 255})); };
+            for (int y = top; y < top + 46; y++) for (int x = left; x < left + 92; x++) most = std::max(most, light(x, y));
+            for (int y = top; y < top + 46; y++)
+                for (int x = left; x < left + 92; x++)
+                    if (light(x, y) > most * 9 / 10) box[0] = std::min(box[0], x), box[1] = std::min(box[1], y), box[2] = std::max(box[2], x), box[3] = std::max(box[3], y);
+            LOG("compose: order %d, its name within %d,%d-%d,%d (light %d)", i, box[0], box[1], box[2], box[3], most);
+        }
+    }
+    static int number = 0;
+    if (!pictures_folder.empty()) write_png(pictures_folder + "/" + std::to_string(number++) + "-" + layout::SCENE_NAMES[director.scene()] + ".png", rows.data(), compose::WIDTH, compose::HEIGHT);
+}
+
 void shown(int screen, backend::Image *image) {
+    if (!screen && pica::gpu::is_layer(image)) return void(cards_image = image);
+    latest_image[screen] = image;
+    if (!screen && compose_wanted > 0) compose_now();
     auto &p = from_gpu[screen];
     p.resize(size_t(backend::width(image)) * backend::height(image));
     backend::read(image, p.data());
     if (gpu_mode == pica::gpu::Mode::Verify) return; // frontend::present comes next
     perf_vita::frames[screen]++;
     note_picture(screen, reinterpret_cast<uint8_t *>(p.data()), backend::width(image), backend::height(image));
+}
+
+// <second>:quads, also after + and battle+: what both screens' flat draws are made of, for two frames, in
+// <data folder>\quads<n>.txt: each rectangle's place in the screen's pixels and in its texture. No pictures
+std::atomic<int> quads_wanted{0};
+int quads_state = 0, quads_file = 0;
+uint64_t quads_from = 0;
+std::string quads;
+void note_triangle(uint32_t, uint32_t height, const float *a, const float *b, const float *c) {
+    using namespace pica;
+    if (quads_state != 2 || (height != 320 && height != 400) || quads.size() > 4000000) return;
+    if (!(regs[LIGHTING_OFF] & 1) || (regs[DEPTH_COLOR_MASK] & 1)) return; // solid
+    static uint32_t last_height = 0;
+    static const void *last_data = nullptr;
+    static uint32_t last_first = ~0u;
+    Texture t = load_texture(0);
+    uint64_t h = (uint64_t(t.width) << 40) ^ (uint64_t(t.height) << 24) ^ t.format;
+    for (uint32_t i = 0; t.data && i < std::min<uint32_t>(t.bytes, 256); i++) h = (h ^ t.data[i]) * 0x100000001b3ull;
+    char line[256];
+    uint32_t first = regs[INDEX_BUFFER] ^ regs[ATTR_LOADER] * 31 ^ regs[VERTEX_COUNT] * 77 ^ regs[VERTEX_OFFSET];
+    if (height != last_height || t.data != last_data || first != last_first) {
+        std::snprintf(line, sizeof line, "D %s f%llu tex %08x %ux%u fmt %u blend %08x alpha %x scissor %x %x-%x stage %08x %08x %08x n %u\n", height == 400 ? "top" : "bottom",
+                      (unsigned long long)(scene_info().frames - quads_from), uint32_t(h ^ h >> 32), t.width, t.height, t.format, regs[COLOR_OP] >> 8 & 1 ? regs[BLEND_FUNC] : 0, regs[ALPHA_TEST],
+                      regs[SCISSOR_MODE] & 3, regs[SCISSOR_MIN], regs[SCISSOR_MAX], regs[0x0C0], regs[0x0C1], regs[0x0C2], regs[VERTEX_COUNT]);
+        quads += line, last_height = height, last_data = t.data, last_first = first;
+    }
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, u0 = 1e9f, v0 = 1e9f, u1 = -1e9f, v1 = -1e9f, wide = float(height);
+    for (const float *v : {a, b, c}) {
+        float w = v[POS + 3], x = (v[POS + 1] / w + 1) / 2 * wide, y = (1 - v[POS] / w) / 2 * 240, u = v[TEX0] * float(t.width), s = (1 - v[TEX0 + 1]) * float(t.height);
+        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y), u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, s), v1 = std::max(v1, s);
+    }
+    std::snprintf(line, sizeof line, "T %.1f %.1f %.1f %.1f uv %.0f %.0f %.0f %.0f c %.2f %.2f %.2f %.2f\n", x0, y0, x1, y1, u0, v0, u1, v1, a[COLOR], a[COLOR + 1], a[COLOR + 2], a[COLOR + 3]);
+    quads += line;
+}
+void quads_step() { // once a picture, from the thread that watches
+    if (quads_state == 0 && quads_wanted > 0) quads_wanted--, quads.clear(), pica::gpu::leave_shapes(), quads_from = pica::scene_info().frames, quads_state = 1;
+    else if (quads_state == 1 && pica::scene_info().frames >= quads_from + 2) quads_from = pica::scene_info().frames, quads_state = 2;
+    else if (quads_state == 2 && pica::scene_info().frames >= quads_from + 3) {
+        quads_state = 0, pica::gpu::leave_shapes(false);
+        std::ofstream(data / ("quads" + std::to_string(quads_file) + ".txt")) << quads;
+        LOG("quads: %.1f s, written to quads%d.txt", seconds(), quads_file++);
+    }
 }
 
 LONG WINAPI on_crash(EXCEPTION_POINTERS *e) {
@@ -320,7 +427,8 @@ void roam(unsigned seed) {
     constexpr int SIDE = 512; // squares of 8 by 8, the game's (0, 0) in the middle
     static uint8_t wall[SIDE][SIDE], seen[SIDE][SIDE];
     static int16_t far_[SIDE][SIDE]; // steps to the goal
-    while (seconds() < roam_from) Sleep(50);
+    while (seconds() < roam_from || (booting && !explored)) Sleep(50);
+    if (booting) Sleep(1500);
     std::minstd_rand random(seed);
     auto square = [](float v) { return std::clamp(int(std::floor(v / 8)) + SIDE / 2, 1, SIDE - 2); };
     static const int DX[8] = {1, 1, 0, -1, -1, -1, 0, 1}, DZ[8] = {0, -1, -1, -1, 0, 1, 1, 1};
@@ -416,7 +524,8 @@ void game_main() {
         if (!good.stencil || std::getenv("NO_STENCIL")) pica::gpu::leave_stencil(); // NO_STENCIL: as before it was drawn
         if (!good.shapes || std::getenv("NO_SHAPES")) pica::gpu::leave_shapes();
     }
-    pica::gpu::show_picture = shown, pica::gpu::new_draw = watch_lens;
+    pica::gpu::show_picture = shown, pica::gpu::new_draw = watch_lens, pica::gpu::new_triangle = note_triangle;
+    if (!std::getenv("NO_HUD")) pica::gpu::observer = &tracker; // NO_HUD: whole screens only
     pica::gpu::start(gpu_mode);
     kernel::run(game);
 }
@@ -459,6 +568,7 @@ Input input() {
     Input in;
     double s = seconds();
     in.buttons |= roam_buttons;
+    if (booting && !explored && s > 7 && std::fmod(s, 2) < 0.35) in.buttons |= in_menus ? 1 : 8;
     if (int h = heading; h >= 0) in.circle_x = int16_t(150 * std::cos(h * 0.7853982)), in.circle_y = int16_t(150 * std::sin(h * 0.7853982));
     if (stick[0] != 0 || stick[1] != 0) in.circle_x = int16_t(stick[0]), in.circle_y = int16_t(stick[1]);
     for (auto &p : after)
@@ -473,8 +583,19 @@ Input input() {
         if (s >= t.at && s < t.at + t.length) finger = {true, t.x, t.y};
     for (auto &t : taps_after)
         if (found > 0 && s >= found + t.at && s < found + t.at + t.length) finger = {true, t.x, t.y};
+    for (auto &t : taps_in_battle)
+        if (battle > 0 && s >= battle + t.at && s < battle + t.at + t.length) finger = {true, t.x, t.y};
     std::lock_guard lk(director_lock);
-    if (director.follow(pica::scene_info(), s)) LOG("layout: %.1f s, %s scene, %s screen", s, layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[director.shown()]);
+    if (director.scene() == layout::DUAL) in_menus = true;
+    if (director.scene() == layout::FIELD) explored = true;
+    static layout::View before;
+    director.see(tracker.sight(), s);
+    bool other = director.follow(pica::scene_info(), s);
+    if (layout::View v = director.view(); other || v.screen != before.screen || v.overlay != before.overlay) {
+        LOG("layout: %.1f s, %s scene, %s screen, signs: %s", s, layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay]);
+        before = v;
+    }
+    tracker.show(before.overlay);
     if (list_scenes) { // what tells the scenes apart: the draws, and which textures the bottom screen has
         pica::SceneInfo i = pica::scene_info();
         static std::string last;
@@ -486,21 +607,16 @@ Input input() {
         if (now != last) last = now, since = i.serial;
         else if (since && i.serial > since + 20) since = 0, LOG("scene at %.1f s: %s", s, now.c_str());
     }
-    layout::Screen before = director.shown();
     uint32_t held = in.buttons;
-    in.buttons = director.buttons(held);
-    if (director.shown() != before) LOG("layout: %.1f s, SELECT, %s screen", s, layout::SCREEN_NAMES[director.shown()]);
-    if (!director.stick()) in.circle_x = in.circle_y = 0;
+    if (director.act(&in, finger)) LOG("layout: %.1f s, SELECT or a finger, %s screen", s, layout::SCREEN_NAMES[director.shown()]);
     static uint32_t kept_back = 0;
     if (uint32_t k = held & ~in.buttons & ~uint32_t(BTN_SELECT); k != kept_back)
         if (kept_back = k) LOG("layout: %.1f s, buttons %x are not for the game", s, k);
     static bool was_down = false;
-    layout::Touch t = director.touch(finger);
     if (finger.down != was_down) {
         was_down = finger.down;
-        if (finger.down) LOG("layout: %.1f s, finger at %.0f %.0f, %s screen: %s %d %d", s, finger.x, finger.y, layout::SCREEN_NAMES[director.shown()], t.down ? "the game gets" : "not for the game", t.x, t.y);
+        if (finger.down) LOG("layout: %.1f s, finger at %.0f %.0f, %s screen: %s %d %d, buttons %x", s, finger.x, finger.y, layout::SCREEN_NAMES[director.shown()], in.touching ? "the game gets" : "not a touch", in.touch_x, in.touch_y, in.buttons);
     }
-    in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
     static Presses presses;
     if (static const bool lose = std::getenv("LOSE_PRESSES"); !lose) presses.keep(in, pica::scene_info().frames, s); // LOSE_PRESSES: as before
     return in;
@@ -572,6 +688,10 @@ int main(int argc, char **argv) {
             pica::gpu::set_detail(n);
             continue;
         }
+        if (!std::strcmp(argv[i], "boot")) {
+            booting = true;
+            continue;
+        }
         if (!std::strcmp(argv[i], "sweep")) {
             sweeping = true;
             continue;
@@ -582,6 +702,27 @@ int main(int argc, char **argv) {
         }
         if (Tap t{0, 0, 0, 0.15}; std::sscanf(argv[i], "+%lf:t%f,%f,%lf", &t.at, &t.x, &t.y, &t.length) >= 3) {
             taps_after.push_back(t);
+            continue;
+        }
+        if (double at; std::strstr(argv[i], ":compose")) {
+            if (std::sscanf(argv[i], "battle+%lf:", &at) == 1) compose_in_battle.push_back(at);
+            else if (std::sscanf(argv[i], "+%lf:", &at) == 1 && argv[i][0] == '+') compose_after.push_back(at);
+            else compose_at.push_back(std::atof(argv[i]));
+            continue;
+        }
+        if (!std::strncmp(argv[i], "pictures=", 9)) {
+            pictures_folder = argv[i] + 9;
+            std::filesystem::create_directories(pictures_folder);
+            continue;
+        }
+        if (double at; std::strstr(argv[i], ":quads")) {
+            if (std::sscanf(argv[i], "battle+%lf:", &at) == 1) quads_in_battle.push_back(at);
+            else if (std::sscanf(argv[i], "+%lf:", &at) == 1 && argv[i][0] == '+') quads_after.push_back(at);
+            else quads_at.push_back(std::atof(argv[i]));
+            continue;
+        }
+        if (Tap t{0, 0, 0, 0.15}; std::sscanf(argv[i], "battle+%lf:t%f,%f,%lf", &t.at, &t.x, &t.y, &t.length) >= 3) {
+            taps_in_battle.push_back(t);
             continue;
         }
         if (double at; std::sscanf(argv[i], "battle+%lf:", &at) == 1) {
@@ -619,6 +760,7 @@ int main(int argc, char **argv) {
     std::filesystem::create_directories(data);
     SetUnhandledExceptionFilter(on_crash);
     std::setvbuf(stderr, nullptr, _IONBF, 0);
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); // whoever is at the PC comes first
     log_cfg::init();
     frontend::settings().load();
     std::thread(game_main).detach();
@@ -630,8 +772,15 @@ int main(int argc, char **argv) {
     double last_report = 0, last_drawn = 0;
     bool listed = false;
     while (seconds() < limit) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(quads_state ? 4 : 100));
         double now = seconds();
+        auto due = [&](std::vector<double> &at, double from, std::atomic<int> &wanted) {
+            if (!at.empty() && now >= from + at.front()) at.erase(at.begin()), wanted++;
+        };
+        due(quads_at, 0, quads_wanted), due(compose_at, 0, compose_wanted);
+        if (found > 0) due(quads_after, found, quads_wanted), due(compose_after, found, compose_wanted);
+        if (battle > 0) due(quads_in_battle, battle, quads_wanted), due(compose_in_battle, battle, compose_wanted);
+        quads_step();
         if (uint64_t s = pica::scene_info().serial; s != serial) serial = s, last_drawn = now, listed = false;
         if (compare_from && now >= compare_from) {
             gpu_mode = pica::gpu::Mode::Verify, compare_from = 0;

@@ -1,6 +1,7 @@
 #include "renderer.h"
 
 #include "combiner.h"
+#include "observer.h"
 #include "shapes.h"
 #include "textures.h"
 
@@ -35,6 +36,8 @@ Costs costs;
 void (*show_picture)(int, backend::Image *) = nullptr;
 void (*new_program)(const std::string &, bool) = nullptr;
 void (*new_draw)(uint32_t, bool, const float (*)[4]) = nullptr;
+void (*new_triangle)(uint32_t, uint32_t, const float *, const float *, const float *) = nullptr;
+Observer *observer = nullptr;
 
 namespace {
 using backend::Image;
@@ -775,6 +778,7 @@ void emit(backend::Vertex v) {
 
 struct Lcd {
     Image *images[3] = {}; // in turn: one may be on its way to the screen
+    bool layers[3] = {};
     int next = 0, latest = -1;
 };
 std::map<uint32_t, Lcd> lcds; // by address
@@ -872,6 +876,7 @@ void begin_draw() { vertices.clear(); } // takes_draw() did the rest
 
 void triangle(const Vertex &v0, const Vertex &second, const Vertex &third) {
     if (cur.skip) return;
+    if (new_triangle) new_triangle(cur.surface->width, cur.surface->height, v0.a, second.a, third.a);
     Vertex v1 = second, v2 = third;
     align_quaternions(v0, v1), align_quaternions(v0, v2);
     const Vertex *from[3] = {&v0, &v1, &v2};
@@ -952,17 +957,75 @@ static void open_scene() {
     s.drawn = true, s.used = list, batches++;
 }
 
+// ---- what observer.h promises ----
+
+static bool observed() { // is this draw one to tell of?
+    return observer && mode == Mode::On && cur.surface && (cur.surface->height == 320 || cur.surface->height == 400) && cur.test.compare == 1 && !cur.test.write && !cur.combiner.fog() &&
+           (regs[LIGHTING_OFF] & 1) && observer->wants(cur.surface->height == 320);
+}
+static Plan plan_for(float x0, float y0, float x1, float y1, uint32_t count, float turn = 0) {
+    static uint32_t address = 0, bytes = 0, texture = 0, looked = 0;
+    Texture t{};
+    bool known = observer->wants_texture(cur.surface->height == 320, count);
+    if (known) t = load_texture(0);
+    if (known && (t.addr != address || t.bytes != bytes || looked != list)) { // as pica.cpp makes a signature
+        uint64_t h = (uint64_t(t.width) << 40) ^ (uint64_t(t.height) << 24) ^ t.format;
+        for (uint32_t i = 0; t.data && i < std::min<uint32_t>(t.bytes, 256); i++) h = (h ^ t.data[i]) * 0x100000001b3ull;
+        address = t.addr, bytes = t.bytes, looked = list, texture = uint32_t(h ^ h >> 32);
+    }
+    Plan p = observer->draw({cur.surface->height == 320, known ? texture : 0, count, x0, y0, x1, y1, turn});
+    if (p.layer) { // its colors come out multiplied by how far they cover
+        cur.output.mask = 0xF;
+        if (cur.output.blend && cur.output.blend_func == 0x76760000) cur.output.blend_func = 0x71760000;
+        cur.program = program_for(cur.combiner, cur.output);
+    }
+    return p;
+}
+// the target is on its side: its x runs from the screen's lower edge up, its y from the left one
+static void clear_area(const float *a) {
+    static backend::Program *plain = nullptr;
+    if (!plain) {
+        Combiner c;
+        c.stage[0] = c.stage[1] = 0; // the vertices' color: none
+        c.config = 1 | 1 << 12;
+        plain = backend::program(fragment_source(c, backend::HLSL), {});
+    }
+    if (!plain) return;
+    float wide = float(cur.surface->height);
+    backend::Vertex v[6] = {};
+    for (int i = 0; i < 6; i++) {
+        int corner = "012213"[i] - '0';
+        v[i].position[0] = 1 - (corner & 1 ? a[1] : a[3]) / 120, v[i].position[1] = 2 * (corner & 2 ? a[2] : a[0]) / wide - 1;
+        v[i].position[2] = 0.5f, v[i].position[3] = 1;
+    }
+    open_scene();
+    backend::draw(plain, cur.samplers, cur.uniforms, v, 6);
+}
+
 void end_draw() {
     if (cur.skip || vertices.empty()) return;
-    open_scene();
-    backend::draw(cur.program, cur.samplers, cur.uniforms, vertices.data(), uint32_t(vertices.size()), cur.test);
+    Plan plan;
+    if (observed()) {
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, wide = float(cur.surface->height) / 2;
+        for (auto &v : vertices) {
+            float w = std::max(v.position[3], 1e-5f), x = (v.position[1] / w + 1) * wide, y = (1 - v.position[0] / w) * 120;
+            x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        }
+        plan = plan_for(x0, y0, x1, y1, uint32_t(vertices.size()));
+        for (auto &v : vertices) v.position[1] += plan.dx / wide * v.position[3], v.position[0] -= plan.dy / 120 * v.position[3];
+    }
+    if (!plan.skip) {
+        open_scene();
+        backend::draw(cur.program, cur.samplers, cur.uniforms, vertices.data(), uint32_t(vertices.size()), cur.test);
+    }
+    if (plan.clear) clear_area(plan.area);
     vertices.clear();
 }
 
 // ---- vertices by the GPU ----
 
 static bool no_shapes = false;
-void leave_shapes() { no_shapes = true; }
+void leave_shapes(bool leave) { no_shapes = leave; }
 
 struct KnownShape {
     backend::Shape *shape = nullptr;
@@ -1040,6 +1103,45 @@ static KnownShape *shape_for(const ShapeDraw &d, const uint8_t *streams[12]) {
     return &it->second;
 }
 
+static bool draw_shape_as_planned(const ShapeDraw &d);
+
+// Yo-kai Watch 2's flat draws: places as three floats, a matrix (constants 8 to 10), then one to clip space (0 and 1)
+static bool box_of(const ShapeDraw &d, float *box) {
+    const auto &a = d.attributes[0];
+    if (!a.data || a.type != 3 || a.count < 2 || d.count > observer->most_vertices(cur.surface->height == 320)) return false;
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (uint32_t i = 0; i < d.count; i++) {
+        uint32_t v = !d.indices ? d.first + i : d.wide ? load16(d.indices + 2 * i) : d.indices[i];
+        float p[3] = {};
+        std::memcpy(p, a.data + size_t(v) * a.stride, a.count * 4);
+        float x = vs.f[8].v[0] * p[0] + vs.f[8].v[1] * p[1] + vs.f[8].v[2] * p[2] + vs.f[8].v[3], y = vs.f[9].v[0] * p[0] + vs.f[9].v[1] * p[1] + vs.f[9].v[2] * p[2] + vs.f[9].v[3];
+        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+    }
+    float high = float(cur.surface->height) / 2; // to the screen's pixels, whatever the game counts in
+    box[0] = (x0 * vs.f[1].v[0] + vs.f[1].v[3] + 1) * high, box[2] = (x1 * vs.f[1].v[0] + vs.f[1].v[3] + 1) * high;
+    box[1] = (1 - y0 * vs.f[0].v[1] - vs.f[0].v[3]) * 120, box[3] = (1 - y1 * vs.f[0].v[1] - vs.f[0].v[3]) * 120;
+    return true;
+}
+
+bool draw_shape(const ShapeDraw &d) {
+    if (no_shapes) return false;
+    if (cur.skip) return true;
+    float box[4];
+    if (!observed() || !box_of(d, box)) return draw_shape_as_planned(d);
+    auto output = cur.output;
+    auto *program = cur.program;
+    Plan plan = plan_for(box[0], box[1], box[2], box[3], d.count, std::atan2(vs.f[9].v[0], vs.f[8].v[0]));
+    if (!plan.skip) {
+        float ax = cur.bx, ay = cur.by;
+        cur.bx -= plan.dy / 120, cur.by += plan.dx / (float(cur.surface->height) / 2);
+        bool drawn = draw_shape_as_planned(d);
+        cur.bx = ax, cur.by = ay;
+        if (!drawn) return cur.output = output, cur.program = program, false; // the processor's vertices then: end_draw() asks again
+    }
+    if (plan.clear) clear_area(plan.area);
+    return true;
+}
+
 static bool mesh_checked = false, meshes_full = false; // in this list; no more room
 static uint32_t meshes_dropped = 0, meshes_paused = 0; // the list they were last dropped in; none are kept before this one
 static uint32_t hash_of(const KeptMesh &m) {
@@ -1062,9 +1164,7 @@ static void tidy_meshes() {
     if (list % 256 == 0) std::erase_if(kept_meshes, [](const auto &m) { return list - m.second.used > 600; }); // their memory stays until then
 }
 
-bool draw_shape(const ShapeDraw &d) {
-    if (no_shapes) return false;
-    if (cur.skip) return true;
+static bool draw_shape_as_planned(const ShapeDraw &d) {
     const uint8_t *streams[12];
     KnownShape *k = shape_for(d, streams);
     if (!k || !k->shape || !k->streams) return false;
@@ -1324,7 +1424,8 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     uint32_t across = flags >> 24 & 3 ? 2 : 1, down = (flags >> 24 & 3) == 2 ? 2 : 1;
     // the screens are scanned out sideways: the picture's rows are the screen's columns
     int w = int(in_h * from->times / down), h = int(in_w * from->times / across);
-    backend::Program *copy = copying(false);
+    bool layer = observer && mode == Mode::On && (in_h == 320 || in_h == 400) && observer->done(in_h == 320);
+    backend::Program *copy = copying(layer);
     Image *image = nullptr;
     int slot;
     {
@@ -1360,7 +1461,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     passes++;
     std::lock_guard lk(lcd_lock);
     Lcd &l = lcds[out];
-    l.images[slot] = image, l.latest = slot, l.next = (slot + 1) % 3;
+    l.images[slot] = image, l.layers[slot] = layer, l.latest = slot, l.next = (slot + 1) % 3;
     return mode != Mode::Verify; // Verify: the game's memory gets its picture too
 }
 
@@ -1385,12 +1486,22 @@ void vblank() { perf_vita::vblanks++; }
 SDL_GPUTexture *top_frame(int *, int *) { return nullptr; }
 SDL_GPUTexture *lcd_frame(uint32_t, int *, int *) { return nullptr; }
 
+bool is_layer(const backend::Image *picture) {
+    std::lock_guard lk(lcd_lock);
+    for (auto &[address, l] : lcds)
+        for (int i = 0; i < 3; i++)
+            if (l.images[i] == picture) return l.layers[i];
+    return false;
+}
+
 bool present_lcd(int screen, uint32_t address, void (*)(int, SDL_GPUTexture *, int, int)) {
     if (mode == Mode::Off || !show_picture) return false;
-    std::lock_guard lk(lcd_lock);
+    std::unique_lock lk(lcd_lock);
     auto it = lcds.find(address);
     if (it == lcds.end() || it->second.latest < 0) return false;
-    show_picture(screen, it->second.images[it->second.latest]);
+    Image *latest = it->second.images[it->second.latest];
+    lk.unlock();
+    show_picture(screen, latest);
     return mode != Mode::Verify; // then the game's memory has the other renderer's picture
 }
 

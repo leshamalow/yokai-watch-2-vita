@@ -1,7 +1,5 @@
 #include "layout.h"
 
-#include "frontend/frontend.h"
-
 #include <algorithm>
 #include <sstream>
 
@@ -10,7 +8,7 @@ namespace layout {
 const char *const SCENE_NAMES[SCENES] = {"other", "field", "cutscene", "lens", "menu", "backdrop", "battle", "result", "question", "dual"};
 const char *const SCREEN_NAMES[2] = {"top", "bottom"};
 
-// The screen the game's buttons act on in each scene, which is also the one it starts with
+// The screen the game's buttons act on in each scene, which is also the one it starts with, but for battles
 constexpr Screen ACTS_ON[SCENES] = {TOP, TOP, TOP, TOP, BOTTOM, BOTTOM, BOTTOM, TOP, BOTTOM, BOTTOM};
 
 // What Yo-kai Watch 2's bottom screen shows, by two textures that are always there and nowhere else
@@ -45,63 +43,116 @@ Scene classify(const pica::SceneInfo &s) {
 }
 
 View view_of(Screen screen) {
-    float w = screen == TOP ? HEIGHT * 5.0f / 3 : HEIGHT * 4.0f / 3; // as high as the console's screen
-    return {screen, {(WIDTH - w) / 2, 0, w, HEIGHT}};
+    // the top one all over, a little wider than it is on a 3DS (6 in 100); the bottom one as high as the console's screen
+    if (screen == TOP) return {TOP, {0, 0, WIDTH, HEIGHT}};
+    constexpr float W = HEIGHT * 4.0f / 3;
+    return {BOTTOM, {(WIDTH - W) / 2, 0, W, HEIGHT}};
 }
 
-Director::Director() { std::copy(ACTS_ON, ACTS_ON + SCENES, home_); }
+Director::Director() {
+    std::copy(ACTS_ON, ACTS_ON + SCENES, home_);
+    home_[BATTLE] = TOP; // with its orders over it, or the bottom screen while they aren't there: see home()
+}
 
 bool Director::follow(const pica::SceneInfo &scene, double now) {
     if (scene.serial == serial_) return false;
     serial_ = scene.serial;
     Scene s = classify(scene);
     if (scene_ == BATTLE && s == CUTSCENE && scene.bottom_draws >= 2) s = BATTLE; // an order that needs a finger may have little to it
+    if (results_) s = RESULT; // seen for what it is, however many draws it has
     if (s != candidate_) candidate_ = s, seen_ = 0, since_ = now;
     seen_++;
     if (s == scene_) return false;
     // A battle's bottom screen sometimes looks like something else for a moment, and between two scenes there
     // is often nothing at all. Two pictures a frame
     bool nothing = scene.top_draws <= 1 && scene.bottom_draws <= 1;
-    double wait = nothing ? 3 : scene_ == BATTLE ? 1.5 : 0.15;
+    double wait = nothing ? 3 : scene_ == BATTLE && !results_ ? 1.5 : 0.15;
     if (seen_ < 4 || now - since_ < wait) return false;
     if (finger_ == GAME) return false; // not under the player's finger
     scene_ = s;
+    if (s == BATTLE) battle_ = sight_.orders ? ORDERS : TASK, battle_next_ = battle_, orders_since_ = now;
     // SELECT holds for the scene it was pressed in: for a battle, until it is over, whatever comes in between
     for (int i = 0; i < SCENES; i++)
-        if (i != BATTLE || s == FIELD) flipped_[i] = false;
+        if (i != BATTLE || s == FIELD) chosen_[i] = 0;
     return true;
 }
 
-uint32_t Director::allowed() const {
+void Director::see(const hud::Sight &sight, double now) {
+    sight_ = sight, seen_once_ = true;
+    auto next = sight.orders ? ORDERS : sight.aiming ? AIMING : TASK;
+    if (next == battle_ || next != battle_next_) orders_since_ = now, battle_next_ = next;
+    else if (now - orders_since_ > (next != TASK ? 0.1 : sight.task ? 0.3 : 2.5)) { // not for what comes between two of them, nor for a won battle's last moments
+        battle_ = next;
+        // an order that needs the bottom screen whole: it opens, even if the player preferred to watch the last time
+        if (battle_ == TASK && chosen_[BATTLE] == TOP + 1) chosen_[BATTLE] = 0;
+    }
+    if (sight.results == results_) results_since_ = now;
+    else if (now - results_since_ > 0.12) results_ = sight.results;
+    if (sight.talking) talked_ = now;
+    talking_ = now - talked_ < 0.4; // from one line to the next the box may be gone for a moment
+}
+
+Screen Director::home() const {
+    if (scene_ == BATTLE && hud_ && seen_once_ && home_[BATTLE] == TOP) return battle_ != TASK ? TOP : BOTTOM;
+    return scene_ == BATTLE ? BOTTOM : home_[scene_];
+}
+
+hud::Overlay Director::overlay() const {
+    if (!hud_ || !seen_once_ || shown() != TOP || talking_) return hud::NONE;
+    return scene_ == FIELD ? hud::EXPLORING : scene_ == BATTLE && battle_ != TASK ? (battle_ == AIMING ? hud::AIMING : hud::FIGHTING) : scene_ == RESULT && results_ ? hud::RESULTS : hud::NONE;
+}
+
+View Director::view() const {
+    View v = view_of(shown());
+    v.overlay = overlay();
+    return v;
+}
+
+bool Director::all_act() const { return shown() == ACTS_ON[scene_] || overlay() == hud::FIGHTING || overlay() == hud::AIMING; }
+
+void Director::flip() {
+    chosen_[scene_] = uint8_t(!shown() + 1);
+    finger_ = finger_ == FREE ? FREE : IGNORED;
+}
+
+bool Director::act(frontend::Input *in, Finger f) {
     using namespace frontend;
-    if (shown() == ACTS_ON[scene_]) return ~uint32_t(BTN_SELECT);
-    return scene_ == BATTLE ? BTN_L | BTN_R | BTN_X : 0; // turning the Yo-kai Wheel and speeding up are seen above as well
-}
-
-uint32_t Director::buttons(uint32_t held) {
-    uint32_t pressed = held & ~held_;
+    Screen before = shown();
+    uint32_t held = in->buttons, pressed = held & ~held_;
     held_ = held;
-    if (pressed & frontend::BTN_SELECT) {
-        flipped_[scene_] = !flipped_[scene_];
-        if (finger_ == GAME) finger_ = IGNORED;
-    }
-    stale_ = (stale_ | ~allowed()) & held;
-    return held & ~stale_;
-}
+    if (pressed & BTN_SELECT) flip();
 
-bool Director::stick() const { return shown() == ACTS_ON[scene_]; }
-
-Touch Director::touch(Finger f) {
-    if (!f.down) {
-        finger_ = FREE;
-        return {};
+    in->touching = false;
+    uint32_t by_finger = 0;
+    if (!f.down) finger_ = FREE;
+    else if (finger_ == FREE) { // what is it on?
+        finger_ = IGNORED;
+        const Rect whole = view_of(BOTTOM).place;
+        if (shown() == BOTTOM) {
+            if (whole.holds(f.x, f.y)) finger_ = GAME, spot_ = {{whole.x, whole.y, whole.w, whole.h}, {0, 0, 320, 240}};
+        } else if (overlay() != hud::NONE) {
+            hud::arrange(overlay(), sight_, &places_);
+            for (int i = 0; i < places_.spot_count && finger_ != GAME; i++) {
+                const compose::Box &p = places_.spots[i].place;
+                if (Rect{p.x, p.y, p.w, p.h}.holds(f.x, f.y)) finger_ = GAME, spot_ = places_.spots[i];
+            }
+            if (finger_ == GAME && spot_.other) flip();
+        }
     }
-    const Rect r = view_of(BOTTOM).place;
-    if (finger_ == FREE) finger_ = shown() == BOTTOM && r.holds(f.x, f.y) ? GAME : IGNORED;
-    if (finger_ != GAME) return {};
-    // the finger may slide off the picture: the game keeps it, at the edge
-    int x = int((f.x - r.x) * 320 / r.w), y = int((f.y - r.y) * 240 / r.h);
-    return {true, std::clamp(x, 0, 319), std::clamp(y, 0, 239)};
+    if (finger_ == GAME && spot_.button) by_finger = spot_.button;
+    else if (finger_ == GAME) { // it may slide off: the game keeps it, at the edge
+        const compose::Box &p = spot_.place, &t = spot_.touches;
+        float x = t.x + (f.x - p.x) * t.w / p.w, y = t.y + (f.y - p.y) * t.h / p.h;
+        in->touching = true;
+        in->touch_x = uint16_t(std::clamp(x, t.x, t.x + t.w - 1)), in->touch_y = uint16_t(std::clamp(y, t.y, t.y + t.h - 1));
+    }
+
+    uint32_t allowed = all_act() ? ~uint32_t(BTN_SELECT) : 0;
+    if (!allowed && scene_ == BATTLE) allowed = BTN_L | BTN_R | BTN_X; // turning the Yo-kai Wheel and speeding up are seen above as well
+    stale_ = (stale_ | ~allowed) & held;
+    in->buttons = (held & ~stale_) | by_finger;
+    if (!all_act()) in->circle_x = in->circle_y = 0;
+    return shown() != before;
 }
 
 void Director::choose(const std::string &lines) {
@@ -111,6 +162,7 @@ void Director::choose(const std::string &lines) {
         for (int i = 0; i < SCENES; i++)
             for (int k = 0; k < 2; k++)
                 if (line == std::string(SCENE_NAMES[i]) + "=" + SCREEN_NAMES[k]) home_[i] = Screen(k);
+        if (line == "hud=off") hud_ = false;
     }
 }
 

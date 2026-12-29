@@ -1,5 +1,5 @@
-// vita/src/layout.cpp, on a PC: one screen at a time, the right one for what the game shows; SELECT shows the
-// other at once; and nothing the player does reaches the screen that is hidden. Needs nothing else of the port.
+// vita/src/layout.cpp, on a PC: the right screen for what the game shows, with the other one's signs over it where there are any;
+// SELECT shows the other at once; and nothing the player does reaches what is hidden. Needs nothing else of the port.
 #include "layout.h"
 
 #include "frontend/frontend.h"
@@ -38,14 +38,36 @@ static void explore(Director &d, double seconds) {
     play(d, 40, 38, 13, 2, seconds);
     map = false;
 }
-static void select(Director &d) { d.buttons(BTN_SELECT), d.buttons(0); }
+// what the game gets
+struct Touch {
+    bool down;
+    int x, y;
+};
+static uint32_t buttons(Director &d, uint32_t held) {
+    Input in;
+    in.buttons = held, in.circle_x = 100;
+    d.act(&in, {});
+    return in.buttons;
+}
+static bool stick(Director &d) {
+    Input in;
+    in.circle_x = 100;
+    d.act(&in, {});
+    return in.circle_x == 100;
+}
+static Touch touch(Director &d, Finger f) {
+    Input in;
+    d.act(&in, f);
+    return {in.touching, in.touch_x, in.touch_y};
+}
+static void select(Director &d) { buttons(d, BTN_SELECT), buttons(d, 0); }
 
 int main() {
     for (int s = 0; s < 2; s++) {
         View v = view_of(Screen(s));
         const Rect &r = v.place;
         check(v.screen == s && r.x >= 0 && r.y == 0 && r.x + r.w <= WIDTH + 0.5f && r.h == HEIGHT, "as high as the console's screen, and on it");
-        check(std::abs(r.w / r.h - (s ? 4.0f / 3 : 5.0f / 3)) < 0.01f, "in proportion");
+        check(s ? std::abs(r.w / r.h - 4.0f / 3) < 0.01f : r.w == WIDTH, "the bottom one in proportion, the top one all over");
         check(std::abs(r.x + r.w / 2 - WIDTH / 2) < 0.01f, "in the middle");
     }
 
@@ -62,22 +84,22 @@ int main() {
     check(d.scene() == CUTSCENE && d.shown() == TOP, "a film: the top screen");
     watch = true;
     play(d, 19, 16, 3, 0, 1); // as counted in the game, these three
-    check(d.scene() == LENS && d.shown() == TOP && d.stick() && d.buttons(BTN_A) == BTN_A, "the Yo-kai Lens: the top screen, where it is, with stick and buttons");
-    d.buttons(0), message = true;
+    check(d.scene() == LENS && d.shown() == TOP && stick(d) && buttons(d, BTN_A) == BTN_A, "the Yo-kai Lens: the top screen, where it is, with stick and buttons");
+    buttons(d, 0), message = true;
     play(d, 12, 8, 6, 1, 0.4);
     check(d.scene() == QUESTION && d.shown() == BOTTOM, "something is hidden here: the message about it, which the game waits for");
-    check(d.buttons(BTN_A) == BTN_A && d.touch({true, 480, 272}).down, "to be closed by button or finger");
-    d.buttons(0), d.touch({}), message = false;
+    check(buttons(d, BTN_A) == BTN_A && touch(d, {true, 480, 272}).down, "to be closed by button or finger");
+    buttons(d, 0), touch(d, {}), message = false;
     play(d, 10, 8, 2, 0, 0.4);
-    check(d.scene() == LENS && d.shown() == TOP && d.stick(), "then the lens again, at once");
+    check(d.scene() == LENS && d.shown() == TOP && stick(d), "then the lens again, at once");
     message = true;
     play(d, 13, 7, 3, 1, 0.4);
     check(d.shown() == BOTTOM, "it got away: the message");
     message = false;
     play(d, 10, 8, 2, 0, 0.4);
     select(d);
-    check(d.shown() == BOTTOM && d.touch({true, 480, 272}).down && !d.stick(), "SELECT in the lens: the watch, by finger");
-    d.touch({}), watch = false;
+    check(d.shown() == BOTTOM && touch(d, {true, 480, 272}).down && !stick(d), "SELECT in the lens: the watch, by finger");
+    touch(d, {}), watch = false;
     play(d, 40, 38, 1, 1, 1);
     check(d.shown() == TOP, "and what follows starts above");
     pad = true;
@@ -97,44 +119,44 @@ int main() {
     Rect r = d.view().place;
     for (int x = 0; x < 320; x += 7)
         for (int y = 0; y < 240; y += 7) {
-            Touch t = d.touch({true, r.x + (float(x) + 0.5f) * r.w / 320, r.y + (float(y) + 0.5f) * r.h / 240});
+            Touch t = touch(d, {true, r.x + (float(x) + 0.5f) * r.w / 320, r.y + (float(y) + 0.5f) * r.h / 240});
             check(t.down && t.x == x && t.y == y, "a touch lands where it is aimed at");
-            d.touch({});
+            touch(d, {});
         }
-    check(!d.touch({true, 5, 100}).down, "a touch beside the picture is nobody's");
-    check(!d.touch({true, 480, 272}).down, "even when it slides onto it");
-    d.touch({});
-    d.touch({true, r.x + 10, 100});
-    Touch t = d.touch({true, 5, 100});
+    check(!touch(d, {true, 5, 100}).down, "a touch beside the picture is nobody's");
+    check(!touch(d, {true, 480, 272}).down, "even when it slides onto it");
+    touch(d, {});
+    touch(d, {true, r.x + 10, 100});
+    Touch t = touch(d, {true, 5, 100});
     check(t.down && t.x == 0, "one that slides off keeps the edge");
     explore(d, 1);
     check(d.scene() == DUAL, "nothing moves under the finger");
-    d.touch({});
+    touch(d, {});
     explore(d, 1);
     check(d.scene() == FIELD && d.shown() == TOP, "and then it does");
 
     // exploring: the player's hands
     constexpr uint32_t ALL = BTN_A | BTN_B | BTN_X | BTN_Y | BTN_L | BTN_R | BTN_START | BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
-    check(d.buttons(ALL) == ALL && d.stick(), "the game gets every button and the stick");
-    check(!d.touch({true, 480, 272}).down, "but no touch: the map is hidden");
-    d.touch({}), d.buttons(0);
-    check(d.buttons(BTN_SELECT) == 0 && d.shown() == BOTTOM, "SELECT: the map, at once, and nothing for the game");
-    check(d.buttons(BTN_SELECT) == 0 && d.shown() == BOTTOM, "held: nothing more");
-    check(d.buttons(0) == 0 && d.shown() == BOTTOM, "released: nothing more");
-    check(d.buttons(ALL) == 0 && !d.stick(), "the hidden hero doesn't move");
-    d.buttons(0);
-    t = d.touch({true, 480, 272});
+    check(buttons(d, ALL) == ALL && stick(d), "the game gets every button and the stick");
+    check(!touch(d, {true, 480, 272}).down, "but no touch: the map is hidden");
+    touch(d, {}), buttons(d, 0);
+    check(buttons(d, BTN_SELECT) == 0 && d.shown() == BOTTOM, "SELECT: the map, at once, and nothing for the game");
+    check(buttons(d, BTN_SELECT) == 0 && d.shown() == BOTTOM, "held: nothing more");
+    check(buttons(d, 0) == 0 && d.shown() == BOTTOM, "released: nothing more");
+    check(buttons(d, ALL) == 0 && !stick(d), "the hidden hero doesn't move");
+    buttons(d, 0);
+    t = touch(d, {true, 480, 272});
     check(t.down && t.x == 160 && t.y == 120, "the map gets the touches");
-    d.buttons(BTN_SELECT);
-    check(d.shown() == TOP && !d.touch({true, 480, 272}).down, "SELECT under the finger: it lets go");
-    d.touch({}), d.buttons(0);
+    buttons(d, BTN_SELECT);
+    check(d.shown() == TOP && !touch(d, {true, 480, 272}).down, "SELECT under the finger: it lets go");
+    touch(d, {}), buttons(d, 0);
     select(d);
-    d.buttons(BTN_A);
-    check(d.buttons(BTN_A | BTN_SELECT) == 0 && d.shown() == TOP, "a button held while SELECT brings the game back");
-    check(d.buttons(BTN_A) == 0, "isn't pressed in it");
-    d.buttons(0);
-    check(d.buttons(BTN_A) == BTN_A, "until it is pressed again");
-    d.buttons(0);
+    buttons(d, BTN_A);
+    check(buttons(d, BTN_A | BTN_SELECT) == 0 && d.shown() == TOP, "a button held while SELECT brings the game back");
+    check(buttons(d, BTN_A) == 0, "isn't pressed in it");
+    buttons(d, 0);
+    check(buttons(d, BTN_A) == BTN_A, "until it is pressed again");
+    buttons(d, 0);
 
     // SELECT lasts as long as the scene
     select(d);
@@ -142,10 +164,10 @@ int main() {
     check(d.shown() == BOTTOM, "the map stays");
     pad = true;
     play(d, 30, 14, 26, 8, 1);
-    check(d.shown() == BOTTOM && d.buttons(BTN_A) == BTN_A, "its menu opens on the bottom screen, with the buttons");
-    d.buttons(0), select(d);
-    check(d.shown() == TOP && d.buttons(ALL) == 0 && !d.touch({true, 480, 272}).down, "SELECT: the top screen, and the hidden menu gets nothing");
-    d.buttons(0), d.touch({});
+    check(d.shown() == BOTTOM && buttons(d, BTN_A) == BTN_A, "its menu opens on the bottom screen, with the buttons");
+    buttons(d, 0), select(d);
+    check(d.shown() == TOP && buttons(d, ALL) == 0 && !touch(d, {true, 480, 272}).down, "SELECT: the top screen, and the hidden menu gets nothing");
+    buttons(d, 0), touch(d, {});
     pad = false;
     explore(d, 1);
     check(d.shown() == TOP, "closing it: exploring, on the top screen");
@@ -153,10 +175,10 @@ int main() {
     // a battle
     play(d, 41, 17, 57, 7, 1); // as counted in the game
     check(d.scene() == BATTLE && d.shown() == BOTTOM, "a battle: the orders open by themselves");
-    check(d.buttons(ALL) == ALL && d.stick(), "with every button");
-    d.buttons(0), select(d);
-    check(d.shown() == TOP && d.buttons(ALL) == (BTN_L | BTN_R | BTN_X) && !d.stick(), "SELECT: the fight, with only what is seen there");
-    d.buttons(0);
+    check(buttons(d, ALL) == ALL && stick(d), "with every button");
+    buttons(d, 0), select(d);
+    check(d.shown() == TOP && buttons(d, ALL) == (BTN_L | BTN_R | BTN_X) && !stick(d), "SELECT: the fight, with only what is seen there");
+    buttons(d, 0);
     play(d, 40, 38, 1, 1, 2);
     play(d, 60, 37, 57, 7, 1);
     check(d.scene() == BATTLE && d.shown() == TOP, "and it stays so after a great blow");
@@ -164,8 +186,8 @@ int main() {
     play(d, 45, 35, 3, 2, 4);
     check(d.scene() == BATTLE && d.shown() == BOTTOM, "an order with little to see but something to touch");
     play(d, 28, 6, 4, 3, 2);
-    check(d.scene() == RESULT && d.shown() == TOP && d.buttons(BTN_A) == BTN_A, "what it brought: the top screen, and A goes on");
-    d.buttons(0);
+    check(d.scene() == RESULT && d.shown() == TOP && buttons(d, BTN_A) == BTN_A, "what it brought: the top screen, and A goes on");
+    buttons(d, 0);
     play(d, 41, 17, 57, 7, 1);
     select(d), explore(d, 1);
     check(d.scene() == BATTLE, "a battle isn't left at once");
@@ -178,19 +200,101 @@ int main() {
     // a question in front of the map
     window = true;
     explore(d, 0.4);
-    check(d.scene() == QUESTION && d.shown() == BOTTOM && d.buttons(BTN_A) == BTN_A, "a question: its answers, by finger or button");
-    d.buttons(0), window = false;
+    check(d.scene() == QUESTION && d.shown() == BOTTOM && buttons(d, BTN_A) == BTN_A, "a question: its answers, by finger or button");
+    buttons(d, 0), window = false;
     explore(d, 0.4);
     check(d.scene() == FIELD && d.shown() == TOP, "and the street again");
+
+    // with the signs of the other screen over the top one
+    Director h;
+    hud::Sight sight;
+    sight.map = true, sight.icons = 15;
+    auto see = [&](double seconds) {
+        for (double end = now + seconds; now < end; now += 1.0 / 60) h.see(sight, now);
+    };
+    see(0.1), explore(h, 1);
+    check(h.shown() == TOP && h.overlay() == hud::EXPLORING && h.view().overlay == hud::EXPLORING, "exploring: map and icons over the street");
+    check(buttons(h, ALL) == ALL && stick(h), "with every button and the stick");
+    buttons(h, 0);
+    static hud::Arrangement a;
+    hud::arrange(hud::EXPLORING, sight, &a);
+    int opens = 0, touches = 0;
+    for (int i = 0; i < a.spot_count; i++) {
+        const hud::Spot &p = a.spots[i];
+        Finger f = {true, p.place.x + p.place.w / 2, p.place.y + p.place.h / 2};
+        t = touch(h, f);
+        if (p.other) opens++, check(!t.down && h.shown() == BOTTOM, "a finger on the map opens the whole one"), touch(h, {}), select(h);
+        else {
+            touches++;
+            check(t.down && std::abs(t.x - (p.touches.x + p.touches.w / 2)) <= 1 && std::abs(t.y - (p.touches.y + p.touches.h / 2)) <= 1, "each icon is touched where the game has it");
+            t = touch(h, {true, 470, 200});
+            check(t.down && t.x >= int(p.touches.x) && t.x < p.touches.x + p.touches.w, "a finger that slides off stays with it");
+            touch(h, {});
+        }
+    }
+    check(opens == 1 && touches == 6, "the map, L, R and four icons");
+    check(!touch(h, {true, 480, 272}).down, "the middle is no place for a finger");
+    touch(h, {});
+    select(h);
+    check(h.shown() == BOTTOM && h.overlay() == hud::NONE && !stick(h), "SELECT: the whole map, and the hero stays");
+    select(h);
+
+    sight.talking = true, see(0.05);
+    check(h.shown() == TOP && h.overlay() == hud::NONE && buttons(h, BTN_A) == BTN_A, "someone talks: nothing over it, and A goes on");
+    buttons(h, 0), sight.talking = false, see(0.2);
+    check(h.overlay() == hud::NONE, "nor between two lines");
+    see(0.4);
+    check(h.overlay() == hud::EXPLORING, "then the signs again");
+
+    play(h, 60, 37, 57, 7, 1);
+    check(h.scene() == BATTLE && h.shown() == BOTTOM, "a battle without its orders yet: the bottom screen");
+    sight = {}, sight.orders = true, sight.bars = 7, see(0.3);
+    check(h.shown() == TOP && h.overlay() == hud::FIGHTING && buttons(h, ALL) == ALL && stick(h), "with them: the fight, orders over it, every button");
+    buttons(h, 0);
+    hud::arrange(hud::FIGHTING, sight, &a);
+    uint32_t keys = 0;
+    touches = 0;
+    for (int i = 0; i < a.spot_count; i++) {
+        const hud::Spot &p = a.spots[i];
+        Input in;
+        h.act(&in, {true, p.place.x + p.place.w / 2, p.place.y + p.place.h / 2});
+        keys |= in.buttons, touches += in.touching;
+        check(in.touching == !p.button && in.buttons == p.button, "a finger on a sign does what it says");
+        h.act(&in, {});
+    }
+    check(keys == (BTN_L | BTN_R | BTN_X | BTN_START) && touches == 10, "six faces, four orders, and four buttons");
+    sight.orders = false, see(0.8);
+    check(h.shown() == TOP, "what comes between two of them changes nothing");
+    sight.task = true, see(0.4);
+    check(h.shown() == BOTTOM && buttons(h, BTN_A) == BTN_A, "an order that takes the whole bottom screen opens it");
+    buttons(h, 0), sight.orders = true, sight.task = false, see(0.2);
+    check(h.shown() == TOP, "and once it is given, the fight again");
+    sight.orders = false, sight.aiming = true, see(0.2);
+    check(h.shown() == TOP && h.overlay() == hud::AIMING && stick(h) && buttons(h, BTN_A) == BTN_A, "aiming at an enemy: where it is, with stick and button");
+    buttons(h, 0);
+    t = touch(h, {true, 480, 200});
+    check(t.down && std::abs(t.x - 160) <= 1 && t.y == 90, "and the finger"), touch(h, {});
+    sight.orders = true, sight.aiming = false, see(0.2);
+    select(h);
+    check(h.shown() == BOTTOM, "SELECT: the whole wheel");
+    sight.orders = false, sight.task = true, see(0.4), sight.orders = true, sight.task = false, see(0.2);
+    check(h.shown() == BOTTOM, "for as long as the battle lasts");
+    select(h), sight.orders = false, see(2.7);
+    check(h.shown() == BOTTOM, "the fight chosen before an order doesn't hide it");
+    Director off;
+    off.choose("hud=off"), off.see(sight, now), explore(off, 1);
+    check(off.shown() == TOP && off.overlay() == hud::NONE, "hud=off: whole screens only");
 
     Director other;
     other.choose("field=map\r\nbattle=top\nhello\n" + std::string("menu=side"));
     explore(other, 1);
-    check(other.shown() == TOP, "last version's choices are ignored");
-    play(other, 41, 17, 57, 7, 1);
-    check(other.shown() == TOP && other.buttons(BTN_A) == 0, "a battle may start with the fight");
-    other.buttons(0), select(other);
-    check(other.shown() == BOTTOM && other.buttons(BTN_A) == BTN_A, "and SELECT brings the orders");
+    check(other.shown() == TOP, "older versions' choices are ignored");
+    Director whole;
+    whole.choose("battle=bottom");
+    sight.orders = true;
+    for (int i = 0; i < 30; i++) whole.see(sight, now += 1.0 / 60);
+    play(whole, 41, 17, 57, 7, 1);
+    check(whole.shown() == BOTTOM && buttons(whole, BTN_A) == BTN_A, "a battle may stay on the bottom screen");
     std::printf("layout: %d wrong\n", failures);
     return failures != 0;
 }

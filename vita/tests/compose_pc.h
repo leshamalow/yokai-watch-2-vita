@@ -1,0 +1,27 @@
+#pragma once
+// vita/src/gxm/compose.cpp on Direct3D: what screen::show does on the console, into a picture to look into
+#include "gxm/compose.h"
+#include "hud.h"
+
+#include <vector>
+
+inline int compose_pc(const hud::Arrangement &a, backend::Image *const pictures[compose::SOURCES], std::vector<uint32_t> *rows) {
+    static backend::Image *target = backend::create(backend::Kind::Target, compose::WIDTH, compose::HEIGHT);
+    static std::vector<backend::Vertex> vertices(compose::VERTICES);
+    compose::Batch batches[compose::PIECES];
+    int draws = compose::build(a.pieces, a.piece_count, pictures, vertices.data(), batches);
+    backend::Program *program = compose::program();
+    if (!target || !program) return -1;
+    backend::begin(target);
+    for (int i = 0; i < draws; i++) {
+        backend::Uniforms u{};
+        backend::Sampler s[backend::SAMPLERS];
+        s[0] = {pictures[batches[i].source], true, backend::CLAMP, backend::CLAMP};
+        compose::uniforms(pictures[batches[i].source], &u);
+        backend::draw(program, s, u, vertices.data() + batches[i].first, batches[i].count);
+    }
+    backend::end();
+    rows->resize(size_t(compose::WIDTH) * compose::HEIGHT);
+    backend::read(target, rows->data());
+    return draws;
+}

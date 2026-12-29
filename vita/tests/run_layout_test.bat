@@ -8,5 +8,5 @@ if not defined VS echo Visual Studio Build Tools not found & exit /b 1
 call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul || exit /b 1
 if not exist "%OUT%" mkdir "%OUT%"
 cd /d "%OUT%"
-cl /nologo /std:c++20 /EHsc /W4 /WX /I"%HERE%..\src" /I"%HERE%..\..\runtime\src" /Fe:layout_test.exe "%HERE%layout_test.cpp" "%HERE%..\src\layout.cpp" || exit /b 1
+cl /nologo /std:c++20 /EHsc /W4 /WX /I"%HERE%..\src" /I"%HERE%..\..\runtime\src" /Fe:layout_test.exe "%HERE%layout_test.cpp" "%HERE%..\src\layout.cpp" "%HERE%..\src\hud.cpp" "%HERE%marks_stub.cpp" || exit /b 1
 "%OUT%\layout_test.exe"
