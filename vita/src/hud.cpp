@@ -62,6 +62,7 @@ Plan Tracker::battle(const Flat &f) {
     else if (near_to(f.x0, 83) && near_to(f.y0, 193) && near_to(f.x1, 237) && near_to(f.y1, 239)) pin_ = true;
     else if (corners_ >= 4 && near_to(w, 88) && near_to(h, 111) && std::fabs(x - 160) > 100) building_.chosen = (y > 120 ? 2 : 0) + (x > 160 ? 1 : 0); // a line around it
     else if (near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(w, 120) && near_to(h, 78)) building_.ready = true;
+    else if (corners_ >= 4 && near_to(f.x0, 110) && near_to(f.y0, 70) && near_to(f.x1, 210) && near_to(f.y1, 170)) building_.zero = true;
     else if (f.vertices == 6 && faces_ < 6 && corners_ >= 4 && w > 60 && w < 90 && near_to(w, h, 1)) { // 64 by 64, turned
         int best = 0;
         for (int i = 1; i < 6; i++)
@@ -234,9 +235,9 @@ void fighting(const Sight &s, Builder b) {
         b.spot({x - r, y - r, 2 * r, 2 * r}, {p.x - 10, p.y - 10, 20, 20});
     };
     // those behind, on a band between L and R, which turn the wheel
-    constexpr float ROW = 503, MIDDLE = 470, STEP = 88, BACK = 23;
-    b.band({MIDDLE - 140, ROW - 29, 280, 58}, 29, 0.17f, 0.14f, 0.23f, 0.62f);
-    b.band({MIDDLE - 118, ROW - 1, 236, 2}, 1, 0.8f, 0.78f, 0.86f, 0.35f);
+    constexpr float ROW = 503, MIDDLE = 409, STEP = 82, BACK = 23;
+    b.band({MIDDLE - 129, ROW - 29, 258, 58}, 29, 0.17f, 0.14f, 0.23f, 0.62f);
+    b.band({MIDDLE - 108, ROW - 1, 216, 2}, 1, 0.8f, 0.78f, 0.86f, 0.35f);
     int halo = b.a.piece_count;
     b.band({}, 40, 1, 1, 0.85f, 0); // behind the order that is chosen: placed below
     for (int i = 0; i < 3; i++) face(3 + i, MIDDLE + STEP * float(i - 1), ROW, BACK, 1);
@@ -249,6 +250,13 @@ void fighting(const Sight &s, Builder b) {
         if (s.bars >> i & 1) face(i, (26 + BAR_STEP * float(i)) * ACROSS - 23, (226 - LIFT) * DOWN, 25, 1);
     // the orders. One that can't be given now is dark, as the game has it
     constexpr float ORDER = 33, FIRST = 698, APART = 73, HEIGHT = 499;
+    // and the Zero Button before them, larger: Soultimate and Target become M Skill and Poke while it is on
+    constexpr float ZERO_R = 36, ZERO_X = 621, ZERO_Y = 496;
+    if (s.zero) {
+        const Box to = {ZERO_X - ZERO_R, ZERO_Y - ZERO_R, 2 * ZERO_R, 2 * ZERO_R};
+        Piece *z = b.piece(compose::BOTTOM, {110, 70, 100, 100}, to, ZERO_R, 0.94f);
+        z->ring = 3, z->light = 1, b.spot(to, ZERO);
+    }
     for (int i = 0; i < 4; i++) {
         bool fight = i == 0 && s.ready;
         Point p = fight ? Point{51, 35} : ORDERS[i];
@@ -260,7 +268,8 @@ void fighting(const Sight &s, Builder b) {
         o->ring = chosen ? 4.0f : 3.0f, o->light = chosen ? 1.0f : 0.06f;
         b.spot(to, {p.x - 14, p.y - 7, 28, 14});
     }
-    constexpr float KEYS = 164;
+    constexpr float KEYS = 148;
+    if (s.zero) b.mark(marks::SQUARE, ZERO_X - ZERO_R * 0.72f, ZERO_Y - ZERO_R * 0.72f, 26);
     b.mark(marks::KEY_L, MIDDLE - KEYS, ROW, 34), b.key({MIDDLE - KEYS - 22, ROW - 28, 44, 56}, frontend::BTN_L);
     b.mark(marks::KEY_R, MIDDLE + KEYS, ROW, 34), b.key({MIDDLE + KEYS - 22, ROW - 28, 44, 56}, frontend::BTN_R);
     if (!s.ready) {

@@ -110,6 +110,7 @@ private:
     uint32_t held_ = 0, stale_ = 0; // stale: held since before the game could have them
     enum { FREE, GAME, LENS_FINGER, IGNORED } finger_ = FREE; // whom the finger that is down belongs to
     LensHand hand_;
+    double zero_ = -1; // when the Zero Button was pressed last
 
 public:
     Director();

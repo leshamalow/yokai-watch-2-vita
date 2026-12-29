@@ -30,6 +30,7 @@ struct Sight { // what the latest pictures of the two screens have shown
     bool begun = false;      // that is, a way back is there but nothing else yet: it may turn out to be the next
     bool aiming = false;     // at an enemy, on the top screen, with two buttons below and no wheel
     bool ready = false;      // before it starts: FIGHT! in the place of the first
+    bool zero = false;       // the Zero Button in the middle of the wheel, which turns the watch into Model Zero and back
     int chosen = -1;         // which of the orders the game's cursor is on: Soultimate, Target, Purify, Item
     float turn[6] = {};      // how far each face is turned
     bool results = false;    // what it brought: six friends around a sign above, the rest below
@@ -74,6 +75,7 @@ struct Arrangement {
     Spot spots[24];
     int piece_count = 0, spot_count = 0;
 };
+constexpr compose::Box ZERO = {150, 110, 20, 20}; // where the Zero Button is touched, on the bottom screen
 // for the picture of the top screen under everything else, `overlay` over it: all there at `strength` 1, nothing at 0
 void arrange(Overlay overlay, const Sight &sight, Arrangement *to, float strength = 1);
 

@@ -375,6 +375,7 @@ Combat :
 | Signe | Place | Touche de la Vita | Au doigt |
 |---|---|---|---|
 | Soultimate (Âmultime), Target, Purify, Item | en bas à droite | Croix ou stick pour choisir, Rond (A) pour valider, Croix (B) pour revenir | sur le bouton |
+| **Montre Modèle Zéro** (M0), marche et arrêt | à gauche de Soultimate, plus grand | **Carré (Y)** | sur le bouton |
 | Lancer le combat (« FIGHT! ») | à la place de Soultimate, avant le combat | Rond (A) | sur le bouton |
 | Tourner la roue | de part et d'autre de la réserve | L et R | sur L ou R |
 | Un Yo-kai, devant ou en réserve | médaillons | - | comme sur la roue |
@@ -382,6 +383,12 @@ Combat :
 | Viser un ennemi (Target) | image entière | Stick ou croix, puis Rond (A) ; Croix (B) pour revenir | sur l'image, ou sur les boutons |
 | Pause | en haut à droite | START | sur le signe |
 | La roue entière | - | SELECT | - |
+
+**Le bouton Modèle Zéro** est le bouton central de la roue du jeu, le « bouton Zéro » du manuel de Nintendo. Il fait passer la montre d'un modèle à
+l'autre : Soultimate devient l'Âmultime M, qui vide trois jauges d'âme, et Target devient Poke. Les deux ronds changent donc de nom avec lui.
+Le jeu ne lui donne aucune touche, seulement une place où toucher ; Carré ne sert à rien d'autre en combat. Un appui vaut un toucher de 0,12 s au centre de la roue
+(`hud::ZERO`, `Director::act`) : assez long pour être vu, sans jamais faire tourner la roue. L et R passent en même temps, et un doigt déjà posé
+passe d'abord. Le bouton n'apparaît que si la roue le montre.
 
 Résultats : Rond (A), ou un doigt sur OK. Le jeu ne se sert pas de SELECT, et le stick droit ne fait rien.
 

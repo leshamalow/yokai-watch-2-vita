@@ -461,7 +461,11 @@ void roam(unsigned seed) {
         Sleep(200);
         float nx = pica::gpu::eye[0], nz = pica::gpu::eye[2];
         float moved = std::hypot(nx - x, nz - z);
-        if (moved > 400) std::memset(wall, 0, sizeof wall); // another place
+        if (moved > 400) { // another place: not straight back through the door
+            std::memset(wall, 0, sizeof wall);
+            heading = -1, Sleep(1200), x = pica::gpu::eye[0], z = pica::gpu::eye[2];
+            continue;
+        }
         x = nx, z = nz;
         static int turn = 0;
         if (++turn % 3 == 0) LOG("way %.1f %.0f %.0f %.0f", seconds(), x, pica::gpu::eye[1].load(), z);
@@ -477,6 +481,9 @@ void roam(unsigned seed) {
         if (wander && next < goals.size()) goal[0] = goals[next].first, goal[1] = goals[next].second, wander = false, next++, wandering = seconds();
         else if (there || seconds() - wandering > (wander ? 8 : give_up)) {
             LOG("roam: %.1f s, %s %.0f %.0f, at %.0f %.0f", seconds(), there ? "reached" : "gave up", goal[0], goal[1], x, z);
+            // in another place altogether, on the other side of a door: to the door again
+            static int again = 0;
+            if (!there && !wander && next >= 2 && std::hypot(goal[0] - x, goal[1] - z) > 900 && again++ < 4) goals.insert(goals.begin() + long(next), {goals[next - 2], goals[next - 1]});
             if (next < goals.size()) goal[0] = goals[next].first, goal[1] = goals[next].second, next++;
             else if (halt) { // the player stands there, and + options begin
                 heading = -1, found = seconds();

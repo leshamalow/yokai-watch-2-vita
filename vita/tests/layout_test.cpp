@@ -272,6 +272,24 @@ int main() {
         h.act(&in, {});
     }
     check(keys == (BTN_L | BTN_R | BTN_X | BTN_START) && touches == 10, "six faces, four orders, and four buttons");
+    // SQUARE is the watch's Zero Button, touched where the game has it
+    auto square = [&](uint32_t held, double seconds) {
+        Input in;
+        in.buttons = held;
+        h.act(&in, {}, now += seconds);
+        return in;
+    };
+    check(!square(BTN_Y, 0.02).touching, "before the watch has a Zero Button SQUARE does nothing"), square(0, 0.02);
+    sight.zero = true, see(0.1);
+    Input zero = square(BTN_Y | BTN_L, 0.02);
+    check(zero.touching && zero.touch_x == 160 && zero.touch_y == 120 && zero.buttons == BTN_L, "SQUARE touches it, and L turns the wheel all the same");
+    check(square(0, 0.05).touching, "for long enough, however short the press");
+    check(!square(0, 0.1).touching, "and no longer");
+    check(square(BTN_Y, 0.02).touching && !square(BTN_Y, 0.2).touching && !square(BTN_Y, 0.02).touching, "held down, it is one press"), square(0, 0.02);
+    square(BTN_Y, 0.02), sight.orders = false, sight.task = true, see(0.4);
+    check(!square(0, 0.01).touching && !square(BTN_Y, 0.02).touching, "nothing is touched once an order has the bottom screen"), square(0, 0.02);
+    sight.orders = true, sight.task = false, see(0.2);
+
     sight.orders = false, see(0.8);
     check(h.shown() == TOP, "what comes between two of them changes nothing");
     sight.task = true, see(0.4);

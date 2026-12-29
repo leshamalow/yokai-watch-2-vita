@@ -187,8 +187,18 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
         in->touch_x = uint16_t(std::clamp(x, t.x, t.x + t.w - 1)), in->touch_y = uint16_t(std::clamp(y, t.y, t.y + t.h - 1));
     }
 
+    // The watch's Zero Button, which the game only has as a place to touch: SQUARE, which does nothing in a battle, touches it.
+    // It isn't the wheel's business, so L and R go on meanwhile; a finger that is down comes first
+    bool zero = scene_ == BATTLE && battle_ == ORDERS && sight_.zero;
+    if (zero && (pressed & BTN_Y)) zero_ = now;
+    if (zero && zero_ >= 0 && now - zero_ < 0.12 && !in->touching && !by_finger) {
+        in->touching = true;
+        in->touch_x = uint16_t(hud::ZERO.x + hud::ZERO.w / 2), in->touch_y = uint16_t(hud::ZERO.y + hud::ZERO.h / 2);
+    } else zero_ = -1;
+
     uint32_t allowed = all_act() ? ~uint32_t(BTN_SELECT) : 0;
     if (!allowed && scene_ == BATTLE) allowed = BTN_L | BTN_R | BTN_X; // turning the Yo-kai Wheel and speeding up are seen above as well
+    if (zero) allowed &= ~uint32_t(BTN_Y);
     stale_ = (stale_ | ~allowed) & held;
     in->buttons = (held & ~stale_) | by_finger;
     if (!all_act()) in->circle_x = in->circle_y = 0;

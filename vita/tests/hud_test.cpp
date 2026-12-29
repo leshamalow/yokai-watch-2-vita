@@ -154,7 +154,7 @@ static void tracks() {
         float r = a[2] == 0 || a[2] == 180 ? 32.0f : 43.7f;
         wheel.push_back({1, FACE, 6, a[0] - r, a[1] - r, a[0] + r, a[1] + r, a[2] / 57.3f});
     }
-    wheel.push_back({1, UI, 294, 110, 70, 210, 170}), wheel.push_back({1, UI, 96, 228, 4, 316, 115}); // the middle; the cursor
+    wheel.push_back({1, UI, 102, 110, 70, 210, 170}), wheel.push_back({1, UI, 96, 228, 4, 316, 115}); // the middle; the cursor
     std::vector<Flat> menu = wheel;
     menu.push_back({1, UI, 24, 0, 0, 320, 240});
     std::vector<Flat> bars, won, map = {{1, 5, 6, -144, -61, 879, 962}, {1, SIGNS, 6, 137, 97, 147, 110}, {1, SIGNS, 6, 152, 112, 168, 128}, {1, FRAME, 54, 0, 0, 320, 240}, {1, 7, 174, 56, 3, 263, 17}, {1, FRAME, 18, 8, 198, 81, 240}};
@@ -168,6 +168,7 @@ static void tracks() {
         picture(0, bars), picture(1, wheel);
         hud::Sight s = tracker.sight();
         check(s.orders && !s.ready && s.chosen == 1 && !s.map, "a battle's orders are seen, whatever is shown");
+        check(s.zero, "and the Zero Button");
         check(std::fabs(s.turn[0] * 57.3f + 60) < 1 && std::fabs(s.turn[4] * 57.3f - 180) < 1, "and how the faces are turned");
         picture(1, menu);
         check(!tracker.sight().orders && tracker.sight().task && !tracker.sight().begun, "a menu over them is seen");
@@ -249,7 +250,7 @@ int main(int argc, char **argv) {
     check(rows[208u * compose::WIDTH + 736] == bare[208u * compose::WIDTH + 736], "an icon the game doesn't have isn't there");
     // a battle
     hud::Sight battle;
-    battle.orders = true, battle.bars = 7, battle.chosen = 1;
+    battle.orders = battle.zero = true, battle.bars = 7, battle.chosen = 1;
     for (int i = 0; i < 3; i++) battle.turn[i] = float(i - 1) * 1.0471976f, battle.turn[3 + i] = float(i == 0 ? 4 : i == 1 ? 3 : 2) * 1.0471976f;
     pictures[compose::TOP] = fight(38).image(), pictures[compose::BOTTOM] = wheel().image();
     hud::arrange(hud::FIGHTING, battle, &a);
@@ -257,6 +258,14 @@ int main(int argc, char **argv) {
     write_png(folder + "/hud_fighting.png", rows.data(), compose::WIDTH, compose::HEIGHT);
     std::printf("fighting: %d pieces in %d draws, %d places for a finger\n", a.piece_count, draws, a.spot_count);
     check(draws <= 4, "few draws in a battle too"), apart();
+    auto zeros = [&] {
+        int n = 0;
+        for (int i = 0; i < a.spot_count; i++) n += a.spots[i].touches.x == hud::ZERO.x && a.spots[i].touches.y == hud::ZERO.y;
+        return n;
+    };
+    check(zeros() == 1, "the Zero Button has its place");
+    battle.zero = false, hud::arrange(hud::FIGHTING, battle, &a), battle.zero = true;
+    check(!zeros(), "and none before the watch has it");
     battle.orders = false;
     hud::arrange(hud::FIGHTING, battle, &a);
     check(a.piece_count == 1 && !a.spot_count, "nothing when the orders aren't there");
