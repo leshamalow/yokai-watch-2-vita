@@ -239,6 +239,13 @@ int main() {
     check(h.shown() == BOTTOM && h.overlay() == hud::NONE && !stick(h), "SELECT: the whole map, and the hero stays");
     select(h);
 
+    see(0.2);
+    check(h.view().strength == 1, "the signs are all there");
+    sight.shaded = true, see(0.05);
+    check(h.view().strength == 0, "not with a shade over the map");
+    sight.shaded = false, see(0.08);
+    check(h.view().strength > 0.2f && h.view().strength < 0.8f, "then they come back"), see(0.2);
+    check(h.view().strength == 1, "for good");
     sight.talking = true, see(0.05);
     check(h.shown() == TOP && h.overlay() == hud::NONE && buttons(h, BTN_A) == BTN_A, "someone talks: nothing over it, and A goes on");
     buttons(h, 0), sight.talking = false, see(0.2);

@@ -111,7 +111,8 @@ Plan Tracker::draw(const Flat &f) {
         }
         return plan;
     }
-    if (f.texture == MAP_FRAME) {
+    if (f.vertices == 6 && f.x0 < 1 && f.y0 < 1 && f.x1 > 319 && f.y1 > 239) building_.shaded = true;
+    else if (f.texture == MAP_FRAME) {
         float x = (f.x0 + f.x1) / 2;
         if (f.y1 > 230 && f.y0 > 190)
             for (int i = 0; i < ICONS; i++)
@@ -180,7 +181,7 @@ struct Builder {
 // Exploring. The radar, day or night, and the objective are the top screen's own already: above on the right, and along the
 // lower edge when the player stands still
 void exploring(const Sight &s, Builder b) {
-    if (!s.map) return;
+    if (!s.map || s.shaded) return;
     // the map, with the place's name over it, on the left above the objective
     constexpr Box PANEL = {14, 286, 258, 184};
     constexpr float BAR = 28, EDGE = 4, ENLARGED = 1.3f;
@@ -211,8 +212,9 @@ void exploring(const Sight &s, Builder b) {
         if (!(s.icons >> u.icon & 1)) continue;
         const Dome &d = DOMES[u.icon];
         Box to = {u.x - R, u.y - R, 2 * R, 2 * R};
-        Piece *p = b.piece(compose::BOTTOM, {d.x - d.r, d.y - d.r, 2 * d.r, 2 * d.r}, to, R, 0.92f);
-        p->ring = 2.5f, p->light = 1;
+        float r = u.icon == PAD ? 35.5f : d.r; // its name is wider than its dome: from 10 to 69 in French
+        Piece *p = b.piece(compose::BOTTOM, {d.x - r, d.y - r, 2 * r, 2 * r}, to, R, 0.92f);
+        p->ring = u.icon == PAD ? 4 : 2.5f, p->light = 1;
         b.spot(to, {d.x - 12, d.y - 14, 24, 20});
     }
     for (const Bubble &u : BUBBLES)
@@ -297,7 +299,7 @@ void results(const Sight &s, Builder b) {
 }
 } // namespace
 
-void arrange(Overlay overlay, const Sight &sight, Arrangement *to) {
+void arrange(Overlay overlay, const Sight &sight, Arrangement *to, float strength) {
     to->piece_count = to->spot_count = 0;
     Builder b{*to};
     b.piece(compose::TOP, {0, 0, 400, 240}, {0, 0, compose::WIDTH, compose::HEIGHT}); // all of the console's screen
@@ -305,6 +307,7 @@ void arrange(Overlay overlay, const Sight &sight, Arrangement *to) {
     if (overlay == FIGHTING) fighting(sight, b);
     if (overlay == AIMING) aiming(sight, b);
     if (overlay == RESULTS) results(sight, b);
+    for (int i = 1; i < to->piece_count && strength < 1; i++) to->pieces[i].alpha *= strength;
 }
 
 } // namespace hud

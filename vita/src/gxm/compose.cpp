@@ -52,8 +52,8 @@ backend::Program *program() {
                             "    float2 q = abs(at) - reach + edge.x;\n"
                             "    float outside = length(max(q, float2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - edge.x;\n" // how far, in pixels
                             "    float line_ = saturate(outside + edge.y + 0.5f) * saturate(edge.y * 100.0f);\n"
-                            "    float3 c = lerp(t.rgb * color.rgb, float3(t.a, t.a, t.a) * edge.z, line_);\n"
-                            "    return float4(c, t.a) * (color.a * saturate(0.5f - outside));\n}\n",
+                            "    float4 c = lerp(float4(t.rgb * color.rgb, t.a), float4(edge.z, edge.z, edge.z, 1.0f), line_);\n" // the line is whole, whatever is under it
+                            "    return c * (color.a * saturate(0.5f - outside));\n}\n",
                             {true, 0x71710000});
     return made;
 }

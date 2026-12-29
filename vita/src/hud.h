@@ -20,6 +20,7 @@ struct Sight { // what the latest pictures of the two screens have shown
     bool layer = false;      // the bottom one was drawn as signs without their background
     bool talking = false;    // a box of text along the lower edge of the top one, where the signs would be
     bool map = false;        // exploring: the map's frame
+    bool shaded = false;     // and a shade over all of it: the game is on its way to something else, or back
     float arrow[2] = {160, 120}; // where the player is on it
     float title[2] = {60, 260};  // the place's name, from left to right
     uint32_t icons = 0;      // one bit each
@@ -72,7 +73,7 @@ struct Arrangement {
     Spot spots[24];
     int piece_count = 0, spot_count = 0;
 };
-// for the picture of the top screen under everything else, `overlay` over it
-void arrange(Overlay overlay, const Sight &sight, Arrangement *to);
+// for the picture of the top screen under everything else, `overlay` over it: all there at `strength` 1, nothing at 0
+void arrange(Overlay overlay, const Sight &sight, Arrangement *to, float strength = 1);
 
 } // namespace hud

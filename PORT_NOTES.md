@@ -340,6 +340,7 @@ messages, aux questions, aux ordres qui se jouent dessus (tracer, trancher, choi
 | Combat | Haut, avec les six Yo-kai et les quatre ordres. **Bas** pendant un ordre qui se joue dessus |
 | Target | Haut, où se trouve le viseur, avec les deux boutons du bas (Retour, épingle) |
 | Quelqu'un parle | Haut, seul : la bulle de texte occupe la place des signes, qui s'effacent |
+| Entrée ou sortie de la loupe | Haut, seul : les signes s'effacent dès que le jeu assombrit sa carte, et reviennent en 0,15 s |
 | Résultat du combat | Les deux réunis : les six cartes à gauche, expérience, argent et objets à droite |
 | Loupe, scène, film, dialogue | Haut |
 | Yo-kai Pad, message à fermer, question, menus du titre | **Bas** |
@@ -399,7 +400,7 @@ Dans `ux0:data/clockwork/layouts.txt` : `hud=off` pour revenir aux écrans entie
 `detail=2` pour calculer l'image du haut en 800 x 480 (coût non mesuré).
 
 **Confirmé sur console** le 29 décembre à 13 h 27, en exploration : places, noms, touches affichées, et 29 à 31 vraies images par seconde
-avec les signes. Pas encore confirmés : le combat, les résultats, le doigt sur les signes.
+avec les signes. Pas encore confirmés : le combat, les résultats, le doigt sur les signes, et le retrait des signes pendant les fondus.
 
 **Vérifié sur PC** :
 

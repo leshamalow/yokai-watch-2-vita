@@ -177,7 +177,10 @@ static void tracks() {
         picture(1, {{1, 2, 552, 51, 11, 268, 229}, {1, UI, 42, 0, 0, 320, 240}, {1, UI, 36, 0, 193, 74, 239}, {1, UI, 30, 83, 193, 237, 239}});
         check(!tracker.sight().orders && tracker.sight().aiming, "aiming doesn't");
         picture(1, map), s = tracker.sight();
-        check(s.map && s.icons == 1 && s.arrow[0] == 160 && s.title[0] == 56 && s.title[1] == 263 && s.layer == (o == hud::EXPLORING), "the map is");
+        check(s.map && s.icons == 1 && s.arrow[0] == 160 && s.title[0] == 56 && s.title[1] == 263 && s.layer == (o == hud::EXPLORING) && !s.shaded, "the map is");
+        std::vector<Flat> shade = map;
+        shade.push_back({1, UI, 6, 0, 0, 320, 240}), picture(1, shade);
+        check(tracker.sight().map && tracker.sight().shaded, "and a shade over it, on the way to something else");
         picture(0, {{0, 9, 18, 14, 163, 386, 238}}), picture(1, map);
         check(tracker.sight().talking, "someone talking is");
         picture(0, {{0, 9, 18, 0, 211, 400, 243}}), picture(1, map);
@@ -213,6 +216,10 @@ int main(int argc, char **argv) {
     check(draws > 0 && draws <= 4, "few draws");
     check(at(2, 100) == (street().p[size_t(100 / 2.267f) * 400] & 0xFFFFFF) && at(957, 300) != 0, "the game fills the whole screen");
     check(at(480, 272) == at(480, 270), "nothing over the middle");
+    sight.shaded = true, hud::arrange(hud::EXPLORING, sight, &a), sight.shaded = false;
+    check(a.piece_count == 1 && !a.spot_count, "nothing over the game while its map is in the shade");
+    hud::arrange(hud::EXPLORING, sight, &a, 0.5f);
+    check(a.pieces[0].alpha == 1 && a.piece_count > 1 && a.pieces[1].alpha < 0.5f, "halfway back, the signs are faint and the game isn't");
     hud::arrange(hud::NONE, sight, &a);
     check(a.piece_count == 1 && !a.spot_count, "nothing over the game when nothing is wanted");
     std::vector<uint32_t> bare;

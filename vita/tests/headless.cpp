@@ -153,7 +153,7 @@ void compose_now() {
         std::lock_guard lk(director_lock);
         v = director.view();
     }
-    if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, &a);
+    if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, &a, v.strength);
     else a.piece_count = 1, a.spot_count = 0, a.pieces[0] = {}, a.pieces[0].source = compose::BOTTOM, a.pieces[0].from = {0, 0, 320, 240}, a.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
     std::vector<uint32_t> rows, below(320 * 240);
     int draws = compose_pc(a, sources, &rows);

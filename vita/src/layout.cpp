@@ -90,6 +90,8 @@ void Director::see(const hud::Sight &sight, double now) {
     else if (now - results_since_ > 0.12) results_ = sight.results;
     if (sight.talking) talked_ = now;
     talking_ = now - talked_ < 0.4; // from one line to the next the box may be gone for a moment
+    if (overlay() == hud::NONE || (overlay() == hud::EXPLORING && (!sight.map || sight.shaded))) without_ = now;
+    strength_ = float(std::clamp((now - without_) / 0.15, 0.0, 1.0));
 }
 
 Screen Director::home() const {
@@ -104,7 +106,7 @@ hud::Overlay Director::overlay() const {
 
 View Director::view() const {
     View v = view_of(shown());
-    v.overlay = overlay();
+    v.overlay = overlay(), v.strength = strength_;
     return v;
 }
 

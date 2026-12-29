@@ -37,6 +37,7 @@ struct View { // the one screen shown, where, and what goes over it
     Screen screen = TOP;
     Rect place;
     hud::Overlay overlay = hud::NONE;
+    float strength = 1; // of that, while it comes back
 };
 
 Scene classify(const pica::SceneInfo &s);
@@ -80,6 +81,8 @@ private:
     bool results_ = false; // than its orders or an aim takes it whole. What it brought
     double orders_since_ = 0, results_since_ = 0, talked_ = -1; // when there was a box of text last
     bool talking_ = false;
+    double without_ = -1; // when there was nothing over the picture last
+    float strength_ = 1;
     hud::Arrangement places_;
     hud::Spot spot_; // what the finger is on
     Scene scene_ = OTHER, candidate_ = OTHER;
