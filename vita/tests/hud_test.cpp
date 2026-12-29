@@ -93,7 +93,7 @@ static Screen wheel() {
         s.fill(i & 1 ? 160.0f : 0, i & 2 ? 120.0f : 0, i & 1 ? 320.0f : 160, i & 2 ? 240.0f : 120, rgb(CORNER[i]));
         s.fill(LABEL[i][0] - 32, LABEL[i][1] - 6, LABEL[i][0] + 32, LABEL[i][1] + 6, rgb(i & 1 ? 0xFFFFFF : 0x909090), [](float x, float) { return std::fmod(x, 8.0f) < 5; });
     }
-    s.disc(160, 120, 118, rgb(0x2A2430)), s.disc(160, 120, 46, rgb(0x9080C0));
+    s.disc(160, 120, 118, rgb(0x2A2430)), s.fill(97, 30, 160, 63, rgb(0xE84038)), s.disc(160, 120, 46, rgb(0x9080C0)), s.fill(121, 97, 199, 143, rgb(0xFFFFFF), [](float x, float) { return std::fmod(x, 20.0f) < 14; });
     constexpr float FACE[6][2] = {{86, 77}, {160, 34}, {234, 77}, {234, 163}, {160, 206}, {86, 163}}, SOUL[6][2] = {{58, 107}, {118.5f, 24}, {220.5f, 35}, {262, 129}, {201.5f, 212}, {99.5f, 201}};
     constexpr uint32_t COLOR[6] = {0xF08040, 0x5070D0, 0xE8E8F0, 0x60C080, 0xD060B0, 0xD0C050};
     for (int i = 0; i < 6; i++) { // each looks outwards: a dark brow on that side
@@ -154,10 +154,12 @@ static void tracks() {
         float r = a[2] == 0 || a[2] == 180 ? 32.0f : 43.7f;
         wheel.push_back({1, FACE, 6, a[0] - r, a[1] - r, a[0] + r, a[1] + r, a[2] / 57.3f});
     }
+    wheel.push_back({1, 1, 24, 97, 30, 223, 62.8f}); // the links between the three in front
     wheel.push_back({1, UI, 102, 110, 70, 210, 170}), wheel.push_back({1, UI, 96, 228, 4, 316, 115}); // the middle; the cursor
     std::vector<Flat> menu = wheel;
     menu.push_back({1, UI, 24, 0, 0, 320, 240});
-    std::vector<Flat> bars, won, map = {{1, 5, 6, -144, -61, 879, 962}, {1, SIGNS, 6, 137, 97, 147, 110}, {1, SIGNS, 6, 152, 112, 168, 128}, {1, FRAME, 54, 0, 0, 320, 240}, {1, 7, 174, 56, 3, 263, 17}, {1, FRAME, 18, 8, 198, 81, 240}};
+    std::vector<Flat> bars, won, map = {{1, 5, 6, -144, -61, 879, 962}, {1, SIGNS, 6, 137, 97, 147, 110}, {1, SIGNS, 6, 152, 112, 168, 128}, {1, FRAME, 54, 0, 0, 320, 240}, {1, 7, 174, 56, 3, 263, 17}, {1, FRAME, 24, 8, 198, 81, 240}, {1, FRAME, 30, 296, 172, 319, 195}, {1, FRAME, 30, 296, 36, 319, 59}};
+    std::vector<Flat> whole_area = {{1, 5, 6, -144, -61, 879, 962}, {1, FRAME, 54, 0, 0, 320, 240}, {1, FRAME, 30, 296, 36, 319, 59}, {1, FRAME, 6, 3, 208, 79, 240}, {1, FRAME, 24, 139, 22, 181, 41}, {1, FRAME, 30, 296, 172, 319, 195}};
     for (int i = 0; i < 3; i++) bars.push_back({0, 9, 6, 22 + 122.0f * float(i), 229, 127 + 122.0f * float(i), 238});
     constexpr float WON[6][2] = {{18, 46}, {142, 26}, {266, 46}, {266, 142}, {142, 164}, {18, 142}};
     won = {{0, 0, 6, 0, 0, 400, 240}, {0, 3, 270, 16, 24, 384, 114}, {0, 3, 270, 16, 140.1f, 384, 232}};
@@ -169,6 +171,7 @@ static void tracks() {
         hud::Sight s = tracker.sight();
         check(s.orders && !s.ready && s.chosen == 1 && !s.map, "a battle's orders are seen, whatever is shown");
         check(s.zero, "and the Zero Button");
+        check(s.unity[0] && s.unity[1], "and a Unity of three");
         check(std::fabs(s.turn[0] * 57.3f + 60) < 1 && std::fabs(s.turn[4] * 57.3f - 180) < 1, "and how the faces are turned");
         picture(1, menu);
         check(!tracker.sight().orders && tracker.sight().task && !tracker.sight().begun, "a menu over them is seen");
@@ -176,9 +179,20 @@ static void tracks() {
         choice.push_back({1, UI, 36, 0, 193, 74, 239}), picture(1, choice);
         check(!tracker.sight().orders && !tracker.sight().aiming && tracker.sight().task && tracker.sight().begun, "an order that asks whom it is for takes the bottom screen");
         picture(1, {{1, 2, 552, 51, 11, 268, 229}, {1, UI, 42, 0, 0, 320, 240}, {1, UI, 36, 0, 193, 74, 239}, {1, UI, 30, 83, 193, 237, 239}});
-        check(!tracker.sight().orders && tracker.sight().aiming, "aiming doesn't");
+        check(!tracker.sight().orders && tracker.sight().aiming && !tracker.sight().poking, "aiming doesn't");
+        std::vector<Flat> poke;
+        for (int i = 0; i < 6; i++) poke.push_back({1, 2, 48, 51 + 27.0f * float(i), 11, 131 + 27.0f * float(i), 229});
+        poke.push_back({1, UI, 42, 0, 0, 320, 240}), poke.push_back({1, UI, 36, 0, 193, 74, 239}), picture(1, poke);
+        check(tracker.sight().poking && !tracker.sight().aiming && !tracker.sight().task, "nor does aiming a poke, which has one button");
+        picture(1, {{1, UI, 42, 0, 0, 320, 240}, {1, UI, 36, 0, 193, 74, 239}});
+        check(tracker.sight().poking, "with the dial or without");
+        poke.push_back({1, UI, 24, 100, 80, 220, 160}), picture(1, poke);
+        check(!tracker.sight().poking && tracker.sight().task, "but whatever has more to it does");
         picture(1, map), s = tracker.sight();
         check(s.map && s.icons == 1 && s.arrow[0] == 160 && s.title[0] == 56 && s.title[1] == 263 && s.layer == (o == hud::EXPLORING) && !s.shaded, "the map is");
+        check(s.names && s.area && !s.area_open, "with its two switches");
+        picture(1, whole_area), s = tracker.sight();
+        check(s.map && s.area_open && !s.icons, "the whole area's map is something else");
         std::vector<Flat> shade = map;
         shade.push_back({1, UI, 6, 0, 0, 320, 240}), picture(1, shade);
         check(tracker.sight().map && tracker.sight().shaded, "and a shade over it, on the way to something else");
@@ -205,7 +219,7 @@ int main(int argc, char **argv) {
     if (!backend::init()) return std::puts("no Direct3D"), 1;
     backend::Image *pictures[compose::SOURCES] = {street().image(), map(15).image(), marks::picture(), nullptr};
     hud::Sight sight;
-    sight.map = true, sight.icons = 15, sight.title[0] = 56, sight.title[1] = 263;
+    sight.map = sight.names = sight.area = true, sight.icons = 15, sight.title[0] = 56, sight.title[1] = 263;
     static hud::Arrangement a;
     std::vector<uint32_t> rows;
     auto at = [&](float x, float y) { return rows[size_t(y) * compose::WIDTH + size_t(x)] & 0xFFFFFF; };
@@ -242,6 +256,9 @@ int main(int argc, char **argv) {
     };
     apart();
 
+    // the whole area's map above
+    sight.area_open = true, hud::arrange(hud::EXPLORING, sight, &a), sight.area_open = false, apart();
+    compose_pc(a, pictures, &rows), write_png(folder + "/hud_area.png", rows.data(), compose::WIDTH, compose::HEIGHT);
     // the start of the game: one icon only
     sight.icons = 1u << hud::PAD, sight.title[0] = 76, sight.title[1] = 245, sight.arrow[0] = 187, sight.arrow[1] = 148;
     pictures[compose::BOTTOM] = map(1).image();
@@ -250,7 +267,7 @@ int main(int argc, char **argv) {
     check(rows[208u * compose::WIDTH + 736] == bare[208u * compose::WIDTH + 736], "an icon the game doesn't have isn't there");
     // a battle
     hud::Sight battle;
-    battle.orders = battle.zero = true, battle.bars = 7, battle.chosen = 1;
+    battle.orders = battle.zero = battle.unity[0] = true, battle.bars = 7, battle.chosen = 1;
     for (int i = 0; i < 3; i++) battle.turn[i] = float(i - 1) * 1.0471976f, battle.turn[3 + i] = float(i == 0 ? 4 : i == 1 ? 3 : 2) * 1.0471976f;
     pictures[compose::TOP] = fight(38).image(), pictures[compose::BOTTOM] = wheel().image();
     hud::arrange(hud::FIGHTING, battle, &a);

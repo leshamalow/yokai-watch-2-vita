@@ -49,7 +49,7 @@ struct Finger {
     float x = 0, y = 0;
 };
 
-// What moves the Yo-kai Lens over the top screen. The game takes a fixed step a picture, all or nothing, from the stick, and a finger
+// What moves the Yo-kai Lens over the top screen, and the sight in a battle. The game takes a fixed step a picture, all or nothing, from the stick, and a finger
 // on the bottom screen, which isn't shown. Here both end up alike: the lens starts and stops softly, and never jumps
 class LensHand {
 public:
@@ -105,6 +105,7 @@ private:
     hud::Spot spot_; // what the finger is on
     Scene scene_ = OTHER, candidate_ = OTHER;
     int seen_ = 0; // how often the candidate was
+    int below_ = 0; // draws of the bottom screen
     double since_ = 0;
     uint64_t serial_ = 0;
     uint32_t held_ = 0, stale_ = 0; // stale: held since before the game could have them

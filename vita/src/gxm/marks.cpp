@@ -55,7 +55,7 @@ Canvas point(Mark m, float x, float y) { // from the middle of its cell
     Canvas c;
     auto disc = [&] { c.paint(std::hypot(x, y) - 14, PALE), c.paint(std::hypot(x, y) - 12.6f, DARK); };
     switch (m) {
-    case PLAIN: c = {1, 1, 1, 1}; break;
+    case PLAIN: if (std::max(std::fabs(x), std::fabs(y)) < 12) c = {1, 1, 1, 1}; break; // its neighbors' edges stay clear
     case TRIANGLE:
         disc();
         c.paint(std::min({to_line(x, y, 0, -7, 6.4f, 4.4f), to_line(x, y, 6.4f, 4.4f, -6.4f, 4.4f), to_line(x, y, -6.4f, 4.4f, 0, -7)}) - 1.2f, {0.35f, 0.88f, 0.62f, 1});
@@ -83,8 +83,7 @@ Canvas point(Mark m, float x, float y) { // from the middle of its cell
         }
         break;
     case PAUSE:
-        c.paint(std::hypot(x, y) - 14, PALE), c.paint(std::hypot(x, y) - 12.6f, DARK);
-        c.paint(std::min(to_box(x, y, -3.6f, 0, 1.9f, 6, 0.6f), to_box(x, y, 3.6f, 0, 1.9f, 6, 0.6f)), PALE);
+        for (float o : {-5.0f, 5.0f}) c.paint(to_box(x, y, o, 0, 4.2f, 10.2f, 1.5f), DARK), c.paint(to_box(x, y, o, 0, 2.6f, 8.6f, 0.8f), PALE);
         break;
     case KEY_SELECT:
     case KEY_START:

@@ -21,6 +21,7 @@ struct Piece {
     float alpha = 1;
     float ring = 0;    // this wide a line along its edge
     float light = 1;   // the line's color, from black to white
+    float rim = 0;     // this wide a dark line outside of that one
     float tint[3] = {1, 1, 1};
     float turn = 0;    // `from` is turned clockwise by this around its middle: what is drawn at an angle there comes out upright
 };

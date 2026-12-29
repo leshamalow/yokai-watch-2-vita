@@ -30,7 +30,7 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
             v.tex2[0] = p.to.w / 2, v.tex2[1] = p.to.h / 2;
             for (int k = 0; k < 3; k++) v.color[k] = p.tint[k];
             v.color[3] = p.alpha;
-            v.quat[0] = std::min({p.radius, p.to.w / 2, p.to.h / 2}), v.quat[1] = p.ring, v.quat[2] = p.light;
+            v.quat[0] = std::min({p.radius, p.to.w / 2, p.to.h / 2}), v.quat[1] = p.ring, v.quat[2] = p.light, v.quat[3] = p.rim;
             to[at++] = v;
         }
         batches[draws - 1].count += 6;
@@ -62,8 +62,10 @@ backend::Program *program() {
                             "    float4 t = tex2D(tex0, place);\n"
                             "    float2 q = abs(at) - reach + edge.x;\n"
                             "    float outside = length(max(q, float2(0.0f, 0.0f))) + min(max(q.x, q.y), 0.0f) - edge.x;\n" // how far, in pixels
-                            "    float line_ = saturate(outside + edge.y + 0.5f) * saturate(edge.y * 100.0f);\n"
+                            "    float line_ = saturate(outside + edge.y + edge.w + 0.5f) * saturate(edge.y * 100.0f);\n"
+                            "    float rim = saturate(outside + edge.w + 0.5f) * saturate(edge.w * 100.0f);\n"
                             "    float4 c = lerp(float4(t.rgb * color.rgb, t.a), float4(edge.z, edge.z, edge.z, 1.0f), line_);\n" // the line is whole, whatever is under it
+                            "    c = lerp(c, float4(0.06f, 0.07f, 0.11f, 1.0f), rim);\n"
                             "    return c * (color.a * saturate(0.5f - outside));\n}\n",
                             {true, 0x71710000});
     return made;

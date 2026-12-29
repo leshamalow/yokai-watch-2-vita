@@ -30,6 +30,7 @@ static bool shows(const pica::SceneInfo &s, Pair p) { return shows(s, p.a) && sh
 Scene classify(const pica::SceneInfo &s) {
     if (shows(s, PAD)) return MENU;
     if (s.bottom_draws <= 1) return CUTSCENE; // nothing on the bottom screen
+    if (shows(s, MINIMAP) && !shows(s, WINDOW.a)) return FIELD; // even with nothing above yet: the whole area's map comes there
     if (s.top_3d_draws > 0) {
         if (shows(s, WINDOW)) return QUESTION;
         if (shows(s, MINIMAP)) return FIELD;
@@ -57,7 +58,7 @@ Director::Director() {
 
 bool Director::follow(const pica::SceneInfo &scene, double now) {
     if (scene.serial == serial_) return false;
-    serial_ = scene.serial;
+    serial_ = scene.serial, below_ = scene.bottom_draws;
     Scene s = classify(scene);
     if (scene_ == BATTLE && s == CUTSCENE && scene.bottom_draws >= 2) s = BATTLE; // an order that needs a finger may have little to it
     if (results_) s = RESULT; // seen for what it is, however many draws it has
@@ -80,9 +81,9 @@ bool Director::follow(const pica::SceneInfo &scene, double now) {
 
 void Director::see(const hud::Sight &sight, double now) {
     sight_ = sight, seen_once_ = true;
-    auto next = sight.orders ? ORDERS : sight.aiming ? AIMING : TASK;
+    auto next = sight.orders ? ORDERS : sight.aiming || (sight.poking && below_ <= 8) ? AIMING : TASK;
     if (next == battle_ || next != battle_next_) orders_since_ = now, battle_next_ = next;
-    else if (now - orders_since_ > (next != TASK ? 0.1 : sight.begun ? 0.6 : sight.task ? 0.3 : 2.5)) { // not for what comes between two of them, nor for a won battle's last moments
+    else if (now - orders_since_ > (next != TASK ? 0.1 : sight.begun ? (sight.bare ? 1.0 : 0.6) : sight.task ? 0.3 : 2.5)) { // not for what comes between two of them, nor for a won battle's last moments
         battle_ = next;
         // an order that needs the bottom screen whole: it opens, even if the player preferred to watch the last time
         if (battle_ == TASK && chosen_[BATTLE] == TOP + 1) chosen_[BATTLE] = 0;
@@ -159,9 +160,8 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
 
     in->touching = false;
     uint32_t by_finger = 0;
-    bool lens = scene_ == LENS && shown() == TOP;
+    bool lens = shown() == TOP && (scene_ == LENS || overlay() == hud::AIMING);
     if (!f.down) finger_ = FREE;
-    else if (finger_ == FREE && lens) finger_ = LENS_FINGER;
     else if (finger_ == LENS_FINGER && !lens) finger_ = IGNORED;
     else if (finger_ == FREE) { // what is it on?
         finger_ = IGNORED;
@@ -176,6 +176,7 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
             }
             if (finger_ == GAME && spot_.other) flip();
         }
+        if (finger_ == IGNORED && lens) finger_ = LENS_FINGER;
     }
     if (finger_ == LENS_FINGER) hand_.finger(in, f, now);
     else hand_.lift();

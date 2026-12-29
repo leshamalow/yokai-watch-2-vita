@@ -56,6 +56,9 @@ static bool near_to(float a, float b, float by = 2) { return std::fabs(a - b) <=
 
 Plan Tracker::battle(const Flat &f) {
     float w = f.x1 - f.x0, h = f.y1 - f.y0, x = (f.x0 + f.x1) / 2, y = (f.y0 + f.y1) / 2;
+    // the watch's dial, in six parts around the middle, there or not
+    bool dial = !corners_ && f.vertices == 48 && f.x0 > 50 && f.x1 < 270 && f.y0 > 10 && f.y1 < 230;
+    dial_ += dial, below_ += !dial, frame_ |= !corners_ && f.vertices == 42 && w > 318 && h > 238;
     if (near_to(w, 95) && near_to(h, 120) && (near_to(f.x0, 0) || near_to(f.x1, 320)) && (near_to(f.y0, 1) || near_to(f.y0, 121))) corners_++;
     else if (corners_ >= 4 && w > 318 && h > 238) covered_ = true; // a menu over it all
     else if (near_to(f.x0, 0) && near_to(f.y0, 193) && near_to(f.x1, 74) && near_to(f.y1, 239)) back_ = true; // a way back: an order is being given
@@ -63,6 +66,8 @@ Plan Tracker::battle(const Flat &f) {
     else if (corners_ >= 4 && near_to(w, 88) && near_to(h, 111) && std::fabs(x - 160) > 100) building_.chosen = (y > 120 ? 2 : 0) + (x > 160 ? 1 : 0); // a line around it
     else if (near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(w, 120) && near_to(h, 78)) building_.ready = true;
     else if (corners_ >= 4 && near_to(f.x0, 110) && near_to(f.y0, 70) && near_to(f.x1, 210) && near_to(f.y1, 170)) building_.zero = true;
+    else if (corners_ >= 4 && near_to(f.y0, 30, 1.5f) && near_to(f.y1, 62.8f, 1.5f) && (near_to(f.x0, 97) || near_to(f.x0, 160)) && (near_to(f.x1, 160) || near_to(f.x1, 223)))
+        building_.unity[0] |= f.x0 < 120, building_.unity[1] |= f.x1 > 200; // the links between those in front
     else if (f.vertices == 6 && faces_ < 6 && corners_ >= 4 && w > 60 && w < 90 && near_to(w, h, 1)) { // 64 by 64, turned
         int best = 0;
         for (int i = 1; i < 6; i++)
@@ -115,7 +120,9 @@ Plan Tracker::draw(const Flat &f) {
     if (f.vertices == 6 && f.x0 < 1 && f.y0 < 1 && f.x1 > 319 && f.y1 > 239) building_.shaded = true;
     else if (f.texture == MAP_FRAME) {
         float x = (f.x0 + f.x1) / 2;
-        if (f.y1 > 230 && f.y0 > 190)
+        if (near_to(f.x0, 296) && near_to(f.x1, 319)) (f.y0 < 100 ? building_.names : building_.area) = true;
+        else if (near_to(f.x0, 3) && near_to(f.y0, 208) && near_to(f.x1, 79)) building_.area_open = true; // the way back from it
+        else if (f.y1 > 230 && f.y0 > 190)
             for (int i = 0; i < ICONS; i++)
                 if (x > DOMES[i].x - DOMES[i].r && x < DOMES[i].x + DOMES[i].r) building_.icons |= 1u << i;
     } else if (f.y1 < 24) building_.title[0] = std::min(building_.title[0], f.x0), building_.title[1] = std::max(building_.title[1], f.x1);
@@ -137,8 +144,8 @@ bool Tracker::done(int screen) {
     bool layer = now_[1] == EXPLORING && framed_;
     building_.layer = layer;
     building_.orders = corners_ == 4 && faces_ == 6 && !covered_ && !back_;
-    building_.aiming = !corners_ && back_ && pin_;
-    building_.task = covered_ || (back_ && !building_.aiming), building_.begun = building_.task && !covered_;
+    building_.aiming = !corners_ && back_ && pin_, building_.poking = back_ && frame_ && below_ == 2 && dial_ <= 6;
+    building_.task = covered_ || (back_ && !building_.aiming && !building_.poking), building_.begun = building_.task && !covered_, building_.bare = building_.begun && !corners_;
     if (building_.title[0] >= building_.title[1]) building_.title[0] = 60, building_.title[1] = 260;
     {
         std::lock_guard lk(lock_);
@@ -146,30 +153,50 @@ bool Tracker::done(int screen) {
         published_ = building_;
     }
     building_ = {}, building_.title[0] = 320, building_.title[1] = 0;
-    framed_ = covered_ = back_ = pin_ = false, corners_ = faces_ = 0;
+    framed_ = covered_ = back_ = pin_ = frame_ = false, corners_ = faces_ = below_ = dial_ = 0;
     return layer;
 }
 
 // ---- where each goes ----
 
 namespace {
+// One look for all of it. What is taken from the game has a white line around it and a thin dark one outside, to be told from
+// light and dark grounds alike; what has no ground of its own lies on the same dark glass; the console's buttons are of one size, above on
+// the left of what they press. Nothing comes closer to an edge than MARGIN
+constexpr float MARGIN = 14, RING = 2.5f, RIM = 1.5f, STRENGTH = 0.94f, KEY = 26;
+constexpr float RIGHT = compose::WIDTH - MARGIN, LOW = compose::HEIGHT - MARGIN + 2;
+constexpr float GLASS[4] = {0.08f, 0.09f, 0.14f, 0.6f};
+
 struct Builder {
     Arrangement &a;
-    Piece *piece(compose::Source source, Box from, Box to, float radius = 0, float alpha = 1) {
+    Piece *piece(compose::Source source, Box from, Box to, float radius = 0, float alpha = STRENGTH) {
         if (a.piece_count >= compose::PIECES) return &a.pieces[compose::PIECES - 1];
         Piece &p = a.pieces[a.piece_count++];
         p = {};
         p.source = source, p.from = from, p.to = to, p.radius = radius, p.alpha = alpha;
         return &p;
     }
-    void mark(marks::Mark m, float x, float y, float high, float alpha = 1) { // around a point
+    // with the lines around it, the dark one outside of `to`
+    Piece *framed(compose::Source source, Box from, Box to, float radius, float ring = RING) {
+        float x = RIM * from.w / to.w, y = RIM * from.h / to.h;
+        Piece *p = piece(source, {from.x - x, from.y - y, from.w + 2 * x, from.h + 2 * y}, {to.x - RIM, to.y - RIM, to.w + 2 * RIM, to.h + 2 * RIM}, radius + RIM);
+        p->ring = ring, p->rim = RIM, p->light = 0.96f;
+        return p;
+    }
+    Piece *disc(Box from, float x, float y, float r, float ring = RING) { return framed(compose::BOTTOM, from, {x - r, y - r, 2 * r, 2 * r}, r, ring); }
+    void mark(marks::Mark m, float x, float y, float high = KEY, float alpha = 1) { // around a point
         float wide = high * marks::width(m);
         piece(compose::MARKS, marks::at(m), {x - wide / 2, y - high / 2, wide, high}, 0, alpha);
     }
+    void key_of(marks::Mark m, float x, float y, float r) { mark(m, x - r * 0.72f, y - r * 0.72f); } // for a disc
     Piece *band(Box to, float radius, float r, float g, float b, float alpha) {
         Piece *p = piece(compose::MARKS, marks::at(marks::PLAIN), to, radius, alpha);
         p->tint[0] = r, p->tint[1] = g, p->tint[2] = b;
         return p;
+    }
+    void glass(Box to, float radius) {
+        band(to, radius, GLASS[0], GLASS[1], GLASS[2], GLASS[3]);
+        framed(compose::MARKS, marks::nothing(), to, radius);
     }
     void spot(Box place, Box touches) {
         if (a.spot_count < int(std::size(a.spots))) a.spots[a.spot_count++] = {place, touches};
@@ -184,43 +211,58 @@ struct Builder {
 void exploring(const Sight &s, Builder b) {
     if (!s.map || s.shaded) return;
     // the map, with the place's name over it, on the left above the objective
-    constexpr Box PANEL = {14, 286, 258, 184};
-    constexpr float BAR = 28, EDGE = 4, ENLARGED = 1.3f;
+    constexpr Box PANEL = {MARGIN, 286, 258, 184};
+    constexpr float BAR = 28, EDGE = 4;
     const Box window = {PANEL.x + EDGE, PANEL.y + BAR, PANEL.w - 2 * EDGE, PANEL.h - BAR - EDGE};
-    Piece *panel = b.piece(compose::BOTTOM, {160, 27, 0.01f, 0.01f}, PANEL, 12, 0.94f); // the color of the frame there
-    panel->ring = 2, panel->light = 0.16f;
-    float w = window.w / ENLARGED, h = window.h / ENLARGED;
-    float x = std::clamp(s.arrow[0] - w / 2, 8.0f, 294 - w), y = std::clamp(s.arrow[1] - h / 2, 32.0f, 198 - h);
-    b.piece(compose::BOTTOM, {x, y, w, h}, window, 8, 0.94f);
-    // L and R as the game draws them, turning the camera: in the map's upper corners, the name needs the bar
-    constexpr float KEY = 36;
-    const Box left = {window.x + 4, window.y + 4, KEY, 25}, right = {window.x + window.w - 4 - KEY, window.y + 4, KEY, 25};
-    b.piece(compose::BOTTOM, {2, 1, 26, 18.2f}, left, 8), b.spot(left, {2, 1, 26, 18});
-    b.piece(compose::BOTTOM, {292, 1, 26, 18.2f}, right, 8), b.spot(right, {292, 1, 26, 18});
+    b.framed(compose::BOTTOM, {160, 27, 0.01f, 0.01f}, PANEL, 12); // the color of the frame there
+    // around the player; while the whole area's is above, what is in the middle of this one
+    float enlarged = s.area_open ? 1.0f : 1.3f, w = window.w / enlarged, h = window.h / enlarged;
+    float x = std::clamp((s.area_open ? 160 : s.arrow[0]) - w / 2, 8.0f, 294 - w), y = std::clamp((s.area_open ? 115 : s.arrow[1]) - h / 2, 32.0f, 198 - h);
+    b.piece(compose::BOTTOM, {x, y, w, h}, window, 8);
     float room = PANEL.w - 12, wide = std::max(s.title[1] - s.title[0] + 4, 20.0f), times = std::min(1.4f, room / wide);
-    b.piece(compose::BOTTOM, {(s.title[0] + s.title[1] - wide) / 2, 2, wide, 16}, {PANEL.x + (PANEL.w - wide * times) / 2, PANEL.y + BAR / 2 - 8 * times + 1, wide * times, 16 * times});
-    b.spot({window.x, window.y + 33, window.w, window.h - 33}, {}), b.a.spots[b.a.spot_count - 1].other = true;
+    b.piece(compose::BOTTOM, {(s.title[0] + s.title[1] - wide) / 2, 2, wide, 16}, {PANEL.x + (PANEL.w - wide * times) / 2, PANEL.y + BAR / 2 - 8 * times + 1, wide * times, 16 * times}, 0, 1);
+    // its two switches, on its right side: the names of places, and the whole area's map above
+    const float side = window.x + window.w - 21;
+    constexpr struct {
+        float x, y, down;
+    } SWITCHES[2] = {{307.5f, 47.5f, 55}, {307.5f, 183.5f, 92}};
+    for (int i = 0; i < 2; i++) {
+        if (!(i ? s.area : s.names)) continue;
+        const auto &it = SWITCHES[i];
+        b.disc({it.x - 11, it.y - 11, 22, 22}, side, window.y + it.down, 14);
+        b.spot({side - 18, window.y + it.down - 18, 36, 36}, {it.x - 4, it.y - 4, 8, 8});
+    }
 
+    if (s.area_open) { // the whole area's map above: a finger slides it, and there is a way back
+        constexpr float TIMES = 1.4f;
+        const Box back = {PANEL.x + PANEL.w + 16, PANEL.y + PANEL.h - 32 * TIMES, 76 * TIMES, 32 * TIMES};
+        b.framed(compose::BOTTOM, {3, 208, 76, 31}, back, 12);
+        b.mark(marks::CROSS, back.x + 2, back.y + 2);
+        b.spot(back, {14, 216, 50, 16}), b.spot({0, 0, compose::WIDTH, PANEL.y - 6}, {30, 44, 250, 120});
+        return;
+    }
     // the icons under the radar, whole discs again: under the screen's edge their last row goes on
     struct Bubble {
         Icon icon;
         float x, y;
         marks::Mark key;
     };
-    static constexpr Bubble BUBBLES[] = {{RADAR, 736, 208, marks::PAD_UP}, {LENS, 822, 208, marks::SQUARE}, {PAD, 908, 208, marks::TRIANGLE}, {BIKE, 908, 296, marks::PAD_DOWN}};
-    constexpr float R = 38;
+    constexpr float R = 38, APART = 86;
+    static constexpr Bubble BUBBLES[] = {{RADAR, RIGHT - R - 2 * APART, 208, marks::PAD_UP}, {LENS, RIGHT - R - APART, 208, marks::SQUARE}, {PAD, RIGHT - R, 208, marks::TRIANGLE}, {BIKE, RIGHT - R, 208 + APART + 2, marks::PAD_DOWN}};
     for (const Bubble &u : BUBBLES) {
         if (!(s.icons >> u.icon & 1)) continue;
         const Dome &d = DOMES[u.icon];
-        Box to = {u.x - R, u.y - R, 2 * R, 2 * R};
         float r = u.icon == PAD ? 35.5f : d.r; // its name is wider than its dome: from 10 to 69 in French
-        Piece *p = b.piece(compose::BOTTOM, {d.x - r, d.y - r, 2 * r, 2 * r}, to, R, 0.92f);
-        p->ring = u.icon == PAD ? 4 : 2.5f, p->light = 1;
-        b.spot(to, {d.x - 12, d.y - 14, 24, 20});
+        b.disc({d.x - r, d.y - r, 2 * r, 2 * r}, u.x, u.y, R, u.icon == PAD ? 4 : RING);
+        b.spot({u.x - R, u.y - R, 2 * R, 2 * R}, {d.x - 12, d.y - 14, 24, 20});
     }
+    // the console's buttons. L and R turn the camera; the names of the bottom screen's icons aren't covered
     for (const Bubble &u : BUBBLES)
-        if (s.icons >> u.icon & 1) b.mark(u.key, u.x - R * 0.72f, u.y - R * 0.72f, 27);
-    b.mark(marks::KEY_SELECT, window.x + window.w - 30, window.y + window.h - 14, 24, 0.9f);
+        if (s.icons >> u.icon & 1) b.key_of(u.key, u.x, u.y, R);
+    b.mark(marks::KEY_L, window.x + 18, window.y + 17), b.spot({window.x, window.y, 44, 35}, {2, 1, 26, 18});
+    b.mark(marks::KEY_R, side, window.y + 17), b.spot({side - 23, window.y, 44, 35}, {292, 1, 26, 18});
+    b.mark(marks::KEY_SELECT, window.x + 30, window.y + window.h - 15);
+    b.spot({window.x, window.y + 38, window.w - 44, window.h - 38}, {}), b.a.spots[b.a.spot_count - 1].other = true;
 }
 
 // A battle. The names and gauges of the three in front are the top screen's own (Tracker lifts them)
@@ -228,66 +270,64 @@ void fighting(const Sight &s, Builder b) {
     if (!s.orders || !(s.bars || s.ready)) return; // the game takes the bars away for what isn't to be missed, and once it is won
     constexpr float ACROSS = 2.4f, DOWN = 544.0f / 240; // from the top screen's pixels to the console's
     constexpr float FACE = 28;                          // of a face on the wheel, without what is around it
-    auto face = [&](int place, float x, float y, float r, float alpha) {
+    constexpr float ORDER = 33, ROW = LOW - ORDER;      // all that is along the lower edge has its middle there
+    auto face = [&](int place, float x, float y, float r) {
         const Point &p = FACES[place];
-        Piece *f = b.piece(compose::BOTTOM, {p.x - FACE, p.y - FACE, 2 * FACE, 2 * FACE}, {x - r, y - r, 2 * r, 2 * r}, r, alpha);
-        f->turn = s.turn[place], f->ring = 2.5f, f->light = 0.93f;
+        b.disc({p.x - FACE, p.y - FACE, 2 * FACE, 2 * FACE}, x, y, r)->turn = s.turn[place];
         b.spot({x - r, y - r, 2 * r, 2 * r}, {p.x - 10, p.y - 10, 20, 20});
     };
-    // those behind, on a band between L and R, which turn the wheel
-    constexpr float ROW = 503, MIDDLE = 409, STEP = 82, BACK = 23;
-    b.band({MIDDLE - 129, ROW - 29, 258, 58}, 29, 0.17f, 0.14f, 0.23f, 0.62f);
-    b.band({MIDDLE - 108, ROW - 1, 216, 2}, 1, 0.8f, 0.78f, 0.86f, 0.35f);
+    // those behind, on glass between L and R, which turn the wheel. And glass for the two signs above
+    constexpr float MIDDLE = 409, STEP = 82, BACK = 23, KEYS = 146, UP = MARGIN + 22;
+    constexpr float FAST_X = RIGHT - 22 - 68, PAUSE_X = RIGHT - 22;
+    b.glass({MIDDLE - 128, ROW - 29, 256, 58}, 29);
+    b.band({MIDDLE - 104, ROW - 1, 208, 2}, 1, 0.9f, 0.9f, 0.96f, 0.35f);
+    if (!s.ready) b.glass({FAST_X - 22, UP - 22, 44, 44}, 22);
+    b.glass({PAUSE_X - 22, UP - 22, 44, 44}, 22);
     int halo = b.a.piece_count;
     b.band({}, 40, 1, 1, 0.85f, 0); // behind the order that is chosen: placed below
-    for (int i = 0; i < 3; i++) face(3 + i, MIDDLE + STEP * float(i - 1), ROW, BACK, 1);
+    for (int i = 0; i < 3; i++) face(3 + i, MIDDLE + STEP * float(i - 1), ROW, BACK);
     for (int i = 0; i < 3; i++) {
         const Point &p = SOULS[3 + i];
         b.piece(compose::BOTTOM, {p.x - 12, p.y - 12, 24, 24}, {MIDDLE + STEP * float(i - 1) - 35, ROW - 2, 24, 24}, 12);
     }
-    // those in front, each before its name
-    for (int i = 0; i < 3; i++)
-        if (s.bars >> i & 1) face(i, (26 + BAR_STEP * float(i)) * ACROSS - 23, (226 - LIFT) * DOWN, 25, 1);
+    // those in front, each before its name. A Unity, which the wheel shows as a link between two of a tribe, is a halo around both, of the link's color
+    for (int i = 0; i < 3; i++) {
+        if (!(s.bars >> i & 1)) continue;
+        float x = (26 + BAR_STEP * float(i)) * ACROSS - 23, y = (226 - LIFT) * DOWN;
+        int link = i > 0 && s.unity[i - 1] ? i - 1 : i < 2 && s.unity[i] ? i : -1;
+        if (link >= 0) b.piece(compose::BOTTOM, {link ? 191.0f : 128.0f, 46, 1, 1}, {x - 33, y - 33, 66, 66}, 33);
+        face(i, x, y, 25);
+    }
     // the orders. One that can't be given now is dark, as the game has it
-    constexpr float ORDER = 33, FIRST = 698, APART = 73, HEIGHT = 499;
-    // and the Zero Button before them, larger: Soultimate and Target become M Skill and Poke while it is on
-    constexpr float ZERO_R = 36, ZERO_X = 621, ZERO_Y = 496;
-    if (s.zero) {
-        const Box to = {ZERO_X - ZERO_R, ZERO_Y - ZERO_R, 2 * ZERO_R, 2 * ZERO_R};
-        Piece *z = b.piece(compose::BOTTOM, {110, 70, 100, 100}, to, ZERO_R, 0.94f);
-        z->ring = 3, z->light = 1, b.spot(to, ZERO);
-    }
+    constexpr float APART = 72;
     for (int i = 0; i < 4; i++) {
-        bool fight = i == 0 && s.ready;
+        bool fight = i == 0 && s.ready, chosen = s.chosen == i;
         Point p = fight ? Point{51, 35} : ORDERS[i];
-        float r = fight ? 46.0f : 36.0f, x = FIRST + APART * float(i);
-        Box to = {x - ORDER, HEIGHT - ORDER, 2 * ORDER, 2 * ORDER};
-        bool chosen = s.chosen == i;
-        if (chosen) b.a.pieces[halo].to = {to.x - 6, to.y - 6, to.w + 12, to.h + 12}, b.a.pieces[halo].alpha = 0.55f;
-        Piece *o = b.piece(compose::BOTTOM, {p.x - r, p.y - r, 2 * r, 2 * r}, to, ORDER, 0.9f);
-        o->ring = chosen ? 4.0f : 3.0f, o->light = chosen ? 1.0f : 0.06f;
-        b.spot(to, {p.x - 14, p.y - 7, 28, 14});
+        float r = fight ? 46.0f : 36.0f, x = RIGHT - ORDER - APART * float(3 - i);
+        if (chosen) b.a.pieces[halo].to = {x - ORDER - 7, ROW - ORDER - 7, 2 * ORDER + 14, 2 * ORDER + 14}, b.a.pieces[halo].alpha = 0.6f;
+        b.disc({p.x - r, p.y - r, 2 * r, 2 * r}, x, ROW, ORDER, chosen ? 4 : RING);
+        b.spot({x - ORDER, ROW - ORDER, 2 * ORDER, 2 * ORDER}, {p.x - 14, p.y - 7, 28, 14});
     }
-    constexpr float KEYS = 148;
-    if (s.zero) b.mark(marks::SQUARE, ZERO_X - ZERO_R * 0.72f, ZERO_Y - ZERO_R * 0.72f, 26);
-    b.mark(marks::KEY_L, MIDDLE - KEYS, ROW, 34), b.key({MIDDLE - KEYS - 22, ROW - 28, 44, 56}, frontend::BTN_L);
-    b.mark(marks::KEY_R, MIDDLE + KEYS, ROW, 34), b.key({MIDDLE + KEYS - 22, ROW - 28, 44, 56}, frontend::BTN_R);
-    if (!s.ready) {
-        b.mark(marks::FAST, 850, 34, 42, 0.9f), b.mark(marks::TRIANGLE, 876, 50, 22), b.key({822, 8, 66, 56}, frontend::BTN_X);
-    }
-    b.mark(marks::PAUSE, 922, 32, 34, 0.9f), b.mark(marks::KEY_START, 922, 58, 20), b.key({894, 8, 58, 60}, frontend::BTN_START);
+    // and the Zero Button before them, a little larger: Soultimate and Target become M Skill and Poke while it is on
+    constexpr float ZERO_R = 36, ZERO_X = RIGHT - ORDER - 3 * APART - 76, ZERO_Y = LOW - ZERO_R;
+    if (s.zero) b.disc({110, 70, 100, 100}, ZERO_X, ZERO_Y, ZERO_R), b.spot({ZERO_X - ZERO_R, ZERO_Y - ZERO_R, 2 * ZERO_R, 2 * ZERO_R}, ZERO);
+
+    b.mark(marks::KEY_L, MIDDLE - KEYS, ROW), b.key({MIDDLE - KEYS - 22, ROW - 28, 39, 56}, frontend::BTN_L);
+    b.mark(marks::KEY_R, MIDDLE + KEYS, ROW), b.key({MIDDLE + KEYS - 17, ROW - 28, 39, 56}, frontend::BTN_R);
+    if (s.zero) b.key_of(marks::SQUARE, ZERO_X, ZERO_Y, ZERO_R);
+    if (!s.ready) b.mark(marks::FAST, FAST_X + 1, UP, 27), b.key_of(marks::TRIANGLE, FAST_X, UP, 26), b.key({FAST_X - 32, 4, 62, 62}, frontend::BTN_X);
+    b.mark(marks::PAUSE, PAUSE_X, UP, 32), b.mark(marks::KEY_START, PAUSE_X - 4, UP + 34), b.key({PAUSE_X - 32, 4, 62, 78}, frontend::BTN_START);
 }
 
-// Aiming at an enemy: the sight and whom it is on are the top screen's. The bottom one's two buttons, below the gauges
+// Aiming at an enemy: the sight and whom it is on are the top screen's. The bottom one's two buttons, below the gauges. A finger
+// anywhere else moves the sight (layout::LensHand)
 void aiming(const Sight &s, Builder b) {
-    if (!s.aiming) return;
-    constexpr float TIMES = 1.25f, Y = 474;
+    if (!s.aiming && !s.poking) return;
+    constexpr float TIMES = 1.25f, Y = LOW - 46 * TIMES;
     constexpr Box BACK = {262, Y, 74 * TIMES, 46 * TIMES}, PIN = {372, Y, 154 * TIMES, 46 * TIMES};
-    b.piece(compose::BOTTOM, {0, 193, 74, 46}, BACK, 14)->ring = 2, b.a.pieces[b.a.piece_count - 1].light = 0.06f;
-    b.piece(compose::BOTTOM, {83, 193, 154, 46}, PIN, 14)->ring = 2, b.a.pieces[b.a.piece_count - 1].light = 0.06f;
-    b.mark(marks::CROSS, BACK.x + 4, BACK.y + 4, 26);
-    b.spot(BACK, {8, 200, 58, 32}), b.spot(PIN, {93, 200, 134, 32});
-    b.spot({0, 0, compose::WIDTH, 400}, {0, 0, 320, 180}); // anywhere else: as on the bottom screen above them
+    b.framed(compose::BOTTOM, {0, 193, 74, 46}, BACK, 14), b.spot(BACK, {8, 200, 58, 32});
+    if (s.aiming) b.framed(compose::BOTTOM, {83, 193, 154, 46}, PIN, 14), b.spot(PIN, {93, 200, 134, 32});
+    b.mark(marks::CROSS, BACK.x + 3, BACK.y + 3);
 }
 
 // What a battle brought. The title above on the left and the sum below on the right stay where the top screen has them
@@ -295,15 +335,12 @@ void results(const Sight &s, Builder b) {
     // the six cards around the sign, smaller, on the left
     constexpr Box FRIENDS = {8, 18, 380, 218};
     constexpr float TIMES = 1.56f;
-    b.piece(compose::CARDS, FRIENDS, {8, 112, FRIENDS.w * TIMES, FRIENDS.h * TIMES});
+    b.piece(compose::CARDS, FRIENDS, {8, 112, FRIENDS.w * TIMES, FRIENDS.h * TIMES}, 0, 1);
     // the bottom screen: experience, money, things
-    constexpr Box PANEL = {608, 122, 338, 253.5f};
-    b.band({PANEL.x + 5, PANEL.y + 7, PANEL.w, PANEL.h}, 16, 0, 0, 0, 0.28f);
-    Piece *p = b.piece(compose::BOTTOM, {0, 0, 320, 240}, PANEL, 16);
-    p->ring = 3, p->light = 0.97f;
+    b.framed(compose::BOTTOM, {0, 0, 320, 240}, {RIGHT - 338, 122, 338, 253.5f}, 16)->alpha = 1;
     if (!s.ok) return;
     constexpr Box OK = {530, 456, 106, 53};
-    b.piece(compose::MARKS, marks::at(marks::KEY_OK), OK);
+    b.piece(compose::MARKS, marks::at(marks::KEY_OK), OK, 0, 1);
     b.spot(OK, {262, 206, 36, 20});
 }
 } // namespace
@@ -311,7 +348,7 @@ void results(const Sight &s, Builder b) {
 void arrange(Overlay overlay, const Sight &sight, Arrangement *to, float strength) {
     to->piece_count = to->spot_count = 0;
     Builder b{*to};
-    b.piece(compose::TOP, {0, 0, 400, 240}, {0, 0, compose::WIDTH, compose::HEIGHT}); // all of the console's screen
+    b.piece(compose::TOP, {0, 0, 400, 240}, {0, 0, compose::WIDTH, compose::HEIGHT}, 0, 1); // all of the console's screen
     if (overlay == EXPLORING) exploring(sight, b);
     if (overlay == FIGHTING) fighting(sight, b);
     if (overlay == AIMING) aiming(sight, b);

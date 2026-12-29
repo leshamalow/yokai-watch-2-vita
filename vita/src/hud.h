@@ -24,15 +24,20 @@ struct Sight { // what the latest pictures of the two screens have shown
     float arrow[2] = {160, 120}; // where the player is on it
     float title[2] = {60, 260};  // the place's name, from left to right
     uint32_t icons = 0;      // one bit each
+    bool names = false, area = false; // its switches: names of places, and the whole area's map on the top screen
+    bool area_open = false;           // which is there
     // a battle. The wheel's places: the three in front from left to right, then those behind them, below
     bool orders = false;     // the wheel and the four orders around it, with nothing over them
     bool task = false;       // something else that is known to need the bottom screen whole
     bool begun = false;      // that is, a way back is there but nothing else yet: it may turn out to be the next
+    bool bare = false;       // and the four orders are gone, as when aiming
     bool aiming = false;     // at an enemy, on the top screen, with two buttons below and no wheel
+    bool poking = false;     // the same with Model Zero: a frame and the way back, nothing else but the watch's dial
     bool ready = false;      // before it starts: FIGHT! in the place of the first
     bool zero = false;       // the Zero Button in the middle of the wheel, which turns the watch into Model Zero and back
     int chosen = -1;         // which of the orders the game's cursor is on: Soultimate, Target, Purify, Item
     float turn[6] = {};      // how far each face is turned
+    bool unity[2] = {};      // the first in front and the second are of one tribe; the second and the third
     bool results = false;    // what it brought: six friends around a sign above, the rest below
     bool ok = false;         // and the button that goes on
     uint32_t bars = 0;       // the names and gauges of those in front that show on the top screen, one bit each
@@ -53,9 +58,9 @@ private:
     std::atomic<Overlay> overlay_{NONE};
     Overlay now_[2] = {}; // for the pictures being drawn
     bool started_[2] = {}, framed_ = false;
-    int corners_ = 0, faces_ = 0, cards_ = 0;
+    int corners_ = 0, faces_ = 0, cards_ = 0, below_ = 0, dial_ = 0;
     uint32_t bars_ = 0; // of the top screen's picture: the two may be drawn in any order
-    bool covered_ = false, talking_ = false, back_ = false, pin_ = false;
+    bool covered_ = false, talking_ = false, back_ = false, pin_ = false, frame_ = false;
     bool apart_ = false, begun_ = false; // results: this picture has the cards, the next one what is behind them; it has a draw
     pica::gpu::Plan results(const pica::gpu::Flat &flat);
     pica::gpu::Plan battle(const pica::gpu::Flat &flat);

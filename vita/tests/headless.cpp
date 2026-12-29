@@ -607,7 +607,10 @@ Input input() {
             else if (p.walk == 0 && t < 0.3) in.buttons |= p.buttons;
         }
     for (auto &p : in_battle)
-        if (battle > 0 && s >= battle + p.at && s < battle + p.at + 0.3) in.buttons |= p.buttons;
+        if (double t = s - battle - p.at; battle > 0 && t >= 0) {
+            if (p.walk > 0 && t < p.walk) in.circle_x = int16_t(p.reach * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(p.reach * std::sin(p.angle / 57.2958));
+            else if (p.walk == 0 && t < 0.3) in.buttons |= p.buttons;
+        }
     for (auto &p : presses)
         if (p.walk > 0 && s >= p.at && s < p.at + p.walk) in.circle_x = int16_t(150 * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(150 * std::sin(p.angle / 57.2958));
         else if (p.walk == 0 && s >= p.at && s < p.at + 0.3) in.buttons |= p.buttons;
@@ -764,6 +767,10 @@ int main(int argc, char **argv) {
         }
         if (double at, angle, length, far_ = 150; argv[i][0] == '+' && std::sscanf(argv[i], "+%lf:w%lf,%lf,%lf", &at, &angle, &length, &far_) >= 3) {
             after.push_back({at, 0, angle, length, far_});
+            continue;
+        }
+        if (double at, angle, length, far_ = 150; std::sscanf(argv[i], "battle+%lf:w%lf,%lf,%lf", &at, &angle, &length, &far_) >= 3) {
+            in_battle.push_back({at, 0, angle, length, far_});
             continue;
         }
         if (double at; std::sscanf(argv[i], "battle+%lf:", &at) == 1) {

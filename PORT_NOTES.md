@@ -338,9 +338,10 @@ messages, aux questions, aux ordres qui se jouent dessus (tracer, trancher, choi
 |---|---|
 | Exploration | Haut, avec la carte, le nom du lieu et les bulles |
 | Combat | Haut, avec les six Yo-kai et les quatre ordres. **Bas** pendant un ordre qui se joue dessus |
-| Target | Haut, où se trouve le viseur, avec les deux boutons du bas (Retour, épingle) |
+| Target, et Poke en mode Modèle Zéro | Haut, où se trouve le viseur, avec les boutons du bas : Retour, et épingle pour Target |
 | Quelqu'un parle | Haut, seul : la bulle de texte occupe la place des signes, qui s'effacent |
 | Entrée ou sortie de la loupe | Haut, seul : les signes s'effacent dès que le jeu assombrit sa carte, et reviennent en 0,15 s |
+| Carte entière de la région | Haut, avec la petite carte et le bouton Retour |
 | Résultat du combat | Les deux réunis : les six cartes à gauche, expérience, argent et objets à droite |
 | Loupe, scène, film, dialogue | Haut |
 | Yo-kai Pad, message à fermer, question, menus du titre | **Bas** |
@@ -360,7 +361,9 @@ Exploration :
 | Yo-kai Pad | sous le radar | Triangle (X) | comme sur la 3DS |
 | Vélo | sous le radar, 2e ligne | Croix bas | comme sur la 3DS |
 | Tourner la caméra | coins de la mini-carte | L et R (ensemble : recentrer) | sur L ou R |
-| Carte entière | mini-carte, en bas à gauche | SELECT | sur la mini-carte |
+| Écran du bas entier | mini-carte, en bas à gauche | SELECT | sur la mini-carte |
+| Noms des lieux, affichés ou non | rond du haut, à droite de la mini-carte | - | sur le rond |
+| Carte entière de la région | rond du bas, à droite de la mini-carte | Croix (B) pour refermer | sur le rond ; puis glisser sur l'image pour se déplacer |
 
 Loupe :
 
@@ -380,7 +383,7 @@ Combat :
 | Tourner la roue | de part et d'autre de la réserve | L et R | sur L ou R |
 | Un Yo-kai, devant ou en réserve | médaillons | - | comme sur la roue |
 | Avance rapide | en haut à droite | Triangle (X) | sur le signe |
-| Viser un ennemi (Target) | image entière | Stick ou croix, puis Rond (A) ; Croix (B) pour revenir | sur l'image, ou sur les boutons |
+| Viser un ennemi (Target, Poke) | image entière | Stick, puis Rond (A) ; Croix (B) pour revenir | glisser sur l'image pour déplacer la visée, comme la loupe ; toucher pour poser l'épingle ou pour « poker » |
 | Pause | en haut à droite | START | sur le signe |
 | La roue entière | - | SELECT | - |
 
@@ -388,9 +391,44 @@ Combat :
 l'autre : Soultimate devient l'Âmultime M, qui vide trois jauges d'âme, et Target devient Poke. Les deux ronds changent donc de nom avec lui.
 Le jeu ne lui donne aucune touche, seulement une place où toucher ; Carré ne sert à rien d'autre en combat. Un appui vaut un toucher de 0,12 s au centre de la roue
 (`hud::ZERO`, `Director::act`) : assez long pour être vu, sans jamais faire tourner la roue. L et R passent en même temps, et un doigt déjà posé
-passe d'abord. Le bouton n'apparaît que si la roue le montre.
+passe d'abord. Le bouton n'apparaît que si la roue le montre. Poke n'a pas de bouton d'épingle : son écran du bas se reconnaît à ce qu'il ne contient que
+le cadre, Retour et parfois le cadran de la montre (`Sight::poking`). Tout ce qui a plus de contenu garde l'écran du bas entier.
+
+Vérifié dans le vrai jeu sur PC (`headless.exe ... battle+<s>:800`) : après l'appui, les images de Soultimate et de Target changent et la roue prend
+l'aspect du Modèle Zéro ; un second appui rend la montre normale.
 
 Résultats : Rond (A), ou un doigt sur OK. Le jeu ne se sert pas de SELECT, et le stick droit ne fait rien.
+
+#### Inventaire de l'écran du bas
+
+Relevé dans le jeu, dessin par dessin (`headless.exe ... <s>:quads`), et comparé au manuel de Nintendo.
+
+| Écran du bas de la 3DS | Dans le HUD |
+|---|---|
+| **Exploration** : plan, joueur, objectif, boutiques, personnages, Yo-kai | mini-carte |
+| Nom du lieu | bandeau de la mini-carte |
+| Yo-kai Pad, loupe, radar, vélo | quatre bulles sous le radar |
+| Rotation de la caméra | L et R sur la mini-carte |
+| Noms des lieux ; carte de la région | deux ronds sur la mini-carte (**ajoutés le 29 décembre**) |
+| Réglette de zoom de la carte | seulement sur l'écran du bas entier (SELECT) ; la mini-carte agrandit déjà 1,3 fois |
+| Connexion Internet | seulement sur l'écran du bas entier : le réseau n'est pas porté |
+| **Combat** : les six Yo-kai et leur jauge d'âme | trois devant leur nom, trois sur le bandeau |
+| Unité (lien entre deux Yo-kai de même tribu, devant) | halo de la couleur du lien autour des Yo-kai unis (**ajouté le 29 décembre**) |
+| Soultimate, Target, Purify, Item ; « FIGHT! » | quatre ronds en bas à droite |
+| Bouton Zéro (montre Modèle Zéro) | rond plus grand à leur gauche (**ajouté le 29 décembre**) |
+| Ordre choisi (main, liseré) | halo clair et liseré plus large |
+| Flèches de la roue | L et R |
+| **Ordres** qui se jouent dessus, objets, messages, menus | l'écran du bas entier s'ouvre tout seul |
+| Target et Poke : Retour, retirer l'épingle | deux boutons en bas, sous les jauges |
+| **Loupe** : la montre, sans information | rien |
+| **Résultats** : expérience, argent, objets | panneau de droite |
+
+#### Style commun
+
+Une seule règle pour tous les signes (`hud.cpp`, en tête de la mise en place) : un trait blanc de 2,5 pixels bordé d'un trait sombre de 1,5, lisible sur
+fond clair comme sur fond sombre ; le même verre sombre sous ce qui n'a pas de fond ; les touches de la console à une seule taille (26 pixels), en haut à gauche
+de ce qu'elles commandent ; une marge de 14 pixels ; une seule ligne pour tout le bas de l'écran en combat. Les textes sont ceux du jeu,
+donc dans sa police.
 
 **Ce qui manque par rapport au modèle demandé, parce que ce jeu ne l'a pas** : « Révolutions » et « Télémir de poche » n'existent pas sur
 l'écran du bas de *Yo-kai Watch 2*, et il n'y a pas de jauge verticale en combat. La roue ne donne pas la vie des Yo-kai en réserve : seule
@@ -407,7 +445,7 @@ sombre. L'ordre choisi a un halo clair, posé d'après le curseur du jeu.
   est un dessin séparé ; le cadre de la carte est effacé sous elles, puis elles sont reprises avec leur vraie transparence. Une bulle est
   un dôme coupé par le bord de l'écran : le cercle est complété avec sa dernière ligne.
 - Résultats : une image sur deux ne contient que les cartes, l'autre que le fond. Les cartes peuvent ainsi être réduites sans leur décor.
-- `gxm/compose.*` : tous les morceaux d'une même image partent en un seul dessin, avec coins, liseré et force de chacun. **3 à 5 dessins
+- `gxm/compose.*` : tous les morceaux d'une même image partent en un seul dessin, avec coins, liseré et force de chacun. **3 à 4 dessins
   par image** pour tout le HUD, sans allocation. `gxm/marks.*` trace les signes des touches une fois, au démarrage.
 - `layout.{h,cpp}` choisit l'écran et trie boutons, stick et doigt. Un doigt garde ce sur quoi il s'est posé jusqu'à ce qu'il se lève.
 
@@ -415,7 +453,8 @@ Dans `ux0:data/clockwork/layouts.txt` : `hud=off` pour revenir aux écrans entie
 `detail=2` pour calculer l'image du haut en 800 x 480 (coût non mesuré).
 
 **Confirmé sur console** le 29 décembre à 13 h 27, en exploration : places, noms, touches affichées, et 29 à 31 vraies images par seconde
-avec les signes. Pas encore confirmés : le combat, les résultats, le doigt sur les signes, et le retrait des signes pendant les fondus.
+avec les signes. Pas encore confirmés : l'aspect du combat et des résultats, le doigt sur les signes, le retrait des signes pendant les fondus, et tout ce qui date du 29 au soir
+(bouton Zéro, Unité, ronds de la carte, style commun).
 
 **Vérifié sur PC** :
 
@@ -428,7 +467,7 @@ avec les signes. Pas encore confirmés : le combat, les résultats, le doigt sur
   Target en haut, résultats réunis, OK au doigt. Les cercles sont calés sur les vraies icônes, mesurées ligne par ligne, et les noms des ordres tombent au milieu
   des leurs (mesuré en français).
 
-**Coût** : 438 sommets lus par image en exploration, 2 200 en combat, soit moins de 1 ms de processeur estimé par image sur la Vita
+**Coût** : 17 morceaux en exploration et 32 en combat, toujours en 3 à 4 dessins. 438 sommets lus par image en exploration, 2 200 en combat, soit moins de 1 ms de processeur estimé par image sur la Vita
 (33 disponibles). Sur console, la rue reste à 30 images par seconde.
 
 ### Flou d'écran au début des combats
@@ -679,7 +718,7 @@ distribuer.
 9 bis. ~~Éclats au bord des silhouettes~~, ~~démarrage~~ : faits.
 10. ~~Vitesse dans la rue~~ : mesurée, 16 à 30 images par seconde.
 11. ~~Loupe Yo-kai~~, ~~combats~~ : confirmés sur console.
-12. HUD autour de l'image : fait, à essayer sur console.
+12. HUD autour de l'image : fait. Exploration vue sur console ; combat et résultats s'y affichent d'après le journal, sans avoir encore été vus.
 13. ~~Lenteur de la loupe~~ : corrigée, à mesurer sur console.
 14. Ce qui fige encore l'image pendant les chargements.
 

@@ -217,6 +217,7 @@ int main() {
     check(buttons(h, ALL) == ALL && stick(h), "with every button and the stick");
     buttons(h, 0);
     static hud::Arrangement a;
+    sight.names = sight.area = true, see(0.1);
     hud::arrange(hud::EXPLORING, sight, &a);
     int opens = 0, touches = 0;
     for (int i = 0; i < a.spot_count; i++) {
@@ -232,7 +233,12 @@ int main() {
             touch(h, {});
         }
     }
-    check(opens == 1 && touches == 6, "the map, L, R and four icons");
+    check(opens == 1 && touches == 8, "the map, its two switches, L, R and four icons");
+    sight.area_open = true, map = true, play(h, 2, 0, 15, 2, 0.6), map = false, see(0.1);
+    check(h.scene() == FIELD && h.shown() == TOP, "the whole area's map comes up on the top screen, without a glimpse of the bottom one");
+    t = touch(h, {true, 480, 140});
+    check(t.down && t.x > 140 && t.x < 180, "a finger slides it"), touch(h, {});
+    check(buttons(h, BTN_B) == BTN_B, "and CROSS closes it"), buttons(h, 0), sight.area_open = false, explore(h, 0.5), see(0.3);
     check(!touch(h, {true, 480, 272}).down, "the middle is no place for a finger");
     touch(h, {});
     select(h);
@@ -298,11 +304,21 @@ int main() {
     check(h.shown() == TOP, "and once it is given, the fight again");
     sight.orders = false, sight.task = sight.begun = true, see(0.4);
     check(h.shown() == TOP, "an order that has only just begun may be aiming");
+    sight.bare = true, see(0.45), check(h.shown() == TOP, "all the more without the four orders around it"), sight.bare = false;
     sight.task = sight.begun = false, sight.aiming = true, see(0.2);
     check(h.shown() == TOP && h.overlay() == hud::AIMING && stick(h) && buttons(h, BTN_A) == BTN_A, "aiming at an enemy: where it is, with stick and button");
     buttons(h, 0);
-    t = touch(h, {true, 480, 200});
-    check(t.down && std::abs(t.x - 160) <= 1 && t.y == 90, "and the finger"), touch(h, {});
+    t = touch(h, {true, 700, 200});
+    check(t.down && t.x == 160 && t.y == 120, "a finger anywhere doesn't make it jump");
+    t = touch(h, {true, 760, 200});
+    check(t.down && std::abs(t.x - 176) <= 1 && t.y == 120, "and takes it along"), touch(h, {});
+    hud::arrange(hud::AIMING, sight, &a);
+    check(a.spot_count == 2 && touch(h, {true, a.spots[0].place.x + 40, a.spots[0].place.y + 20}).x < 74, "but for its two buttons"), touch(h, {});
+    sight.aiming = false, sight.poking = true, play(h, 60, 37, 8, 3, 0.2), see(1);
+    check(h.shown() == TOP && h.overlay() == hud::AIMING && stick(h), "aiming a poke is the same"), hud::arrange(hud::AIMING, sight, &a);
+    check(a.spot_count == 1, "with one button");
+    play(h, 60, 37, 9, 3, 0.2), see(3);
+    check(h.shown() == BOTTOM, "but what has more to it needs the bottom screen"), sight.poking = false;
     sight.orders = true, sight.aiming = false, see(0.2);
     select(h);
     check(h.shown() == BOTTOM, "SELECT: the whole wheel");
