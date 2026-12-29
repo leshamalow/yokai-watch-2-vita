@@ -10,7 +10,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Exécution sur une vraie Vita | Le jeu démarre, charge une partie et se joue dans la rue (essai du joueur, 28 décembre, 23 h 19) |
 | Rendu par la puce de la Vita | Fait : 2D, 3D, éclairage, brouillard, sommets. Contrôle au lancement conforme, 100 sur 100 et 25 sur 25 |
 | Décors | Complets autour de la maison, confirmé sur console |
-| Vitesse dans la rue | **28 à 30 vraies images par seconde** (console, 29 décembre, 18 h 48), mais 26 à 29 dans les endroits les plus chargés (21 h) : la puce débordait. Corrigé depuis, voir « Rue moins fluide après la refonte des menus » ; à mesurer sur console |
+| Vitesse dans la rue | **28 à 30 vraies images par seconde** (console, 29 décembre, 18 h 48), 26 à 29 à 21 h dans les endroits les plus chargés, puis **29,5 en moyenne après correction** (23 h 35). Résolution montée depuis, jusqu'à 960 x 544 selon la charge : voir « Optimisation et résolution » ; à mesurer sur console |
 | Sauvegarde | Celle du jeu fini est en place et se charge, confirmé sur console |
 | Un seul écran | Image du haut sur toute la Vita, avec les signes utiles de l'écran du bas autour (exploration, combat, résultats) ; **SELECT** montre l'écran du bas entier. Exploration, combat et résultats vus sur console. **Nouvelle disposition du 29 décembre au soir** (ordres à gauche, mini-jeux découpés, carte compacte avec zoom) : vérifiée sur PC seulement |
 | Loupe Yo-kai | Marche sur console (29 décembre, 11 h 30) : stencil conforme, Yo-kai attrapé. **Fluide, 28,6 à 30 images par seconde** (journal de 17 h 28), contre 17 à 19 avant la correction : voir « Lenteur de la loupe » |
@@ -331,7 +331,7 @@ Sur PC, la rue est passée à 29,5 vraies images par seconde. **Sur console : pa
 
 **Résultat sur PC** : 20,5 au lieu de 36,1 en moyenne sur 11 endroits de la rue (millions d'instructions par image, en ne comptant que ce qui est visible de l'opaque), soit 43 % de moins ; 23,5 au lieu de 50 à l'endroit le plus chargé. **Même image** : aucun pixel faux sur 331 millions dans les
 dessins passés en opaque (rue et loupe). En dessinant une image sur deux de l'ancienne façon, le même écart avec le rendu logiciel : 0,414 contre 0,407 % dans la rue ; en combat, moins de 0,1 point entre deux images voisines sur 239 paires. Une image isolée à 5 ou 6 % d'écart, au début
-des combats, apparaît avec les deux façons : elle existait déjà. Le journal dit combien de dessins sont concernés : `... let nothing through, ... drawn in two steps`. **La vitesse sur console reste à mesurer.**
+des combats, apparaît avec les deux façons : elle existait déjà. Le journal dit combien de dessins sont concernés : `... let nothing through, ... drawn in two steps`. **Confirmé sur console** (23 h 35) : écran du haut à 14-23 ms par image au lieu de 28-33, et 29,5 images par seconde en moyenne dans la rue.
 
 Outils : `FRAME_COST=<fichier> headless.exe ...` écrit deux fois par seconde chaque dessin d'une image, ses pixels et son programme, avec la place de la caméra ; `ONE_STEP=1` dessine les feuillages en une fois, pour comparer.
 
