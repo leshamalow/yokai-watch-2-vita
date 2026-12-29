@@ -1,7 +1,6 @@
 // Replaces runtime/src/frontend: screen, input and sound through the Vita's own libraries.
 //
-// The two screens are arranged by layout.h, for what the game is showing. Touching a small bottom screen
-// makes it large; the right stick does the same and more (see input()).
+// One of the two screens at a time, chosen by layout.h for what the game is showing. SELECT shows the other.
 #include "frontend_vita.h"
 
 #include "frontend/frontend.h"
@@ -45,20 +44,12 @@ layout::Director director;
 std::mutex director_lock;
 double seconds() { return double(sceKernelGetProcessTimeWide()) / 1e6; }
 
-// where the pictures go now, after what the game has drawn
+// the screen to show now, after what the game has drawn
 layout::View arrange() {
     pica::SceneInfo scene = pica::scene_info();
     std::lock_guard lk(director_lock);
-    double now = seconds();
-    if (director.follow(scene, now)) LOG("layout: %s scene, %s", layout::SCENE_NAMES[director.scene()], layout::KIND_NAMES[director.kind()]);
-    return director.view(now);
-}
-
-// the player's arrangements, in a file of their own. The card is slow: not on a thread that draws
-std::filesystem::path choices_path() { return platform::data_dir() / "layouts.txt"; }
-std::string all_choices() { return director.choices() + "detail=" + std::to_string(pica::gpu::detail()) + "\n"; }
-void save_choices(std::string lines) {
-    std::thread([lines = std::move(lines)] { std::ofstream(choices_path()) << lines; }).detach();
+    if (director.follow(scene, seconds())) LOG("layout: %s scene, %s screen", layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[director.shown()]);
+    return director.view();
 }
 
 uint32_t *buffers[2];
@@ -70,6 +61,7 @@ struct Frame {
     int w = 0, h = 0;
     backend::Image *image = nullptr; // drawn by the GPU, instead of the pixels
     uint32_t serial = 0;             // changes with the pixels
+    uint32_t count = 0;              // of its pictures, whoever has drawn them
 };
 Frame pending[2];
 bool fresh = false;
@@ -111,7 +103,7 @@ void draw(const Frame &f, const layout::Rect &place, uint32_t *to) {
 void display_loop() {
     perf_vita::set_priority(128);
     Frame shown[2];
-    layout::View drawn[2]; // each buffer's arrangement: its borders are cleared when it changes
+    int drawn[2] = {-1, -1}; // each buffer's screen: its borders are cleared when it changes
     for (;;) {
         {
             std::unique_lock lk(frame_lock);
@@ -120,8 +112,8 @@ void display_loop() {
             for (int s = 0; s < 2; s++) shown[s] = pending[s];
         }
         layout::View v = arrange();
-        if (!(drawn[back] == v)) std::memset(buffers[back], 0, FB_BYTES), drawn[back] = v;
-        for (int s = 0; s < 2; s++) draw(shown[s], v.screen[s], buffers[back]);
+        if (drawn[back] != v.screen) std::memset(buffers[back], 0, FB_BYTES), drawn[back] = v.screen;
+        draw(shown[v.screen], v.place, buffers[back]);
         show(back);
         back ^= 1;
         sceDisplayWaitVblankStart(); // the other buffer is off the screen from here
@@ -133,7 +125,7 @@ void show_gpu_picture(int screen, backend::Image *image) {
     perf_vita::frames[screen]++;
     {
         std::lock_guard lk(frame_lock);
-        pending[screen].image = image;
+        pending[screen].image = image, pending[screen].count++;
         fresh = true;
     }
     frame_ready.notify_one();
@@ -146,41 +138,41 @@ void display_loop_gpu() {
     int turn[2] = {0, 0};
     uint32_t copied[2] = {0, 0};
     static Frame shown[2];
+    int last_screen = -1; // what the console shows already
+    uint32_t last_count = 0;
     for (;;) {
         {
             std::unique_lock lk(frame_lock);
             frame_ready.wait(lk, [] { return fresh; });
             fresh = false;
             for (int s = 0; s < 2; s++) {
-                shown[s].image = pending[s].image;
+                shown[s].image = pending[s].image, shown[s].count = pending[s].count;
                 if (!pending[s].image && pending[s].serial != shown[s].serial) shown[s] = pending[s];
             }
         }
         if (stopped) return;
-        screen::Picture out[2];
-        int count = 0;
         layout::View v = arrange();
-        for (int s = 0; s < 2; s++) {
-            const layout::Rect &r = v.screen[s];
-            Frame &f = shown[s];
-            backend::Image *image = f.image;
-            if (!r.w || (!image && !f.w)) continue;
-            if (!image) { // drawn by the processor
-                if (copied[s] != f.serial) {
-                    turn[s] = (turn[s] + 1) % TURNS;
-                    backend::Image *&p = pictures[s][turn[s]];
-                    if (!p) p = backend::create(backend::Kind::Target, f.w, f.h);
-                    if (!p || backend::width(p) != f.w || backend::height(p) != f.h) continue;
-                    int stride;
-                    uint32_t *to = backend::pixels(p, &stride);
-                    for (int y = 0; y < f.h; y++) std::memcpy(to + y * stride, f.pixels.data() + y * f.w, size_t(f.w) * 4);
-                    copied[s] = f.serial;
-                }
-                image = pictures[s][turn[s]];
+        int s = v.screen;
+        Frame &f = shown[s];
+        backend::Image *image = f.image;
+        if (!image && !f.w) continue;
+        if (!image) { // drawn by the processor
+            if (copied[s] != f.serial) {
+                turn[s] = (turn[s] + 1) % TURNS;
+                backend::Image *&p = pictures[s][turn[s]];
+                if (!p) p = backend::create(backend::Kind::Target, f.w, f.h);
+                if (!p || backend::width(p) != f.w || backend::height(p) != f.h) continue;
+                int stride;
+                uint32_t *to = backend::pixels(p, &stride);
+                for (int y = 0; y < f.h; y++) std::memcpy(to + y * stride, f.pixels.data() + y * f.w, size_t(f.w) * 4);
+                copied[s] = f.serial;
             }
-            out[count++] = {image, r.x, r.y, r.w, r.h, s ? v.alpha : 1, s ? 1 : v.light, s == 1};
+            image = pictures[s][turn[s]];
         }
-        screen::show(out, count); // waits for the screen when it is ahead
+        if (s == last_screen && f.count == last_count) continue; // only the other screen has changed
+        last_screen = s, last_count = f.count;
+        screen::Picture out = {image, v.place.x, v.place.y, v.place.w, v.place.h};
+        screen::show(&out, 1); // waits for the screen when it is ahead
     }
 }
 
@@ -278,31 +270,18 @@ Input input() {
     sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
     layout::Finger finger;
     if (touch.reportNum > 0) finger = {true, touch.report[0].x / 2.0f, touch.report[0].y / 2.0f}; // the panel reports 1920x1088
-    // The right stick, which the first 3DS doesn't have, arranges the screens: down for the bottom one
-    // large, up for the top one alone, left and right for another arrangement
-    int x = int(pad.rx) - 128, y = int(pad.ry) - 128;
+    // only what acts on the screen that is shown
     std::lock_guard lk(director_lock);
-    static bool pushed = false;
-    auto flick = layout::Flick::None;
-    if (std::max(std::abs(x), std::abs(y)) < 50) pushed = false;
-    else if (!pushed && std::max(std::abs(x), std::abs(y)) > 95) {
-        pushed = true;
-        if (std::abs(x) > std::abs(y)) flick = x > 0 ? layout::Flick::Right : layout::Flick::Left;
-        else flick = y > 0 ? layout::Flick::Down : layout::Flick::Up;
+    layout::Screen before = director.shown();
+    in.buttons = director.buttons(in.buttons);
+    if (director.shown() != before) { // at once, without waiting for the game's next picture
+        LOG("layout: SELECT, %s screen", layout::SCREEN_NAMES[director.shown()]);
+        std::lock_guard frame(frame_lock);
+        fresh = true, frame_ready.notify_one();
     }
-    if ((pad.buttons & SCE_CTRL_SELECT) && (flick == layout::Flick::Up || flick == layout::Flick::Down)) { // finer, or faster
-        pica::gpu::set_detail(flick == layout::Flick::Up ? 2 : 1);
-        save_choices(all_choices());
-        flick = layout::Flick::None;
-    }
-    if (director.flick(flick, seconds())) {
-        LOG("layout: %s for %s scenes from now on", layout::KIND_NAMES[director.kind()], layout::SCENE_NAMES[director.scene()]);
-        save_choices(all_choices());
-    }
-    layout::Touch t = director.touch(finger, seconds());
+    if (!director.stick()) in.circle_x = in.circle_y = 0;
+    layout::Touch t = director.touch(finger);
     in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
-    static Presses presses;
-    presses.keep(in, pica::scene_info().frames, seconds());
     return in;
 }
 
@@ -314,7 +293,7 @@ void present(int screen, const uint8_t *rgba, int width, int height) {
         f.w = width, f.h = height;
         f.pixels.resize(size_t(width) * size_t(height));
         std::memcpy(f.pixels.data(), rgba, f.pixels.size() * 4);
-        f.image = nullptr, f.serial++;
+        f.image = nullptr, f.serial++, f.count++;
         fresh = true;
     }
     frame_ready.notify_one();
@@ -373,7 +352,7 @@ void init() {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     frontend::settings().load();
-    if (std::ifstream in(choices_path()); in) {
+    if (std::ifstream in(platform::data_dir() / "layouts.txt"); in) { // the player's own wishes, if any
         std::string lines{std::istreambuf_iterator<char>(in), {}};
         director.choose(lines);
         if (lines.find("detail=2") != std::string::npos) pica::gpu::set_detail(2);

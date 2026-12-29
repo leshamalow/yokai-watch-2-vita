@@ -12,7 +12,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Décors | Complets autour de la maison, confirmé sur console |
 | Vitesse dans la rue | **16 à 30 vraies images par seconde, le plus souvent au-dessus de 23** (console, 29 décembre au matin), contre 10 à 17 la veille |
 | Sauvegarde | Celle du jeu fini est en place et se charge, confirmé sur console |
-| Un seul écran, tactile dans cette disposition | Fait, vérifié sur PC, **pas encore essayé sur console** |
+| Un seul écran | Un écran à la fois, en grand ; **SELECT** montre l'autre. Vérifié sur PC, **pas encore essayé sur console** (la version à deux images a été essayée et refusée par le joueur) |
 | Loupe Yo-kai | Se figeait sur console : 3,4 images par seconde. Corrigé et vérifié sur PC, **pas encore réessayé sur console** |
 | Combats | Rencontrés sur PC, sans plantage. **Jamais essayés sur console** |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
@@ -44,7 +44,7 @@ pour la Vita sans aucune modification.
 | Taille des fichiers sur carte | FAT32 limite à 4 Gio ; un dump complet de *Psychic Specters* les atteint | Dump découpé en morceaux (`.000`, `.001`...), lus comme un seul fichier |
 | SDL_GPU | N'existe pas sur Vita | Remplacé par `gxm/` (`sceGxm`), 2D pour l'instant |
 | Processeur | Le C recompilé garde les registres 3DS en mémoire : plus lent que du code ARM natif | À mesurer sur console avant d'aller plus loin |
-| Double écran | 400x240 et 320x240 | Trois dispositions (section 4) |
+| Double écran | 400x240 et 320x240 | Un seul à la fois, voir « Affichage sur un seul écran » |
 
 ### Mémoire
 
@@ -109,8 +109,8 @@ dans le rendu logiciel (`raster.cpp`).
 | `big_file.*` | - | Flux de lecture 64 bits, dump entier ou découpé |
 | `selftest.*` | - | Vérifications sans jeu |
 
-Commandes : Cercle/Croix/Triangle/Carré = A/B/X/Y, stick gauche = Circle Pad, L/R, croix, Start et
-Select directs. L'écran du bas répond au tactile. Le stick droit change la disposition (voir « Affichage sur un seul écran »).
+Commandes : Cercle/Croix/Triangle/Carré = A/B/X/Y, stick gauche = Circle Pad, L/R, croix et Start
+directs. SELECT montre l'autre écran : *Yo-kai Watch 2* ne s'en sert pas (manuel de Nintendo, page « Controls »). Le stick droit ne fait rien.
 
 Limite connue : un accès égaré du jeu à une page non allouée **dans** un bloc existant ne plante pas,
 contrairement à la version PC.
@@ -321,39 +321,51 @@ autre cœur. Désactivé d'origine sur PC.
 
 ### Affichage sur un seul écran
 
-L'écran du haut remplit la Vita (907 x 544) et celui du bas se place selon ce que le jeu montre. Le modèle demandé,
-`Okxmir/YKW3-PC-Releases`, ne publie ni code ni capture : seulement des programmes, non téléchargés, et des notes de version, qui
-décrivent un écran unique, une mini-carte, des menus côte à côte et un contact gardé quand le doigt sort de la zone. Le code
-réutilisé est celui de Clockwork lui-même (`runtime/src/frontend/sdl.cpp`, licence MIT) : mêmes scènes, autres tailles.
+**Un seul des deux écrans est affiché, en grand** : celui du haut en 907 x 544, celui du bas en 725 x 544. Aucune image n'est posée sur
+l'autre. (Les versions du 28 et du 29 décembre au matin montraient l'écran du bas en petit : refusé par le joueur, retiré.)
 
-| Le jeu montre | Écran du bas |
-|---|---|
-| Exploration | Mini-carte en haut à droite. La toucher l'agrandit, toucher à côté la réduit |
-| Scène, film | Absent |
-| Yo-kai Pad (menu principal et sous-menus) | Côte à côte, 480 de large chacun |
-| Autre menu sans rien en haut | Aussi grand que possible, sur le fond assombri |
-| Combat, résultat du combat, question « oui / non » | Commandes en bas à droite, 407 x 305 |
-| Deux écrans utiles | Côte à côte |
+**SELECT** montre l'autre écran, tout de suite. Sans rien toucher, l'écran suit ce que le jeu montre :
 
-Stick droit : bas = grand écran du bas (ou retour), haut = le cacher (ou retour), gauche et droite = autre disposition pour ce type
-de scène, retenue dans `ux0:data/clockwork/layouts.txt` (`field=map`, `menu=side`... ; `classic` = ancienne disposition ;
-effacer le fichier rend les réglages d'origine).
+| Le jeu montre | Écran affiché d'office | SELECT montre |
+|---|---|---|
+| Exploration | Haut | La carte et le radar |
+| Scène, film, dialogue | Haut | Le bas |
+| Loupe Yo-kai | Haut, où se déplace la loupe | La montre, au doigt |
+| **Message à fermer ou question** (loupe comprise) | **Bas**, puis retour en haut | Le haut |
+| Yo-kai Pad (menu) et ses pages | **Bas** | Le haut |
+| Combat | **Bas**, avec les ordres | Le combat |
+| Résultat du combat | Haut | Le bas |
+| Menus du titre | Bas | Le haut |
+
+SELECT vaut pour la scène en cours. Au changement de scène, l'affichage d'office reprend. En combat, le choix tient jusqu'à la fin,
+même après une grande attaque.
+
+**Boutons, stick et doigt n'agissent que sur l'écran affiché** (`Director::buttons`, `stick`, `touch`) :
+
+- Carte ouverte pendant l'exploration : le héros caché ne bouge pas, seuls les doigts comptent.
+- Menu ou question cachés : rien ne leur parvient. Combat vu en haut : seulement L, R (tourner la roue) et X (accélérer), dont l'effet
+  se voit en haut aussi.
+- Écran du haut affiché : toucher la Vita ne fait rien.
+- Un bouton déjà enfoncé quand SELECT ramène l'écran du jeu ne compte qu'une fois relâché puis réappuyé. Un doigt posé pendant la
+  bascule est oublié.
+
+Pour commencer une scène sur l'autre écran, écrire par exemple `battle=top` dans `ux0:data/clockwork/layouts.txt` (scènes : `field`,
+`cutscene`, `lens`, `question`, `menu`, `backdrop`, `battle`, `result`, `dual`, `other`). Les anciennes valeurs sont ignorées.
 
 **Netteté.** L'image du haut, 400 x 240, est agrandie 2,27 fois : un pixel reste un pixel, seul son bord est mélangé au suivant (le
-même principe que le filtre « sharp » de Clockwork). En option, SELECT maintenu et stick droit vers le haut : l'image du haut est
-calculée en 800 x 480 (`detail=2` dans `layouts.txt`), vers le bas : retour à 400 x 240, **le réglage d'origine**. Vérifié sur PC
-(aucune tache d'écart avec le rendu logiciel). Le coût sur console n'est pas mesuré : quatre fois plus de pixels à calculer.
+même principe que le filtre « sharp » de Clockwork). `detail=2` dans `layouts.txt` la calcule en 800 x 480 : quatre fois plus de
+pixels, coût non mesuré sur console. Le raccourci SELECT + stick droit a disparu.
 
-- `vita/src/layout.{h,cpp}` : scènes, positions, transitions, tactile. Rien de propre à la Vita.
-- Trois choses sont reconnues à deux textures présentes à chaque fois : le Yo-kai Pad, le cadre de la mini-carte, et les fenêtres de
-  question. Tout ce qui n'est pas une carte s'affiche assez grand pour être lu et touché. Les nombres de dessins ne suffisent pas :
-  un combat en a 57 en bas avec 7 textures, son résultat 4 à 10 avec 3, une carte jusqu'à 21 avec 6. La première règle, d'après ces
-  nombres, montrait les commandes de combat en miniature (combats rencontrés sur PC dans la troisième partie de la sauvegarde).
-- Le reste du dessin est dans `screen::show` (transparence, fond assombri, liseré).
+- `vita/src/layout.{h,cpp}` : scènes, choix de l'écran, tri des boutons et du tactile. Rien de propre à la Vita.
+- Cinq choses sont reconnues à leurs textures : le Yo-kai Pad, le cadre de la mini-carte, les questions, les messages et la montre de la
+  loupe. Le reste l'est au nombre de dessins : un combat en a 54 à 61 en bas, son résultat 4 à 10 avec peu de 3D en haut.
+- L'écran n'est redessiné que si l'image affichée a changé.
 
-Vérifié sur PC avec `vita/tests/run_layout_test.bat` (géométrie, conversions tactiles, changements de scène), puis dans le jeu avec
-`headless.exe ... <s>:t<x>,<y>,<durée>` (un doigt sur l'écran de la Vita) et `scenes` : mini-carte agrandie puis bouton « Menu
-principal » touché, menu ouvert, sous-menu ouvert au doigt, retour. Sur console : **pas encore essayé**.
+Vérifié sur PC avec `vita/tests/run_layout_test.bat`, puis dans le jeu avec la sauvegarde de la console (`headless.exe`, boutons et
+doigts compris) : carte par SELECT, héros immobile et A ignoré, menu ouvert tout seul en bas, menu caché sourd aux boutons, retour dans
+la rue ; loupe en haut, message ouvert tout seul en bas et fermé par A ou d'un doigt, retour immédiat à la loupe ; deux combats ouverts par la
+loupe et suivis deux minutes, bascules comprises. Les trois parties du jeu fini et celle du 28 décembre se chargent. Décors de deux
+d'entre elles comparés entre les deux rendus : aucune tache d'écart, aucun dessin laissé au processeur.
 
 
 ### Flou d'écran au début des combats
@@ -567,8 +579,10 @@ distribuer.
 7. ~~Brouillard par la puce~~ : fait, confirmé sur console.
 8. ~~Textures relues~~ : fait, confirmé sur console.
 9. ~~Décor manquant~~ : fait, confirmé sur console.
-9 bis. ~~Affichage sur un seul écran~~, ~~éclats au bord des silhouettes~~, ~~démarrage~~ : faits, à essayer sur console.
-10. Mesure sur console de la version du 29 décembre, puis des combats, et ce qui fige encore l'image pendant les chargements.
+9 bis. ~~Éclats au bord des silhouettes~~, ~~démarrage~~ : faits.
+10. ~~Vitesse dans la rue~~ : mesurée, 16 à 30 images par seconde.
+11. ~~Loupe Yo-kai~~, ~~un écran à la fois~~ : faits, à essayer sur console.
+12. Mesure des combats sur console, et ce qui fige encore l'image pendant les chargements.
 
 ### Alternative : l'émulateur Azahar pour Vita
 

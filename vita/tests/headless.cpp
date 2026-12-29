@@ -8,7 +8,7 @@
 // detail=2: the top screen at twice the size. giveup=<n>: seconds for each goal; reach=<n>: how near is there; +<second>:draws: as draws=. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
 // to each goal=<x>,<z> given
 // search: after the last goal, A here and around it until the game shows something else than the map; +<second>:...
-// then counts from there. sweep: from there on, the stick takes the Yo-kai Lens to what is hidden.
+// then counts from there, and battle+<second>:<buttons> from the battle that follows. sweep: from there on, the stick takes the Yo-kai Lens to what is hidden.
 // <second>:t<x>,<y>,<length> is a finger on the Vita's screen, 960 by 544.
 // Presses last 0.3 s. slow: the game's own code is held up n ms for each ms or two it runs, to get the
 // timing of a slow processor, while the clocks and the drawing keep their pace. profile: from second s on,
@@ -73,7 +73,8 @@ std::atomic<bool> stencil_seen{false};
 int reach = 24, give_up = 40; // seconds on the way to a goal
 std::vector<double> draws_after;
 std::atomic<double> found{0}; // when search ended, or 0
-std::vector<Press> presses, after;
+std::vector<Press> presses, after, in_battle;
+std::atomic<double> battle{0}; // when the one the lens has led to began
 struct Tap { // of a finger on the Vita's screen, through the arrangement of the screens (layout.h)
     double at;
     float x, y;
@@ -295,6 +296,7 @@ void sweep() {
         int below = pica::scene_info().bottom_draws;
         if (below >= 40) { // caught, and it fights
             LOG("lens: %.1f s, a battle", seconds());
+            battle = seconds();
             break;
         }
         // or it has been caught, and talks on the top screen
@@ -461,6 +463,8 @@ Input input() {
     if (stick[0] != 0 || stick[1] != 0) in.circle_x = int16_t(stick[0]), in.circle_y = int16_t(stick[1]);
     for (auto &p : after)
         if (found > 0 && s >= found + p.at && s < found + p.at + 0.3) in.buttons |= p.buttons;
+    for (auto &p : in_battle)
+        if (battle > 0 && s >= battle + p.at && s < battle + p.at + 0.3) in.buttons |= p.buttons;
     for (auto &p : presses)
         if (p.walk > 0 && s >= p.at && s < p.at + p.walk) in.circle_x = int16_t(150 * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(150 * std::sin(p.angle / 57.2958));
         else if (p.walk == 0 && s >= p.at && s < p.at + 0.3) in.buttons |= p.buttons;
@@ -470,7 +474,7 @@ Input input() {
     for (auto &t : taps_after)
         if (found > 0 && s >= found + t.at && s < found + t.at + t.length) finger = {true, t.x, t.y};
     std::lock_guard lk(director_lock);
-    if (director.follow(pica::scene_info(), s)) LOG("layout: %.1f s, %s scene, %s", s, layout::SCENE_NAMES[director.scene()], layout::KIND_NAMES[director.kind()]);
+    if (director.follow(pica::scene_info(), s)) LOG("layout: %.1f s, %s scene, %s screen", s, layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[director.shown()]);
     if (list_scenes) { // what tells the scenes apart: the draws, and which textures the bottom screen has
         pica::SceneInfo i = pica::scene_info();
         static std::string last;
@@ -482,12 +486,19 @@ Input input() {
         if (now != last) last = now, since = i.serial;
         else if (since && i.serial > since + 20) since = 0, LOG("scene at %.1f s: %s", s, now.c_str());
     }
+    layout::Screen before = director.shown();
+    uint32_t held = in.buttons;
+    in.buttons = director.buttons(held);
+    if (director.shown() != before) LOG("layout: %.1f s, SELECT, %s screen", s, layout::SCREEN_NAMES[director.shown()]);
+    if (!director.stick()) in.circle_x = in.circle_y = 0;
+    static uint32_t kept_back = 0;
+    if (uint32_t k = held & ~in.buttons & ~uint32_t(BTN_SELECT); k != kept_back)
+        if (kept_back = k) LOG("layout: %.1f s, buttons %x are not for the game", s, k);
     static bool was_down = false;
-    layout::Kind before = director.kind();
-    layout::Touch t = director.touch(finger, s);
+    layout::Touch t = director.touch(finger);
     if (finger.down != was_down) {
         was_down = finger.down;
-        if (finger.down) LOG("layout: %.1f s, finger at %.0f %.0f, %s: %s %d %d, then %s", s, finger.x, finger.y, layout::KIND_NAMES[before], t.down ? "the game gets" : "not for the game", t.x, t.y, layout::KIND_NAMES[director.kind()]);
+        if (finger.down) LOG("layout: %.1f s, finger at %.0f %.0f, %s screen: %s %d %d", s, finger.x, finger.y, layout::SCREEN_NAMES[director.shown()], t.down ? "the game gets" : "not for the game", t.x, t.y);
     }
     in.touching = t.down, in.touch_x = uint16_t(t.x), in.touch_y = uint16_t(t.y);
     static Presses presses;
@@ -571,6 +582,10 @@ int main(int argc, char **argv) {
         }
         if (Tap t{0, 0, 0, 0.15}; std::sscanf(argv[i], "+%lf:t%f,%f,%lf", &t.at, &t.x, &t.y, &t.length) >= 3) {
             taps_after.push_back(t);
+            continue;
+        }
+        if (double at; std::sscanf(argv[i], "battle+%lf:", &at) == 1) {
+            in_battle.push_back({at, uint32_t(std::strtoul(std::strchr(argv[i], ':') + 1, nullptr, 16))});
             continue;
         }
         if (double at; argv[i][0] == '+' && std::sscanf(argv[i], "+%lf:", &at) == 1) {
