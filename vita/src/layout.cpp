@@ -70,7 +70,7 @@ bool Director::follow(const pica::SceneInfo &scene, double now) {
     if (seen_ < 4 || now - since_ < wait) return false;
     if (finger_ == GAME) return false; // not under the player's finger
     scene_ = s;
-    if (s == BATTLE) battle_ = sight_.orders ? ORDERS : TASK, battle_next_ = battle_, orders_since_ = now;
+    if (s == BATTLE) battle_ = ORDERS, battle_next_ = battle_, /* they come, or see() finds out that they don't */ orders_since_ = now;
     // SELECT holds for the scene it was pressed in: for a battle, until it is over, whatever comes in between
     for (int i = 0; i < SCENES; i++)
         if (i != BATTLE || s == FIELD) chosen_[i] = 0;

@@ -254,7 +254,9 @@ int main() {
     check(h.overlay() == hud::EXPLORING, "then the signs again");
 
     play(h, 60, 37, 57, 7, 1);
-    check(h.scene() == BATTLE && h.shown() == BOTTOM, "a battle without its orders yet: the bottom screen");
+    check(h.scene() == BATTLE && h.shown() == TOP, "a battle without its orders yet: the fight");
+    sight = {}, see(2.8);
+    check(h.shown() == BOTTOM, "but if they don't come, the bottom screen");
     sight = {}, sight.orders = true, sight.bars = 7, see(0.3);
     check(h.shown() == TOP && h.overlay() == hud::FIGHTING && buttons(h, ALL) == ALL && stick(h), "with them: the fight, orders over it, every button");
     buttons(h, 0);
