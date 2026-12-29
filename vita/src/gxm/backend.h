@@ -118,6 +118,8 @@ void forget_meshes();                                    // all of them; between
 enum class Cull : uint8_t { None, KeepClockwise, KeepCounterclockwise }; // as seen on the picture
 
 struct Program;
+bool program_ready(const std::string &source); // as shape_ready
+bool same_depths(); // a triangle drawn again in the same picture is found exactly where it was, by the comparison "equal"
 // null if it can't be made; kept forever. `shape`: the vertex program it goes with, null for draw()'s own
 Program *program(const std::string &source, const Output &output, Shape *shape = nullptr);
 

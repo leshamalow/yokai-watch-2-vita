@@ -93,6 +93,7 @@ public:
     bool wants_draw(int screen, uint32_t vertices, bool fog = false) override { return vertices <= (screen == 0 && !fog ? 4096u : 240u) || is_menu(now_[screen]); }
     bool wants_deep(int screen) override { return (screen == 0 && now_[0] == RESULTS) || is_menu(now_[screen]); } // levels are written so on the cards
     bool wants_look(int screen) override { return screen == 1 && is_menu(now_[1]); }
+    bool takes_apart(int screen) override { return is_menu(now_[screen]); }
     pica::gpu::Plan untold(int screen) override {
         pica::gpu::Plan p;
         return p.layer = is_menu(now_[screen]), p.skip = p.layer && part_[screen] != CONTENT, p;

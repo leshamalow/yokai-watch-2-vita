@@ -119,6 +119,7 @@ Depth *drawing_depth = nullptr;
 DepthTest depth_now;
 Cull cull_now = Cull::None;
 bool cull_inverted = false; // measured in init()
+bool depths_stay = false;   // this too
 
 // Scenes are only waited for when the processor needs an image they use. The GPU does them in order, so
 // one can draw from what the last one drew
@@ -302,13 +303,34 @@ bool init() {
     uint32_t rows[32 * 32];
     read(t, rows);
     cull_inverted = rows[16 * 32 + 16] & 0xFF;
-    destroy(t);
     if (cull_inverted) LOG("gpu: clockwise is the other way round");
+
+    // and whether a triangle has the very same depths the second time
+    if (Depth *d = create_depth(32, 32)) {
+        const float far_ = 1, ws[3] = {1, 2.3f, 0.7f}, depths[3] = {0.21f, 0.83f, 0.57f};
+        begin(t, d, &far_);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < 3; i++) {
+                v[i].position[0] = corners[i][0] * ws[i], v[i].position[1] = corners[i][1] * ws[i], v[i].position[2] = depths[i] * ws[i], v[i].position[3] = ws[i];
+                for (float &c : v[i].color) c = float(pass);
+            }
+            draw(white, nullptr, Uniforms{}, v, 3, pass ? DepthTest{2, false} : DepthTest{4, true});
+        }
+        end();
+        read(t, rows);
+        int same = 0;
+        for (uint32_t c : rows) same += (c & 0xFF) == 0xFF;
+        depths_stay = same == 32 * 32;
+        LOG("gpu: drawn twice, %d of 1024 depths are the same", same);
+        destroy(d);
+    }
+    destroy(t);
     return true;
 }
 
 bool etc1() { return gxm::extended_formats(); }
 int take_failures() { return failures.exchange(0); }
+bool same_depths() { return depths_stay; }
 
 Image *create(Kind kind, int w, int h) {
     std::lock_guard lk(gpu_lock);
@@ -402,6 +424,7 @@ void read(Image *image, uint32_t *rows) {
 }
 
 bool shape_ready(const std::string &source) { return gxm::prepare("shape", source, true); }
+bool program_ready(const std::string &source) { return gxm::prepare("combiner", source, false); }
 
 Shape *shape(const std::string &source, const Attribute *attributes, int count, const uint8_t *strides, int streams) {
     std::lock_guard lk(gpu_lock);
@@ -436,7 +459,8 @@ Program *program(const std::string &source, const Output &output, Shape *shape) 
     if (!it->second) return nullptr;
     SceGxmBlendInfo blend = blend_info(output);
     auto *p = new Program;
-    if (!(p->fragment = gxm::fragment_program(it->second, shape ? shape->code : vertex, &blend))) {
+    // null: it covers what is behind it, which the GPU then doesn't work out at all
+    if (!(p->fragment = gxm::fragment_program(it->second, shape ? shape->code : vertex, output.blend || output.mask != 0xF ? &blend : nullptr))) {
         delete p;
         return nullptr;
     }

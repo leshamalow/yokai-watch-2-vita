@@ -10,7 +10,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Exécution sur une vraie Vita | Le jeu démarre, charge une partie et se joue dans la rue (essai du joueur, 28 décembre, 23 h 19) |
 | Rendu par la puce de la Vita | Fait : 2D, 3D, éclairage, brouillard, sommets. Contrôle au lancement conforme, 100 sur 100 et 25 sur 25 |
 | Décors | Complets autour de la maison, confirmé sur console |
-| Vitesse dans la rue | **16 à 30 vraies images par seconde, le plus souvent au-dessus de 23** (console, 29 décembre au matin), contre 10 à 17 la veille |
+| Vitesse dans la rue | **28 à 30 vraies images par seconde** (console, 29 décembre, 18 h 48), mais 26 à 29 dans les endroits les plus chargés (21 h) : la puce débordait. Corrigé depuis, voir « Rue moins fluide après la refonte des menus » ; à mesurer sur console |
 | Sauvegarde | Celle du jeu fini est en place et se charge, confirmé sur console |
 | Un seul écran | Image du haut sur toute la Vita, avec les signes utiles de l'écran du bas autour (exploration, combat, résultats) ; **SELECT** montre l'écran du bas entier. Exploration, combat et résultats vus sur console. **Nouvelle disposition du 29 décembre au soir** (ordres à gauche, mini-jeux découpés, carte compacte avec zoom) : vérifiée sur PC seulement |
 | Loupe Yo-kai | Marche sur console (29 décembre, 11 h 30) : stencil conforme, Yo-kai attrapé. **Fluide, 28,6 à 30 images par seconde** (journal de 17 h 28), contre 17 à 19 avant la correction : voir « Lenteur de la loupe » |
@@ -308,6 +308,33 @@ deux fois le même tampon à sa liste, et tourne sans fin (blocage en moins d'un
 
 Sur PC, la rue est passée à 29,5 vraies images par seconde. **Sur console : pas encore mesuré.**
 
+#### Rue moins fluide après la refonte des menus (29 décembre au soir)
+
+**Symptôme** (journal de la console, 21 h) : 26 à 29 images par seconde dans la rue, contre 28 à 30 avant.
+
+**Cause : la puce graphique déborde, et ce n'est pas la refonte qui l'a chargée.** Le processeur a la même charge qu'avant. La puce, elle, est occupée 997 à 999 ms par seconde, et on l'attend 59 à 235 ms au lieu de 12.
+- Sur PC, avec la sauvegarde de la console, l'ancienne version (`654765a`) et celle des menus (`6bcf64f`) envoient **la même liste de dessins** au même endroit, et le même travail à 2 % près sur 23 endroits comparés. Rien des menus ne
+  tourne dans la rue ; leurs images gardées (8, soit 2,7 Mo sur 64) ne grandissent pas et ne sont pas refaites.
+- La puce était déjà à 93-97 % dans la rue. La partie de 21 h se passe dans un coin que les journaux d'avant n'avaient presque pas mesuré, près de l'eau (caméra vers 640, 1000), et il est plus chargé que la place du journal de 18 h 48 (461, 669) :
+  28 à 33 ms par image pour l'écran du haut, au lieu de 21 à 26, quand il faut tout faire en 33.
+- Ce qui coûte : **le jeu laisse le mélange et le test de transparence allumés pour tout son décor**, murs et routes compris. La puce de la Vita sait ne pas calculer ce qui est caché, mais seulement derrière un dessin déclaré opaque. Elle calculait
+  donc 4 à 6 fois l'image, avec un programme de 48 instructions.
+
+**Correction** (`renderer.cpp`, `may_be_plainer` et la suite) :
+1. **Ce qui est opaque est dessiné comme tel.** Pour chaque dessin du décor, `least_alpha` calcule la plus petite transparence que ses étages de couleur peuvent donner, à partir de la texture (`covers` : aucun texel transparent), des réglages du jeu et
+   des sommets. `how_far` donne ces derniers sans parcourir les sommets : la partie utile du programme de sommets (`Reach`) est évaluée sur les valeurs extrêmes du modèle, mesurées une fois. Si le résultat est toujours 255, ni mélange ni test.
+2. **Le bord de texture est retiré du programme quand le modèle ne l'atteint pas** (à un quart de texel près) : 35 instructions au lieu de 48.
+3. **Feuillages et clôtures en deux passages** : d'abord où ils sont, avec un programme de 12 instructions, puis la couleur de ce qui est devant. Un seul de ces dessins fait jusqu'à 3,6 fois l'image, couches cachées comprises. La deuxième fois, la profondeur doit être
+   exactement la même : la console le vérifie au démarrage (`gpu: drawn twice, 1024 of 1024 depths are the same`) et garde un seul passage sinon.
+4. Les programmes nouveaux sont compilés en arrière-plan ; en attendant, le dessin garde le sien.
+5. **Rien des menus dans la rue** : ce qui est dans le brouillard d'un décor 3D ne passe plus par le suivi des menus (`takes_apart`), et leurs images gardées ne sont consultées que dans un menu.
+
+**Résultat sur PC** : 20,5 au lieu de 36,1 en moyenne sur 11 endroits de la rue (millions d'instructions par image, en ne comptant que ce qui est visible de l'opaque), soit 43 % de moins ; 23,5 au lieu de 50 à l'endroit le plus chargé. **Même image** : aucun pixel faux sur 331 millions dans les
+dessins passés en opaque (rue et loupe). En dessinant une image sur deux de l'ancienne façon, le même écart avec le rendu logiciel : 0,414 contre 0,407 % dans la rue ; en combat, moins de 0,1 point entre deux images voisines sur 239 paires. Une image isolée à 5 ou 6 % d'écart, au début
+des combats, apparaît avec les deux façons : elle existait déjà. Le journal dit combien de dessins sont concernés : `... let nothing through, ... drawn in two steps`. **La vitesse sur console reste à mesurer.**
+
+Outils : `FRAME_COST=<fichier> headless.exe ...` écrit deux fois par seconde chaque dessin d'une image, ses pixels et son programme, avec la place de la caméra ; `ONE_STEP=1` dessine les feuillages en une fois, pour comparer.
+
 ### La puce dessine à côté du jeu
 
 Sur la 3DS, la puce graphique est un autre processeur : le jeu lui confie une liste et continue. Ici, le fil qui la confiait
@@ -460,7 +487,7 @@ Comment c'est fait :
 
 Vu dans le vrai jeu sur PC : l'écran titre et le journal menés au doigt du début à la fin, le Yo-kai Pad (ses trois feuilles), une quinzaine de ses pages, la roue des médailles avec sa fiche et son modèle 3D, l'inventaire et ses fenêtres,
 la carte des trains à la gare avec sa question. **Pas vu : une boutique.** Aucun pilote n'en a atteint une ; si elle a la même structure, elle passera côte à côte, sinon elle s'ouvrira comme avant, sur l'écran du bas entier.
-**Pas encore essayé sur console.**
+**Sur console** (journal du 29 décembre, 21 h) : 29,8 à 30 images par seconde dans un menu ouvert, puce occupée 48 % du temps ; 27 à 29 quand on passe d'une page à l'autre.
 
 #### Inventaire de l'écran du bas
 

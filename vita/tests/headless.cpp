@@ -56,6 +56,10 @@
 #include <windows.h>
 #include <mmsystem.h>
 
+namespace backend {
+extern const std::atomic<float> *camera; // backend_d3d11.cpp
+}
+
 namespace {
 std::filesystem::path data;
 std::string dump_path;
@@ -667,6 +671,7 @@ void game_main() {
     }
     pica::gpu::show_picture = shown, pica::gpu::new_draw = watch_lens, pica::gpu::new_triangle = note_triangle;
     if (!std::getenv("NO_HUD")) pica::gpu::observer = &tracker; // NO_HUD: whole screens only
+    backend::camera = pica::gpu::eye;
     pica::gpu::start(gpu_mode);
     kernel::run(game);
 }

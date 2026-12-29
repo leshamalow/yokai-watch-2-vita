@@ -174,6 +174,34 @@ void etc1_to_gpu(const Texture &t, uint32_t *out) {
         }
 }
 
+bool covers(const Texture &t) {
+    const uint8_t *d = t.data;
+    auto all = [&](uint32_t step, uint8_t bits, uint32_t at = 0) {
+        for (uint32_t i = at; i < t.bytes; i += step)
+            if ((d[i] & bits) != bits) return false;
+        return true;
+    };
+    switch (t.format) {
+    case 0: return all(4, 0xFF);
+    case 2: return all(2, 1);
+    case 4: return all(2, 0xF);
+    case 5: return all(2, 0xFF);
+    case 9: return all(1, 0xF);
+    case 13: // half of each block
+        for (uint32_t i = 0; i + 16 <= t.bytes; i += 16)
+            for (uint32_t k = 0; k < 8; k++)
+                if (d[i + k] != 0xFF) return false;
+        return true;
+    case 1:
+    case 3:
+    case 6:
+    case 7:
+    case 10:
+    case 12: return true; // they have none
+    default: return false;
+    }
+}
+
 void tiles_to_rows(uint32_t format, const uint8_t *guest, uint32_t w, uint32_t h, uint32_t *rows, uint32_t stride) {
     static constexpr uint32_t TEXTURE_FORMAT[5] = {0, 1, 3, 2, 4}; // the same formats, numbered differently
     Texture t;

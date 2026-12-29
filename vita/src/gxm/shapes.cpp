@@ -2,6 +2,7 @@
 
 #include "backend.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace pica::gpu {
@@ -16,6 +17,7 @@ struct Translator {
     int nested = 0;     // inside something that depends on the vertex
     int32_t loop = 0;   // aL, known in advance as loops are written out
     int instructions = 0, depth = 0;
+    std::vector<Reach::Step> steps;
 
     void fail(const char *why) {
         if (!problem) problem = why;
@@ -101,6 +103,19 @@ struct Translator {
             e = "a * b + c3";
         }
         if (!mask && op != 0x07) return;
+        if (mask) { // for how_far(): what it can't follow may come to anything
+            Reach::Step step{uint8_t(op >= 0x30 ? 0x30 : op), uint8_t(dest), 0, {}};
+            const uint32_t reg[3] = {s1, s2, s3}, index[3] = {i1, i2, i3}, selector[3] = {desc >> 5 & 0xFF, desc >> 14 & 0xFF, desc >> 23 & 0xFF}, negative[3] = {desc >> 4 & 1, desc >> 13 & 1, desc >> 22 & 1};
+            for (int i = 0; i < 4; i++) step.mask |= uint8_t((mask >> (3 - i) & 1) << i);
+            const int sources = op >= 0x30 ? 3 : uses_b ? 2 : 1;
+            for (int i = 0; i < sources; i++) {
+                uint32_t r = reg[i];
+                if (r >= 0x20 && index[i] == 3) r = uint32_t(int32_t(r) + loop);
+                if (nested || (r >= 0x20 && (index[i] == 1 || index[i] == 2)) || r >= 0x20 + 96) step.op = 0xFF;
+                step.from[i] = {uint8_t(r), uint8_t(selector[i]), bool(negative[i])};
+            }
+            steps.push_back(step);
+        }
         std::string parts, d = (dest < 0x10 ? "o" + std::to_string(dest) : "r" + std::to_string(dest - 0x10));
         for (int i = 0; i < 4; i++)
             if (mask & (8u >> i)) parts += "xyzw"[i];
@@ -178,7 +193,93 @@ struct Translator {
 
 } // namespace
 
-std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool hlsl, const char **why) {
+namespace {
+constexpr uint32_t component(uint32_t selector, int i) { return selector >> (2 * (3 - i)) & 3; }
+int sources_of(uint32_t op) { // of what how_far() follows
+    switch (op) {
+    case 0x13: return 1;
+    case 0x00:
+    case 0x01:
+    case 0x02:
+    case 0x08:
+    case 0x0C:
+    case 0x0D: return 2;
+    case 0x30: return 3;
+    default: return 0;
+    }
+}
+int summed(uint32_t op) { return op == 0x01 ? 3 : op == 0x02 ? 4 : 0; } // products, for all components alike
+} // namespace
+
+// only the steps that lead there, each for the components that are read later
+static void trace(Reach *reach, const std::vector<Reach::Step> &all) {
+    uint8_t wanted[32] = {};
+    for (auto &o : reach->outputs) wanted[o[0]] |= uint8_t(1 << o[1]);
+    for (size_t i = all.size(); i--;) {
+        Reach::Step s = all[i];
+        if (!(s.mask &= wanted[s.to])) continue;
+        wanted[s.to] &= uint8_t(~s.mask);
+        for (int k = 0; k < sources_of(s.op); k++) {
+            const auto &f = s.from[k];
+            for (int c = 0; c < 4; c++) {
+                if (summed(s.op) ? c >= summed(s.op) : !(s.mask >> c & 1)) continue;
+                if (f.reg < 0x10) {
+                    if (int a = reach->attribute_of[f.reg]; a >= 0) reach->attributes |= 1u << a;
+                } else if (f.reg < 0x20) wanted[f.reg] |= uint8_t(1 << component(f.selector, c));
+            }
+        }
+        reach->steps.insert(reach->steps.begin(), s);
+    }
+    reach->known = reach->steps.size() <= 24; // it is done for each draw
+}
+
+Reached how_far(const Reach &reach, const Vec4 *uniforms, const Range attributes[12][4]) {
+    static const Range ANYTHING{-1e30f, 1e30f};
+    Range registers[32][4]; // they start as 0
+    for (const Reach::Step &s : reach.steps) {
+        Range in[3][4], out[4];
+        const int sources = sources_of(s.op), sum = summed(s.op);
+        for (int k = 0; k < sources; k++)
+            for (int i = 0; i < 4; i++) {
+                if (sum ? i >= sum : !(s.mask >> i & 1)) continue;
+                const uint32_t r = s.from[k].reg, c = component(s.from[k].selector, i);
+                Range &v = in[k][i];
+                if (r >= 0x20) v.low = v.high = uniforms[r - 0x20].v[c];
+                else if (r >= 0x10) v = registers[r][c];
+                else if (int a = reach.attribute_of[r]; a >= 0) v = attributes[a][c];
+                if (s.from[k].negative) v = {-v.high, -v.low};
+            }
+        auto product = [](const Range &a, const Range &b) {
+            const float x[4] = {a.low * b.low, a.low * b.high, a.high * b.low, a.high * b.high};
+            return Range{std::min({x[0], x[1], x[2], x[3]}), std::max({x[0], x[1], x[2], x[3]})};
+        };
+        Range total;
+        for (int i = 0; i < sum; i++) {
+            const Range p = product(in[0][i], in[1][i]);
+            total.low += p.low, total.high += p.high;
+        }
+        for (int i = 0; i < 4; i++) {
+            if (!(s.mask >> i & 1)) continue;
+            const Range &a = in[0][i], &b = in[1][i], &c = in[2][i];
+            switch (s.op) {
+            case 0x00: out[i] = {a.low + b.low, a.high + b.high}; break;
+            case 0x01:
+            case 0x02: out[i] = total; break;
+            case 0x08: out[i] = product(a, b); break;
+            case 0x0C: out[i] = {std::max(a.low, b.low), std::max(a.high, b.high)}; break;
+            case 0x0D: out[i] = {std::min(a.low, b.low), std::min(a.high, b.high)}; break;
+            case 0x13: out[i] = a; break;
+            case 0x30: out[i] = product(a, b), out[i].low += c.low, out[i].high += c.high; break;
+            default: out[i] = ANYTHING;
+            }
+            registers[s.to][i] = out[i];
+        }
+    }
+    const auto &o = reach.outputs;
+    return {registers[o[0][0]][o[0][1]], registers[o[1][0]][o[1][1]], registers[o[2][0]][o[2][1]]};
+}
+
+std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool hlsl, const char **why, Reach *reach) {
     Translator t{program, key, {}};
     t.block(key.entry, 4096);
     if (!t.ended) t.fail("no end");
@@ -236,11 +337,20 @@ std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool h
     // the output map: which component of which register is what
     std::string is[32];
     for (auto &x : is) x = "0.0f";
-    uint32_t reg = 0, mask = key.outputs[0] & 0xFFFF;
+    uint32_t reg = 0, mask = key.outputs[0] & 0xFFFF, given = 0;
     for (uint32_t k = 0; k < (key.outputs[1] & 7); k++, reg++) {
         while (reg < 16 && !(mask >> reg & 1)) reg++;
         if (reg >= 16) break;
-        for (int c = 0; c < 4; c++) is[key.outputs[2 + k] >> (8 * c) & 0x1F] = "o" + std::to_string(reg) + "." + "xyzw"[c];
+        for (int c = 0; c < 4; c++) {
+            const uint32_t semantic = key.outputs[2 + k] >> (8 * c) & 0x1F;
+            is[semantic] = "o" + std::to_string(reg) + "." + "xyzw"[c];
+            for (uint32_t i = 0; reach && i < 3; i++)
+                if (semantic == (i ? TEX0 + i - 1 : COLOR + 3)) reach->outputs[i][0] = uint8_t(reg), reach->outputs[i][1] = uint8_t(c), given |= 1u << i;
+        }
+    }
+    if (reach && given == 7) {
+        for (int i = 0; i < 16; i++) reach->attribute_of[i] = from[i].empty() ? int8_t(-1) : int8_t(std::stoi(from[i].substr(2)));
+        trace(reach, t.steps);
     }
     auto pack = [&](std::initializer_list<int> semantics) {
         std::string r = "float" + std::to_string(semantics.size()) + "(";

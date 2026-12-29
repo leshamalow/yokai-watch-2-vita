@@ -39,6 +39,7 @@ public:
     virtual bool wants_deep(int) { return false; } // of those too that are only drawn where nothing nearer is
     virtual bool wants_draw(int screen, uint32_t vertices, bool fog) = 0; // large ones are hardly worth the time it takes to measure them
     virtual bool wants_look(int) { return false; }
+    virtual bool takes_apart(int) { return false; } // this picture is a menu's, drawn in parts: only then untold() is asked, and fog after 3D told of
     virtual Plan draw(const Flat &flat) = 0;
     virtual Plan untold(int) { return {}; } // for the others: skip and layer alone count
     virtual Picture done(int screen) = 0;   // its picture is complete

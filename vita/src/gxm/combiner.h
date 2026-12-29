@@ -23,6 +23,8 @@ struct Combiner {
 // from the registers; `units`: texture units that have a texture
 Combiner latch_combiner(uint32_t units);
 void latch_uniforms(const Combiner &c, backend::Uniforms *u, float (*row_of)(int table)); // row_of: see lights.h; 24 is the fog's
-std::string fragment_source(const Combiner &c, bool hlsl);
+std::string fragment_source(const Combiner &c, bool hlsl, bool only_test = false); // only_test: for the test on alpha alone, no color
+// the least alpha that can come out of it, if it is at least `primary` for the vertices and `textures` for what is read from each unit
+float least_alpha(const Combiner &c, const backend::Uniforms &u, float primary, const float textures[3]);
 
 } // namespace pica::gpu

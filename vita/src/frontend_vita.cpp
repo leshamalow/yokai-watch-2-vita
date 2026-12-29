@@ -160,7 +160,6 @@ void display_loop_gpu() {
             frame_ready.wait(lk, [] { return fresh; });
             fresh = false;
             sources[compose::CARDS] = pending_cards;
-            for (int k = 0; k < pica::gpu::KEPT; k++) sources[compose::UNDER_TOP + k] = pica::gpu::kept(k);
             for (int s = 0; s < 2; s++) {
                 shown[s].image = pending[s].image, shown[s].count = pending[s].count;
                 if (!pending[s].image && pending[s].serial != shown[s].serial) shown[s] = pending[s];
@@ -175,6 +174,7 @@ void display_loop_gpu() {
         if (same && !news[v.screen] && !(v.overlay && news[1] && now - last > 0.03)) continue;
         // drawn as signs without their background, it isn't the whole screen: one more picture. And a menu isn't shown before all of it is there
         const bool menu = hud::is_menu(v.overlay);
+        for (int k = 0; menu && k < pica::gpu::KEPT; k++) sources[compose::UNDER_TOP + k] = pica::gpu::kept(k);
         if (now - last < 0.4 && (menu ? !sight.composed : (v.screen == layout::BOTTOM && sight.layer) || (shown[v.screen].image && pica::gpu::is_layer(shown[v.screen].image)))) continue;
         for (int s = 0; s < 2; s++) {
             Frame &f = shown[s];

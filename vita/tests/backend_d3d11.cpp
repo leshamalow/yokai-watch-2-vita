@@ -5,12 +5,15 @@
 
 #include "log.h"
 
+#include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <d3d11.h>
@@ -18,6 +21,7 @@
 
 namespace backend {
 const bool HLSL = true;
+const std::atomic<float> *camera = nullptr; // where it is, for FRAME_COST
 
 struct Image {
     Kind kind;
@@ -50,10 +54,24 @@ struct Program {
         uint32_t to, from; // bytes in the constant buffer, floats in Uniforms
     };
     std::vector<Input> inputs;
+    uint32_t id = 0;      // of its source
+    int instructions = 0, reads = 0;
+    bool discards = false, blends = false;
+    uint32_t how = 0;     // blending and mask
 };
 
 int take_failures() { return 0; }
 namespace {
+// FRAME_COST=<file>: every half second, each draw of one picture: how many pixels the GPU works out for it, and by what program
+struct Cost {
+    int target_w, target_h, compare, write, cull;
+    uint32_t vertices, texture;
+    const Program *program;
+    ID3D11Query *query, *front; // front: how many are nearer than what is there, before its own test on alpha
+};
+std::vector<Cost> costs;
+bool costing = false;
+int target_w = 0, target_h = 0;
 std::recursive_mutex gpu_lock;
 ID3D11Device *device;
 ID3D11DeviceContext *context;
@@ -79,6 +97,75 @@ ID3DBlob *compile(const std::string &source, const char *profile) {
                            &code, &errors);
     if (FAILED(r)) LOG("d3d: %s\n%s", errors ? static_cast<const char *>(errors->GetBufferPointer()) : "?", source.c_str());
     return FAILED(r) ? nullptr : code;
+}
+ID3DBlob *compile(const std::string &source, const char *profile);
+// `again`: draws the same once more
+template <typename F> void cost_of(const Program *p, uint32_t count, DepthTest test, Cull cull, const Image *image, bool before, F again) {
+    if (!costing) return;
+    if (before) {
+        D3D11_QUERY_DESC d{D3D11_QUERY_PIPELINE_STATISTICS, 0};
+        costs.push_back({target_w, target_h, test.compare, test.write, int(cull), count, image ? uint32_t(image->width << 16 | image->height) : 0, p, nullptr, nullptr});
+        if (p->discards) { // this device works all of them out
+            static ID3D11PixelShader *none = nullptr;
+            static ID3D11DepthStencilState *states[8] = {};
+            if (!none) {
+                ID3DBlob *code = compile("float4 main() : SV_Target { return 0; }", "ps_4_0");
+                device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &none);
+            }
+            auto &state = states[test.compare & 7];
+            if (!state) {
+                D3D11_DEPTH_STENCIL_DESC s{};
+                s.DepthEnable = TRUE, s.DepthFunc = D3D11_COMPARISON_FUNC(test.compare == 1 ? 8 : test.compare == 0 ? 1 : test.compare == 2 ? 3 : test.compare == 3 ? 6 : test.compare == 4 ? 2 : test.compare == 5 ? 4 : test.compare == 6 ? 5 : 7);
+                device->CreateDepthStencilState(&s, &state);
+            }
+            static ID3D11BlendState *hidden = nullptr;
+            if (!hidden) {
+                D3D11_BLEND_DESC b{};
+                device->CreateBlendState(&b, &hidden);
+            }
+            ID3D11PixelShader *shader;
+            ID3D11DepthStencilState *depth;
+            ID3D11BlendState *blend;
+            UINT reference, mask;
+            float factor[4];
+            context->PSGetShader(&shader, nullptr, nullptr), context->OMGetDepthStencilState(&depth, &reference), context->OMGetBlendState(&blend, factor, &mask);
+            D3D11_QUERY_DESC o{D3D11_QUERY_OCCLUSION, 0};
+            device->CreateQuery(&o, &costs.back().front);
+            context->PSSetShader(none, nullptr, 0), context->OMSetDepthStencilState(state, 0), context->OMSetBlendState(hidden, nullptr, 0xFFFFFFFF);
+            context->Begin(costs.back().front), again(), context->End(costs.back().front);
+            context->PSSetShader(shader, nullptr, 0), context->OMSetDepthStencilState(depth, reference), context->OMSetBlendState(blend, factor, mask);
+            if (shader) shader->Release();
+            if (depth) depth->Release();
+            if (blend) blend->Release();
+        }
+        device->CreateQuery(&d, &costs.back().query);
+        context->Begin(costs.back().query);
+    } else context->End(costs.back().query);
+}
+// from one copy of the top screen to the next
+void cost_picture() {
+    static const char *const to = std::getenv("FRAME_COST");
+    if (!to) return;
+    static auto began = std::chrono::steady_clock::now();
+    static double next = 0;
+    static std::FILE *file = std::fopen(to, "w");
+    double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    if (costing) {
+        std::fprintf(file, "picture %.2f at %.0f %.0f %.0f\n", now, camera ? camera[0].load() : 0, camera ? camera[1].load() : 0, camera ? camera[2].load() : 0);
+        for (Cost &c : costs) {
+            D3D11_QUERY_DATA_PIPELINE_STATISTICS s{};
+            while (context->GetData(c.query, &s, sizeof s, 0) == S_FALSE) {}
+            c.query->Release();
+            if (UINT64 n = 0; c.front) {
+                while (context->GetData(c.front, &n, sizeof n, 0) == S_FALSE) {}
+                c.front->Release(), s.PSInvocations = n;
+            }
+            std::fprintf(file, "%dx%d v %u px %llu prog %08x how %08x ins %d reads %d%s%s z %d%s cull %d tex %ux%u\n", c.target_w, c.target_h, c.vertices, (unsigned long long)s.PSInvocations, c.program->id, c.program->how,
+                         c.program->instructions, c.program->reads, c.program->discards ? " discards" : "", c.program->blends ? " blends" : "", c.compare, c.write ? "w" : "", c.cull, c.texture >> 16, c.texture & 0xFFFF);
+        }
+        std::fflush(file);
+        costs.clear(), costing = false, next = now + 0.5;
+    } else costing = now >= next;
 }
 } // namespace
 
@@ -209,6 +296,12 @@ bool shape_ready(const std::string &source) {
     return now - asked.try_emplace(source, now).first->second >= std::chrono::milliseconds(late);
 }
 
+bool program_ready(const std::string &source) { return shape_ready(source); }
+bool same_depths() {
+    static const bool once = std::getenv("ONE_STEP"); // ONE_STEP: as if they weren't
+    return !once;
+}
+
 Shape *shape(const std::string &source, const Attribute *attributes, int count, const uint8_t *strides, int streams) {
     std::lock_guard lk(gpu_lock);
     ID3DBlob *code = compile(source, "vs_4_0");
@@ -264,6 +357,9 @@ Program *program(const std::string &source, const Output &o, Shape *) {
                     if (v.Name == uniform_name(n)) p->inputs.push_back({v.StartOffset, uint32_t(4 * n)});
             }
     }
+    for (char c : source) p->id = p->id * 31 + uint8_t(c);
+    p->instructions = int(all.InstructionCount), p->reads = int(all.TextureNormalInstructions), p->discards = source.find("discard") != std::string::npos || source.find("clip(") != std::string::npos;
+    p->blends = o.blend, p->how = o.blend ? o.blend_func ^ uint32_t(o.mask) << 3 : uint32_t(o.mask);
     D3D11_BLEND_DESC b{};
     auto &t = b.RenderTarget[0];
     t.RenderTargetWriteMask = UINT8(o.mask);
@@ -292,6 +388,8 @@ void begin(Image *i, Depth *depth, const float *clear, uint8_t clear_stencil) {
     ID3D11ShaderResourceView *none[SAMPLERS] = {};
     context->PSSetShaderResources(0, SAMPLERS, none);
     has_depth = depth;
+    if (i->width == 400 && i->height == 240) cost_picture(); // the copy of the top screen
+    target_w = i->width, target_h = i->height;
     context->OMSetRenderTargets(1, &i->target, depth ? depth->view : nullptr);
     if (depth && clear) context->ClearDepthStencilView(depth->view, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, *clear, clear_stencil);
     D3D11_VIEWPORT v{0, 0, float(i->width), float(i->height), 0, 1};
@@ -357,7 +455,9 @@ void draw(Program *p, const Sampler s[SAMPLERS], const Uniforms &u, const Vertex
         context->IASetVertexBuffers(0, 1, &vertex_buffer, &stride, &offset);
         context->IASetInputLayout(layout);
         context->VSSetShader(vertex_shader, nullptr, 0);
+        cost_of(p, n, has_depth ? test : DepthTest{}, cull, s[0].image, true, [&] { context->Draw(n, 0); });
         context->Draw(n, 0);
+        cost_of(p, n, test, cull, nullptr, false, [] {});
         v += n, count -= n;
     }
 }
@@ -396,7 +496,9 @@ void draw(Program *p, const Sampler s[SAMPLERS], const Uniforms &u, Shape *shape
     context->IASetInputLayout(shape->layout);
     context->VSSetShader(shape->shader, nullptr, 0);
     context->VSSetConstantBuffers(0, 1, &cb);
+    cost_of(p, in.count, has_depth ? test : DepthTest{}, cull, s[0].image, true, [&] { context->DrawIndexed(in.count, 0, 0); });
     context->DrawIndexed(in.count, 0, 0);
+    cost_of(p, in.count, test, cull, nullptr, false, [] {});
     vb->Release(), ib->Release(), cb->Release();
 }
 

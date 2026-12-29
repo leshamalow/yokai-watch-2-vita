@@ -132,7 +132,7 @@ void latch_uniforms(const Combiner &c, backend::Uniforms *u, float (*row_of)(int
     if (c.fog()) color(regs[FOG_COLOR], u->fog), u->fog[3] = row_of(24);
 }
 
-std::string fragment_source(const Combiner &c, bool hlsl) {
+std::string fragment_source(const Combiner &c, bool hlsl, bool only_test) {
     std::string body, parameters;
     auto uniform = [&](const std::string &name) { parameters += ",\n    uniform float4 " + name; };
     for (int u = 0; u < 3; u++) {
@@ -222,7 +222,52 @@ std::string fragment_source(const Combiner &c, bool hlsl) {
     return std::string("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, float2 at1 : TEXCOORD2, float2 at2 : TEXCOORD3") +
            // all that come before the last one used: Direct3D wants them in the vertex program's order
            (c.tables() ? ", float4 quat : TEXCOORD4, float3 view : TEXCOORD5, float2 depth : TEXCOORD6" : "") + (c.lights[0] ? ", float3 normal : TEXCOORD7" : "") +
-           parameters + ") : " + (hlsl ? "SV_Target" : "COLOR") + " {\n" + body + "    return previous;\n}\n";
+           parameters + ") : " + (hlsl ? "SV_Target" : "COLOR") + " {\n" + body + (only_test ? "    return previous.aaaa;\n}\n" : "    return previous;\n}\n"); // the compiler leaves out what that doesn't need
+}
+
+// The same stages as above, from the least to the most each value can be
+float least_alpha(const Combiner &c, const backend::Uniforms &u, float primary, const float textures[3]) {
+    struct Range {
+        float low = 0, high = 1;
+    };
+    auto cut = [](float low, float high) { return Range{std::clamp(low, 0.0f, 1.0f), std::clamp(high, 0.0f, 1.0f)}; };
+    const bool lit = c.lights[0] && !(c.lights[0] >> 9 & 1); // the primary color's alpha is 1 without shadows or fresnel
+    Range previous{0, 0}, kept = cut(u.buffer0[3], u.buffer0[3]), next = kept;
+    for (int i = 0; i < stages(c); i++) {
+        const uint32_t w = c.stage[2 * i + 1], op = w >> 24 & 0xF, scale = w >> 28 & 3;
+        Range v[3];
+        for (int k = 0; k < sources_used(op); k++) {
+            const uint32_t id = w >> (4 * k) & 0xF, operand = w >> (12 + 4 * k) & 0xF;
+            Range r;
+            if (!((operand >> 1) & 3)) { // of a color nothing is known
+                if (id == 0) r = {primary, 1};
+                else if (id == 1 && lit) r = {1, 1};
+                else if (id >= 3 && id <= 5 && c.samples(int(id - 3)) && !(c.config >> (17 + id) & 1) && !(c.config >> (20 + id) & 1)) r = {textures[id - 3], 1}; // no border
+                else if (id == 0xD) r = kept;
+                else if (id == 0xE) r = cut(u.k[i][3], u.k[i][3]);
+                else if (id == 0xF) r = previous;
+            }
+            v[k] = operand & 1 ? Range{1 - r.high, 1 - r.low} : r;
+        }
+        const Range &a = v[0], &b = v[1], &d = v[2];
+        Range e;
+        switch (op) {
+        case 1: e = {a.low * b.low, a.high * b.high}; break;
+        case 2: e = {a.low + b.low, a.high + b.high}; break;
+        case 3: e = {a.low + b.low - 0.50196f, a.high + b.high - 0.50196f}; break;
+        case 4: e = {std::min(a.low, b.low), std::max(a.high, b.high)}; break; // somewhere between the two
+        case 5: e = {a.low - b.high, a.high - b.low}; break;
+        case 8: e = {a.low * b.low + d.low, a.high * b.high + d.high}; break;
+        case 9: e = {std::min(a.low + b.low, 1.0f) * d.low, std::min(a.high + b.high, 1.0f) * d.high}; break;
+        default: e = a;
+        }
+        const float times = scale == 0 ? 1.0f : scale == 1 ? 2.0f : 4.0f;
+        e = cut(e.low, e.high), e = cut(e.low * times, e.high * times);
+        if ((c.stage[2 * i] >> 24 & 0xF) == 7) e = {}; // its alpha is its color's
+        previous = e, kept = next;
+        if (c.config >> (8 + i) & 1) next = e;
+    }
+    return previous.low;
 }
 
 } // namespace pica::gpu

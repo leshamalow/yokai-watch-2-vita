@@ -23,6 +23,9 @@ void etc1_to_gpu(const Texture &t, uint32_t *out);
 void tiles_to_rows(uint32_t format, const uint8_t *guest, uint32_t w, uint32_t h, uint32_t *rows, uint32_t stride);
 void rows_to_tiles(uint32_t format, const uint32_t *rows, uint32_t stride, uint32_t w, uint32_t h, uint8_t *guest);
 
+// whether nothing of it lets anything through: all its texels' alpha is 255
+bool covers(const Texture &t);
+
 uint32_t hash_bytes(const uint8_t *p, uint32_t size);
 
 } // namespace pica::gpu

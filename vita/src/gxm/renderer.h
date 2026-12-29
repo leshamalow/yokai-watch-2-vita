@@ -60,6 +60,8 @@ struct Report { // since the last call
     int checked_kb = 0, unannounced = 0; // textures read again; found changed without having been flushed
     int fills = 0, filled = 0;           // put off; done in the end
     int copied = 0;                      // pictures copied by the GPU itself
+    int covering = 0;                    // draws that let nothing through, whatever the game has set: drawn as such
+    int twice = 0;                       // leaves, fences: first where they are, then what is seen of them
     int left_out = 0;                    // draws for the right eye
     long long hash_us = 0, texture_us = 0, copy_us = 0, wait_us = 0;
     uint32_t reasons = 0; // why draws were left to the software rasterizer (bits, see renderer.cpp)

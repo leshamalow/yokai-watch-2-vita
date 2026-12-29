@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace pica::gpu {
 
@@ -38,7 +39,32 @@ enum : uint8_t { DEPTH_CLAMP = 1, BOUNDS = 2 }; // depths can leave 0 to 1; only
 // The program's uniforms are backend::ShapeUniforms: c, the game's 96; f0 to f11, constant attributes; view, the
 // scale and offset of x, then of y; range, those of the depth; bounds: left, right, bottom, top
 
+struct Range {
+    float low = 0, high = 0;
+};
+// The part of a program that a vertex's alpha and its first texture coordinates come from: enough to tell how far they reach for a whole
+// model from how far its attributes do, without going through its vertices each time
+struct Reach {
+    struct Step {
+        uint8_t op, to, mask; // to: o0 to o15, then r0 to r15; mask: of its components, x in the lowest bit
+        struct {
+            uint8_t reg, selector; // v0 to v15, r0 to r15, c0 to c95
+            bool negative;
+        } from[3];
+    };
+    std::vector<Step> steps;
+    uint8_t outputs[3][2] = {};    // alpha, s and t: register and component
+    int8_t attribute_of[16] = {};  // each input register's, or -1
+    uint32_t attributes = 0;       // those that matter, one bit each
+    bool known = false;
+};
+struct Reached {
+    Range alpha, s, t;
+};
+// `attributes`: from the least to the most each component is, for those that matter
+Reached how_far(const Reach &reach, const Vec4 *uniforms, const Range attributes[12][4]);
+
 // the Cg (or HLSL) source; empty if it can't be translated, and `why`
-std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool hlsl, const char **why);
+std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool hlsl, const char **why, Reach *reach = nullptr);
 
 } // namespace pica::gpu
