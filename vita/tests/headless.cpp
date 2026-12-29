@@ -852,7 +852,7 @@ int main(int argc, char **argv) {
             continue;
         }
         if (int n; std::sscanf(argv[i], "detail=%d", &n) == 1) {
-            pica::gpu::set_detail(n);
+            pica::gpu::set_detail(0, n % 10), pica::gpu::set_detail(1, n / 10); // 14: the top one's fourth, the bottom one's first
             continue;
         }
         if (!std::strcmp(argv[i], "boot")) {
@@ -961,6 +961,11 @@ int main(int argc, char **argv) {
         if (battle > 0) due(quads_in_battle, battle, quads_wanted), due(compose_in_battle, battle, compose_wanted);
         quads_step();
         if (uint64_t s = pica::scene_info().serial; s != serial) serial = s, last_drawn = now, listed = false;
+        if (static const char *const dance = std::getenv("DETAIL_DANCE"); dance) { // DETAIL_DANCE=<s>: another size for the pictures that often
+            static double last = 0;
+            static std::minstd_rand random(5);
+            if (now > last + std::atof(dance)) last = now, pica::gpu::set_detail(0, int(random() % 5)), pica::gpu::set_detail(1, int(random() % 2));
+        }
         if (compare_from && now >= compare_from) {
             gpu_mode = pica::gpu::Mode::Verify, compare_from = 0;
             pica::gpu::compare_from_now_on();

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace compose {
 
@@ -19,7 +20,11 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
         batches[draws - 1].flat &= p.radius == 0 && p.ring == 0 && p.rim == 0 && p.tint[0] == 1 && p.tint[1] == 1 && p.tint[2] == 1;
         // pieces are given for the game's 400 or 320 by 240, whatever size the picture was drawn at
         float w = above ? 400 : below ? 320 : float(backend::width(image)), h = p.source == MARKS ? float(backend::height(image)) : 240;
-        float scale = std::max(p.to.w / std::max(p.from.w, 1e-3f) * w / float(backend::width(image)), 1.0f);
+        // The game's pictures lie on their side, unless they have been copied: the console's right is their first row, its upper edge their last column
+        const bool on_side = (above || below) && backend::height(image) > backend::width(image);
+        const float columns = float(on_side ? backend::height(image) : backend::width(image));
+        float scale = std::max(p.to.w / std::max(p.from.w, 1e-3f) * w / columns, 1.0f);
+        batches[draws - 1].fine = columns >= 600;
         for (int c = 0; c < 6; c++) {
             int corner = "012213"[c] - '0';
             float right = float(corner & 1), low = float(corner >> 1);
@@ -28,6 +33,7 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
             v.position[2] = 0.5f, v.position[3] = 1;
             float x = (right - 0.5f) * p.from.w, y = (low - 0.5f) * p.from.h, cs = std::cos(p.turn), sn = std::sin(p.turn);
             v.tex0[0] = (p.from.x + p.from.w / 2 + x * cs - y * sn) / w, v.tex0[1] = (p.from.y + p.from.h / 2 + x * sn + y * cs) / h, v.tex0[2] = scale;
+            if (on_side) std::swap(v.tex0[0], v.tex0[1]), v.tex0[0] = 1 - v.tex0[0], v.tex0[1] = 1 - v.tex0[1];
             v.tex1[0] = (right - 0.5f) * p.to.w, v.tex1[1] = (low - 0.5f) * p.to.h;
             v.tex2[0] = p.to.w / 2, v.tex2[1] = p.to.h / 2;
             for (int k = 0; k < 3; k++) v.color[k] = p.tint[k];
@@ -48,6 +54,14 @@ backend::Program *plain_program() {
     std::string sampler = backend::HLSL ? " : register(s0)" : " : TEXUNIT0", result = backend::HLSL ? "SV_Target" : "COLOR";
     static backend::Program *made = backend::program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0" + sampler + ", uniform float4 k0) : " + result + " {\n" + PLACE +
                                                      "    return float4(tex2D(tex0, place).rgb, 1.0f);\n}\n", {});
+    return made;
+}
+
+// Read where the vertices say, which the GPU can do ahead: the cheapest there is for all of the console's screen
+backend::Program *fine_program() {
+    std::string sampler = backend::HLSL ? " : register(s0)" : " : TEXUNIT0", result = backend::HLSL ? "SV_Target" : "COLOR";
+    static backend::Program *made = backend::program("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, uniform sampler2D tex0" + sampler + ") : " + result + " {\n"
+                                                     "    return float4(tex2D(tex0, at0.xy).rgb, 1.0f);\n}\n", {});
     return made;
 }
 

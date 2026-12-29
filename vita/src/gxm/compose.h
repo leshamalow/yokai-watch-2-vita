@@ -34,6 +34,7 @@ struct Batch {
     uint32_t first, count; // vertices
     bool whole = false;    // one picture all over the console's screen, for plain_program()
     bool flat = true;      // only rectangles as they are, for flat_program()
+    bool fine = false;     // drawn at about the console's own size: no need to keep its pixels square
 };
 constexpr int VERTICES = 6 * PIECES;
 // writes the vertices; how many draws they make
@@ -41,6 +42,7 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
 // the program for them; what it blends with is what is there already
 backend::Program *program();
 backend::Program *plain_program(); // the same without shapes nor blending, for half a million pixels each time; or null
+backend::Program *fine_program();  // the plain one for those that are fine; or null
 backend::Program *flat_program();  // over what is there, without shapes: large pieces of a menu; or null
 backend::Program *simple_program(); // a whole screen and nothing else, should the compiler not like that one
 void uniforms(const backend::Image *picture, backend::Uniforms *u);

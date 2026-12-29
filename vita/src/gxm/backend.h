@@ -24,6 +24,8 @@ enum class Kind {
 struct Image;
 Image *create(Kind kind, int width, int height); // null: out of memory
 void destroy(Image *image);
+void is_of_screen(Image *image, int screen); // for the log: whose work it is to draw it
+size_t room_left();                          // bytes, for images
 int width(const Image *image);
 int height(const Image *image);
 // for the processor to write to; R in the lowest byte. `stride`: pixels from one row to the next (targets)

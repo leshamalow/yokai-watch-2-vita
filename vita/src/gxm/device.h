@@ -38,6 +38,7 @@ bool prepare(const char *name, const std::string &source, bool vertex);
 // Prepares what is listed in ux0:data/clockwork/shaders/todo, one source in each file: .vp for vertices, .fp for
 // colors. headless.exe writes them on a PC (sources=<folder>). Returns at once
 void prepare_todo();
+int programs_waiting(int *all); // how many of those there still are, of how many it had to do; 0 when it is through
 SceGxmVertexProgram *vertex_program(const Program &p, const SceGxmVertexAttribute *attributes, int count, uint16_t stride);
 SceGxmVertexProgram *vertex_program(const Program &p, const SceGxmVertexAttribute *attributes, int count, const SceGxmVertexStream *streams, int stream_count);
 SceGxmFragmentProgram *fragment_program(const Program &p, const Program &vertex, const SceGxmBlendInfo *blend);

@@ -212,6 +212,8 @@ void destroy(Image *i) {
     i->target->Release(), i->view->Release(), i->texture->Release();
     delete i;
 }
+void is_of_screen(Image *, int) {}
+size_t room_left() { return 64 << 20; }
 int width(const Image *i) { return i->width; }
 int height(const Image *i) { return i->height; }
 uint32_t *pixels(Image *i, int *stride) { return *stride = i->width, i->memory.data(); }

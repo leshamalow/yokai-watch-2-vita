@@ -4,6 +4,8 @@
 
 #include "log.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -158,6 +160,7 @@ std::map<uint64_t, Ahead> ahead;
 std::deque<uint64_t> queue;
 std::mutex ahead_lock;
 std::condition_variable ahead_ready;
+std::atomic<int> listed_all{0}, listed_done{0};
 
 void *compile_ahead(void *) {
     sceKernelChangeThreadPriority(sceKernelGetThreadId(), 170); // after the game, the sound and the pictures
@@ -173,6 +176,7 @@ void *compile_ahead(void *) {
         lk.unlock();
         SceIoStat stat;
         if (listed && sceIoGetstat(path_of(hash).c_str(), &stat) >= 0) { // somebody couldn't wait
+            listed_done++;
             lk.lock();
             a.done = true;
             continue;
@@ -189,6 +193,7 @@ void *compile_ahead(void *) {
             write_cached(path_of(hash).c_str(), data, size);
             if (listed) std::free(data), data = nullptr; // it may be long before it is needed
         }
+        listed_done += listed;
         lk.lock();
         a.data = data, a.size = size, a.done = true;
     }
@@ -228,7 +233,7 @@ void prepare_todo() {
         if (sceIoGetstat(path_of(hash).c_str(), &stat) >= 0) continue;
         std::lock_guard lk(ahead_lock);
         if (ahead.count(hash) || !start_thread()) continue;
-        missing++;
+        missing++, listed_all++;
         ahead[hash] = {vertex ? "shape" : "combiner", std::move(source), file, vertex, false, nullptr, 0};
         queue.push_back(hash);
         ahead_ready.notify_one();
@@ -237,12 +242,14 @@ void prepare_todo() {
     LOG("gxm: %d programs listed in advance, %d to compile", found, missing);
 }
 
+int programs_waiting(int *all) { return *all = listed_all, std::max(listed_all - listed_done, 0); }
+
 bool prepare(const char *name, const std::string &source, bool vertex) {
     uint64_t hash = hash_of(source.c_str(), vertex);
     std::lock_guard lk(ahead_lock);
     if (auto it = ahead.find(hash); it != ahead.end()) {
         if (!it->second.done && !it->second.file.empty()) { // wanted now: before the others
-            it->second.file.clear();
+            it->second.file.clear(), listed_done++; // no longer one of the list
             queue.push_front(hash);
         }
         return it->second.done;

@@ -3,6 +3,11 @@
 
 // What the app spends its time on, written to the log every 5 seconds
 namespace perf_vita {
+// what the GPU has been seen at since the start, every 2 ms or so
+struct GpuTime {
+    uint32_t looks = 0, busy = 0, top = 0, bottom = 0;
+};
+GpuTime gpu_time();
 extern std::atomic<int> vblanks, frames[2]; // since the last report; frames: pictures handed to each screen
 void start();
 // for the calling thread; lower goes first (thread_start in perf_vita.cpp has the others)

@@ -6,9 +6,11 @@
 #include "frontend/frontend.h"
 #include "frontend/settings.h"
 #include "game_code.h"
+#include "gxm/device.h"
 #include "gxm/marks.h"
 #include "gxm/renderer.h"
 #include "gxm/screen.h"
+#include "detail.h"
 #include "layout.h"
 #include "log.h"
 #include "perf_vita.h"
@@ -59,6 +61,46 @@ layout::View arrange(const hud::Sight *sight) {
         LOG("layout: %s scene, %s screen, signs: %s", layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay]);
     tracker.show(v.overlay);
     return before = v;
+}
+
+// How large the game's pictures are drawn (detail.h): by the load each kind of scene turns out to be
+bool detail_fixed = false; // the player has chosen
+void size_pictures(layout::Scene scene, uint32_t pictures) {
+    using namespace layout;
+    static detail::Governor governor = [] {
+        detail::Governor g;
+        for (int k = 0; k < SCENES; k++) g.begin(k, k == MENU || k == BACKDROP || k == DUAL, k == MENU || k == BACKDROP || k == DUAL ? 3 : k == LENS ? 1 : 2);
+        return g;
+    }();
+    static struct {
+        double at = 0;
+        perf_vita::GpuTime gpu;
+        uint32_t pictures = 0;
+    } from;
+    static Scene candidate = SCENES, scene_now = SCENES;
+    static double since = 0;
+    if (detail_fixed) return;
+    const double now = seconds();
+    if (scene != candidate) candidate = scene, since = now;
+    // a message, or the moment between two scenes, isn't worth another size
+    const bool lasts = scene == FIELD || scene == LENS || scene == MENU || scene == BATTLE;
+    bool other = false;
+    if (scene != scene_now && scene != QUESTION && (lasts || now - since > 1.5)) {
+        other = governor.enter(scene, now) || scene_now == SCENES;
+        scene_now = scene, from = {now, perf_vita::gpu_time(), pictures};
+    }
+    if (now - from.at >= 0.5) {
+        const perf_vita::GpuTime t = perf_vita::gpu_time();
+        const float looks = float(std::max(t.looks - from.gpu.looks, 1u));
+        const detail::Load load{float(t.busy - from.gpu.busy) / looks, float(t.top - from.gpu.top) / looks, float(t.bottom - from.gpu.bottom) / looks, float(double(pictures - from.pictures) / (now - from.at))};
+        const detail::Rung next = governor.next();
+        if (governor.measure(load, pica::gpu::room_for(0, next.top) && pica::gpu::room_for(1, next.bottom), now)) {
+            other = true;
+            LOG("picture: rung %d for a %s scene; the GPU was busy %.0f %% of the time, %.0f above, at %.1f pictures/s", governor.now(), SCENE_NAMES[scene_now], double(load.all) * 100, double(load.top) * 100, double(load.pictures));
+        }
+        from = {now, t, pictures};
+    }
+    if (other) pica::gpu::set_detail(0, governor.wanted().top), pica::gpu::set_detail(1, governor.wanted().bottom);
 }
 
 uint32_t *buffers[2];
@@ -169,6 +211,7 @@ void display_loop_gpu() {
         if (stopped) return;
         hud::Sight sight = tracker.sight();
         layout::View v = arrange(&sight);
+        size_pictures(director.scene(), shown[0].count);
         double now = seconds();
         bool same = v.screen == shown_view.screen && v.overlay == shown_view.overlay, news[2] = {shown[0].count != shown_count[0], shown[1].count != shown_count[1]};
         // the bottom screen's signs go with the next picture of the top one, which is on its way: both come thirty times a second
@@ -199,6 +242,7 @@ void display_loop_gpu() {
             arrangement.piece_count = 1, arrangement.pieces[0] = {};
             arrangement.pieces[0].source = compose::BOTTOM, arrangement.pieces[0].from = {0, 0, 320, 240}, arrangement.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
         }
+        if (int all = 0, left = menu ? gxm::programs_waiting(&all) : 0; left) hud::progress(&arrangement, float(all - left) / float(all));
         shown_view = v, last = now, shown_count[0] = shown[0].count, shown_count[1] = shown[1].count;
         screen::show(arrangement.pieces, arrangement.piece_count, sources); // waits for the screen when it is ahead
     }
@@ -373,19 +417,19 @@ void init() {
         b = static_cast<uint32_t *>(base);
         std::memset(b, 0, FB_BYTES);
     }
-    show(0), back = 1;
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     frontend::settings().load();
     if (std::ifstream in(platform::data_dir() / "layouts.txt"); in) { // the player's own wishes, if any
         std::string lines{std::istreambuf_iterator<char>(in), {}};
         director.choose(lines);
-        if (lines.find("detail=2") != std::string::npos) pica::gpu::set_detail(2);
+        if (auto at = lines.find("detail="); at != std::string::npos && lines[at + 7] >= '0' && lines[at + 7] <= '9') pica::gpu::set_detail(0, lines[at + 7] - '0'), detail_fixed = true;
     }
     if (game_code::linked() && gpu_mode() != pica::gpu::Mode::Off) {
         gpu_screen = pica::gpu::start(pica::gpu::Mode::On);
         LOG("gpu: %s", gpu_screen ? "ready" : "not available, the processor draws");
     }
+    if (!gpu_screen) show(0), back = 1; // else the launch picture stays until there is one of the game's
     pica::gpu::show_picture = show_gpu_picture;
     if (gpu_screen) pica::gpu::observer = &tracker;
     std::thread(gpu_screen ? display_loop_gpu : display_loop).detach();

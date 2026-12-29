@@ -30,6 +30,7 @@ constexpr int KEPT = 4;
 struct Picture { // what one is that has just been completed
     bool layer = false; // onto nothing, to go over something
     int kept = -1;      // set apart instead of shown, under this number: see kept()
+    bool coarse = false; // and nothing on it needs more than the game's own size
 };
 class Observer { // called by the thread that draws
 public:

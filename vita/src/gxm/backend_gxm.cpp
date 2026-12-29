@@ -26,6 +26,7 @@ struct Image {
     SceGxmTexture texture;
     gxm::Target target;
     uint32_t scene = 0; // the last one that uses it
+    uint8_t screen = 0; // drawn for the top one (1) or the bottom one (2)
 };
 
 struct Depth {
@@ -69,6 +70,7 @@ std::recursive_mutex gpu_lock;
 uint8_t *pool = nullptr;
 std::map<uint32_t, uint32_t> free_pieces;
 constexpr uint32_t GRAIN = 256;
+std::atomic<size_t> left_in_all{0};
 
 uint32_t *take(uint32_t bytes) {
     bytes = (bytes + GRAIN - 1) & ~(GRAIN - 1);
@@ -79,11 +81,13 @@ uint32_t *take(uint32_t bytes) {
     uint32_t at = best->first, left = best->second - bytes;
     free_pieces.erase(best);
     if (left) free_pieces[at + bytes] = left;
+    left_in_all -= bytes;
     return reinterpret_cast<uint32_t *>(pool + at);
 }
 
 void give(void *p, uint32_t bytes) {
     bytes = (bytes + GRAIN - 1) & ~(GRAIN - 1);
+    left_in_all += bytes;
     auto it = free_pieces.emplace(uint32_t(static_cast<uint8_t *>(p) - pool), bytes).first;
     if (auto next = std::next(it); next != free_pieces.end() && it->first + it->second == next->first)
         it->second += next->second, free_pieces.erase(next);
@@ -223,6 +227,7 @@ void draw_now(Program *p, const Sampler *samplers, const Uniforms &uniforms, con
 }
 
 gxm::Work work_of(const Image *i) { // the game's screens are on their side until they are copied to the LCD's
+    if (i->screen) return i->screen == 1 ? gxm::TOP : gxm::BOTTOM;
     return i->height == 400 ? gxm::TOP : i->height == 320 ? gxm::BOTTOM : i->height == 240 ? gxm::COPY : gxm::SMALL;
 }
 
@@ -274,9 +279,9 @@ SceGxmBlendInfo blend_info(const Output &o) {
 
 bool init() {
     if (!gxm::init()) return false;
-    for (uint32_t mb : {64u, 48u, 32u, 24u}) {
+    for (uint32_t mb : {88u, 76u, 64u, 48u, 32u, 24u}) {
         if (!(pool = static_cast<uint8_t *>(gxm::alloc(gxm::Memory::Video, mb << 20, true)))) continue;
-        free_pieces[0] = mb << 20;
+        free_pieces[0] = mb << 20, left_in_all = mb << 20;
         LOG("gpu: %u MB for textures and pictures", mb);
         break;
     }
@@ -342,6 +347,8 @@ bool init() {
     return true;
 }
 
+void is_of_screen(Image *image, int screen) { image->screen = uint8_t(screen + 1); }
+size_t room_left() { return left_in_all; }
 bool etc1() { return gxm::extended_formats(); }
 int take_failures() { return failures.exchange(0); }
 bool same_depths() { return depths_stay; }
@@ -629,13 +636,13 @@ void show(const compose::Piece *pieces, int count, backend::Image *const picture
             std::memcpy(to + compose::VERTICES, v, sizeof v);
             draw_now(plain, nullptr, u, to + compose::VERTICES, 6);
         }
-        static Program *whole_only = compose::plain_program(), *flat = compose::flat_program();
+        static Program *whole_only = compose::plain_program(), *flat = compose::flat_program(), *fine = compose::fine_program();
         for (int i = 0; i < draws; i++) {
             Image *image = pictures[batches[i].source];
             Sampler s[SAMPLERS];
             s[0] = {image, true, CLAMP, CLAMP};
             compose::uniforms(image, &u);
-            draw_now(batches[i].whole && whole_only ? whole_only : batches[i].flat && flat ? flat : program, s, u, to + batches[i].first, batches[i].count);
+            draw_now(batches[i].whole && batches[i].fine && fine ? fine : batches[i].whole && whole_only ? whole_only : batches[i].flat && flat ? flat : program, s, u, to + batches[i].first, batches[i].count);
         }
         gxm::end_frame_scene();
         scene++;

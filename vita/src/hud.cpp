@@ -248,6 +248,7 @@ pica::gpu::Picture Tracker::done(int screen) {
     const Part part = part_[screen];
     Picture of_menu;
     of_menu.layer = part != GROUND;
+    of_menu.coarse = part == STARS || (part == GROUND && screen);
     if (part != CONTENT) of_menu.kept = (part == GROUND ? screen ? compose::UNDER_BOTTOM : compose::UNDER_TOP : part == STARS ? compose::STARS : compose::BARS) - compose::UNDER_TOP;
     if (menu) {
         drawn_[screen] |= 1u << part;
@@ -700,6 +701,13 @@ void sheet(const Sight &s, const Player &player, Builder b) {
 Box touched(int i) {
     if (i == ZERO) return {150, 110, 20, 20};
     return {CORNERS[i].x - 14, CORNERS[i].y - 7, 28, 14};
+}
+
+void progress(Arrangement *to, float share) {
+    Builder b{*to};
+    constexpr float HIGH = 5;
+    b.band({0, compose::HEIGHT - HIGH, compose::WIDTH, HIGH}, 0, 0.05f, 0.05f, 0.12f, 0.8f);
+    b.band({0, compose::HEIGHT - HIGH, compose::WIDTH * std::clamp(share, 0.0f, 1.0f), HIGH}, 0, 1.0f, 0.79f, 0.24f, 1);
 }
 
 void arrange(Overlay overlay, const Sight &sight, const Player &player, Arrangement *to, float strength) {

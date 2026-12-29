@@ -105,6 +105,7 @@ void check_stall() {
 }
 
 std::atomic<int> looks{0}, seen_at[gxm::WORKS]; // at what the GPU is doing, by watch_gpu()
+std::atomic<uint32_t> all_looks{0}, all_busy{0}, all_top{0}, all_bottom{0};
 
 void report(uint64_t elapsed) {
     double s = double(elapsed) / 1e6;
@@ -163,6 +164,10 @@ void report(uint64_t elapsed) {
         }
         LOG("gpu: busy %d ms a second: %s", busy, line.c_str());
     }
+    {
+        const auto &t = pica::gpu::TOP_DETAILS[pica::gpu::detail(0)], &b = pica::gpu::BOTTOM_DETAILS[pica::gpu::detail(1)];
+        LOG("picture: drawn at %d by %d above, %d by %d below; %.1f MB left of the GPU's", t.columns, t.rows, b.columns, b.rows, double(backend::room_left()) / 1048576);
+    }
     if (g.foggy) LOG("camera at %.0f %.0f %.0f", pica::gpu::eye[0].load(), pica::gpu::eye[1].load(), pica::gpu::eye[2].load());
     if (g.compared) LOG("verify: %.3f%% of %lld pixels differ, worst by %d", 100.0 * double(g.different) / double(g.compared), g.compared, g.worst);
 }
@@ -170,11 +175,14 @@ void watch_gpu() {
     set_priority(96);
     for (;;) {
         sceKernelDelayThread(2000);
-        if (gxm::Work w = gxm::busy_with(); w < gxm::WORKS) seen_at[w]++;
+        if (gxm::Work w = gxm::busy_with(); w < gxm::WORKS) seen_at[w]++, all_busy++, all_top += w == gxm::TOP, all_bottom += w == gxm::BOTTOM;
+        all_looks++;
         looks++;
     }
 }
 } // namespace
+
+GpuTime gpu_time() { return {all_looks, all_busy, all_top, all_bottom}; }
 
 void start() {
     if (pica::gpu::active()) std::thread(watch_gpu).detach();

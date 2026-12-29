@@ -379,6 +379,33 @@ Il n'est pas ce qui limite (voir le tableau : 13 ms au plus pour préparer les d
 - **Options du compilateur** : le VitaSDK est déjà réglé pour le Cortex-A9 (`-mcpu=cortex-a9 -mfpu=neon`, flottants matériels) et CMake en `Release` donne `-O3`. Ajouté : `-fno-math-errno -fno-trapping-math` pour le portage. **`-ffast-math` écarté** : le code du
   jeu doit arrondir comme la 3DS (il garde `-O2 -ffp-contract=off -fwrapv`), et le tri des dessins opaques compte sur les valeurs non numériques.
 
+#### Étape 3 : la résolution
+
+La scène était dessinée en 480 x 400, réduite à 400 x 240 par une copie, puis agrandie. Elle est maintenant dessinée à la taille voulue et montrée telle quelle : l'image terminée passe à l'écran, et celle qui y était depuis le plus longtemps prend sa place (`display_transfer`, `Surface::moved`). La copie disparaît.
+
+| Palier | Écran du haut | Points, par rapport à avant | Écran du bas |
+|---|---|---|---|
+| 0 | 480 x 400 réduit à 400 x 240, comme avant | 1 | 320 x 240 |
+| 1 | 640 x 368 | 1,2 | 320 x 240 |
+| 2 | 720 x 408 | 1,5 | 320 x 240 |
+| 3 | 848 x 480 | 2,1 | 320 x 240 |
+| 4 | 848 x 480 | 2,1 | 640 x 480 |
+| 5 | **960 x 544, natif** | 2,7 | 640 x 480 |
+
+**Le palier est choisi par la console, pas ici** (`detail.cpp`, `Governor`). Un palier fixe aurait été un pari : du simple au double d'une rue à l'autre, et la puce ne se mesure que sur console. Deux fois par seconde, la part du temps où elle travaille dit quoi faire :
+- **Monter** d'un palier si le suivant tiendrait dans 84 % du temps, trois mesures de suite, et s'il reste de la mémoire vidéo.
+- **Descendre** dès qu'elle ne se repose plus (plus de 95 %) et que le jeu passe sous 28,7 images par seconde. Ce palier est alors interdit 15 secondes, puis 30, 60... jusqu'à 4 minutes : pas de va-et-vient.
+- **Chaque sorte de scène a le sien** : rue, loupe, combat, menu. Au premier passage, la rue et le combat commencent à 720 x 408, la loupe à 640 x 368, les menus à 720 x 408 avec l'écran du bas en 640 x 480, car c'est là qu'est leur texte. Une question ou un passage au noir ne changent rien.
+- Pour imposer une taille : `detail=0` à `detail=4` dans `ux0:data/clockwork/layouts.txt` (400 x 240, 640 x 368, 720 x 408, 848 x 480, 960 x 544).
+
+**Les touches, les signes et les bandeaux du portage** sont dessinés à 960 x 544 quel que soit le palier. Ceux qui viennent du jeu (carte, ordres, texte) ont la taille de l'écran du bas : nets en 640 x 480 dans les menus, et ailleurs quand la puce le permet.
+La mémoire réservée aux images passe de 64 à 88 Mo, sur les 128 de la puce. Une taille qui n'y tient pas est abandonnée pour celle du jeu.
+
+**Vérifié sur PC** : 254 changements de taille au hasard dans la rue et les menus, 256 sur le trajet de la loupe et dans un combat, sans plantage ni image vide. À chaque taille, l'image finale est bien orientée et cadrée (écart moyen de 1 à 8 sur 255 avec l'ancienne, 30 à 88 si on la retourne), et plus fine :
+20 à 40 % de contraste en plus d'un point au suivant. Le choix du palier a son propre test, contre une puce simulée (`detail_test.cpp`).
+
+**Après, sur console : à relever.** Le journal donne la taille toutes les cinq secondes (`picture: drawn at ...`) et la raison de chaque changement (`picture: rung ...`).
+
 ### La puce dessine à côté du jeu
 
 Sur la 3DS, la puce graphique est un autre processeur : le jeu lui confie une liste et continue. Ici, le fil qui la confiait

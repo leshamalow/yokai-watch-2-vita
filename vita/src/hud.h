@@ -147,5 +147,6 @@ struct Arrangement {
 compose::Box touched(int order); // where an order is, on the bottom screen
 // for the picture of the top screen under everything else, `overlay` over it: all there at `strength` 1, nothing at 0
 void arrange(Overlay overlay, const Sight &sight, const Player &player, Arrangement *to, float strength = 1);
+void progress(Arrangement *to, float share); // over that, along the lower edge: how far something has come
 
 } // namespace hud

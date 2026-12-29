@@ -69,6 +69,7 @@ add_executable(eboot
     ${RT}/src/video/widescreen.cpp
     # the Vita's own
     src/big_file.cpp
+    src/detail.cpp
     src/frontend_vita.cpp
     src/game_code_vita.cpp
     src/hud.cpp

@@ -50,9 +50,15 @@ Check self_check(int draws);
 bool write_otherwise();
 int written_as();
 void write_as(int which);
-// The top screen's pictures at 1 or 2 times the game's 400 by 240, from the next command list on. Any thread
-void set_detail(int times);
-int detail();
+// How large the game's pictures are made, for the console's 960 by 544. The first is its own size: 400 by 240 above, of twice the rows and
+// averaged, 320 by 240 below. The others are shown as they are drawn, on their side
+struct Detail {
+    int columns, rows;
+};
+constexpr Detail TOP_DETAILS[] = {{400, 240}, {640, 368}, {720, 408}, {848, 480}, {960, 544}}, BOTTOM_DETAILS[] = {{320, 240}, {640, 480}};
+void set_detail(int screen, int which); // from the screen's next picture on. Any thread
+int detail(int screen);
+bool room_for(int screen, int which);   // in the GPU's memory, without leaving the textures too little
 void leave_3d(); // draws with lighting, depth or fog go to the software rasterizer from now on
 void leave_stencil(); // the same for draws with a stencil test
 void leave_shapes(bool leave = true); // the processor runs the vertex programs from now on
