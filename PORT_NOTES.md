@@ -406,6 +406,16 @@ La mémoire réservée aux images passe de 64 à 88 Mo, sur les 128 de la puce. 
 
 **Après, sur console : à relever.** Le journal donne la taille toutes les cinq secondes (`picture: drawn at ...`) et la raison de chaque changement (`picture: rung ...`).
 
+#### Étape 4 : l'écran d'accueil
+
+`vita/sce_sys` : icône (128 x 128), image de lancement (960 x 544), fond (840 x 500) et bouton (280 x 158) de la page LiveArea, en PNG de 256 couleurs, et `template.xml` (style `a1`). **Rien n'y vient du jeu** : ce sont des formes dessinées par `vita/tools/livearea.ps1`,
+puis mises en 256 couleurs par `indexed_png.py`. Le bas droite du fond est laissé calme, là où la console pose le bouton.
+
+- `TITLE_ID` : **`CLKW00002`**, gardé tel quel. Il est valide (quatre majuscules, cinq chiffres, vérifié par CMake), n'est à aucune autre application de la console, et en changer ferait une deuxième bulle à côté de la première. `CLKW00003` est l'auto-test de la puce.
+- `TITLE` : « Yo-kai Watch 2 ». `APP_VER` : 01.00. `ATTRIBUTE2=12` : budget de mémoire étendu, comme avant, dont le jeu a besoin.
+- `CMakeLists.txt` embarque ces fichiers pour les jeux `yw2_*`. Le VPK a été relu : archive intacte, formats et sommes de contrôle des images, `param.sfo`, et chaque image citée par le modèle est présente.
+- L'image de lancement reste à l'écran jusqu'à la première image du jeu. Une barre jaune en bas de l'écran titre et des menus montre l'avancement des programmes de la puce que la console compile après une mise à jour.
+
 ### La puce dessine à côté du jeu
 
 Sur la 3DS, la puce graphique est un autre processeur : le jeu lui confie une liste et continue. Ici, le fil qui la confiait
