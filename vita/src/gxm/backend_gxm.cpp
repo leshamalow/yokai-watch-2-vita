@@ -99,7 +99,7 @@ void main(float4 aPosition, float4 aColor, float3 aTex0, float2 aTex1, float2 aT
           out float2 oTex1 : TEXCOORD2, out float2 oTex2 : TEXCOORD3, out float4 oQuat : TEXCOORD4, out float3 oView : TEXCOORD5,
           out float2 oDepth : TEXCOORD6, out float3 oNormal : TEXCOORD7) {
     oPosition = aPosition;
-    oColor = aColor;
+    oColor = saturate(aColor);
     oTex0 = aTex0;
     oTex1 = aTex1;
     oTex2 = aTex2;
@@ -144,9 +144,18 @@ void set_stencil(const StencilTest &t) {
     sceGxmSetFrontStencilRef(c, t.reference), sceGxmSetBackStencilRef(c, t.reference);
 }
 
+// what the context has, so that it isn't told again: a street's draws share most of it
+const void *vertex_now = nullptr, *fragment_now = nullptr;
+SceGxmTexture textures_now[SAMPLERS + 4];
+uint32_t textures_set = 0; // one bit each
+void set_vertex(const SceGxmVertexProgram *p) {
+    if (vertex_now != p) sceGxmSetVertexProgram(gxm::context(), static_cast<const SceGxmVertexProgram *>(vertex_now = p));
+}
+
 void set_up() { // what a new scene forgets
     SceGxmContext *c = gxm::context();
-    sceGxmSetVertexProgram(c, vertex_program);
+    vertex_now = fragment_now = nullptr, textures_set = 0;
+    set_vertex(vertex_program);
     sceGxmSetCullMode(c, SCE_GXM_CULL_NONE);
     sceGxmSetFrontDepthFunc(c, SCE_GXM_DEPTH_FUNC_ALWAYS), sceGxmSetBackDepthFunc(c, SCE_GXM_DEPTH_FUNC_ALWAYS);
     sceGxmSetFrontDepthWriteEnable(c, SCE_GXM_DEPTH_WRITE_DISABLED), sceGxmSetBackDepthWriteEnable(c, SCE_GXM_DEPTH_WRITE_DISABLED);
@@ -178,7 +187,7 @@ std::atomic<int> failures{0};
 // a draw without its uniforms would have another's: better none at all
 bool set_fragment(Program *p, const Sampler *samplers, const Uniforms &uniforms) {
     SceGxmContext *c = gxm::context();
-    sceGxmSetFragmentProgram(c, p->fragment);
+    if (fragment_now != p->fragment) sceGxmSetFragmentProgram(c, p->fragment), fragment_now = p->fragment;
     for (int u = 0; u < SAMPLERS; u++) {
         if (p->unit[u] < 0 || !samplers[u].image) continue;
         SceGxmTexture t = samplers[u].image->texture;
@@ -189,7 +198,12 @@ bool set_fragment(Program *p, const Sampler *samplers, const Uniforms &uniforms)
             sceGxmTextureSetMinFilter(&t, filter);
             sceGxmTextureSetUAddrMode(&t, WRAP[samplers[u].s]), sceGxmTextureSetVAddrMode(&t, WRAP[samplers[u].t]);
         }
-        sceGxmSetFragmentTexture(c, unsigned(p->unit[u]), &t);
+        if (samplers[u].image->kind == Kind::Table) sceGxmTextureSetMinFilter(&t, filter);
+        const unsigned unit = unsigned(p->unit[u]);
+        if (unit >= std::size(textures_now) || !(textures_set >> unit & 1) || std::memcmp(&textures_now[unit], &t, sizeof t)) {
+            sceGxmSetFragmentTexture(c, unit, &t);
+            if (unit < std::size(textures_now)) textures_now[unit] = t, textures_set |= 1u << unit;
+        }
         samplers[u].image->scene = scene;
     }
     if (!p->inputs.empty()) {
@@ -202,7 +216,7 @@ bool set_fragment(Program *p, const Sampler *samplers, const Uniforms &uniforms)
 
 void draw_now(Program *p, const Sampler *samplers, const Uniforms &uniforms, const Vertex *v, uint32_t count) {
     SceGxmContext *c = gxm::context();
-    sceGxmSetVertexProgram(c, vertex_program);
+    set_vertex(vertex_program);
     if (!set_fragment(p, samplers, uniforms)) return;
     sceGxmSetVertexStream(c, 0, v);
     if (sceGxmDraw(c, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, count) < 0) failures++;
@@ -562,7 +576,7 @@ void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms
           DepthTest test, Cull cull) {
     set_depth_test(test), set_cull(cull);
     SceGxmContext *c = gxm::context();
-    sceGxmSetVertexProgram(c, s->program);
+    set_vertex(s->program);
     if (!set_fragment(p, samplers, uniforms)) return;
     void *buffer = nullptr;
     if (!s->inputs.empty()) {

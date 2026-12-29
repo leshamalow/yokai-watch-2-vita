@@ -12,11 +12,12 @@ constexpr uint32_t UNIT_PARAM[3] = {TEX0_PARAM, 0x093, 0x09B}, UNIT_BORDER[3] = 
 
 // a stage's word: sources (bits 0-11), operands (12-23), operation (24-27), scale (28-29)
 constexpr uint32_t PASS = 0xF; // the previous stage's result, as it is
+constexpr uint32_t WHITE = 1u << 31; // the lighting's primary color is: nothing to work out
 
 // config: number of stages (bits 0-2), stages that update the buffer's color (4-7) and alpha (8-11),
 // alpha test (12-14, 1 when off), projected texture 0 (15), unit 2 at unit 1's coordinates (16),
 // units sampled (17-19), their border on s (20-22) and t (23-25), fog (26), from the far end (27),
-// units with a border and a linear filter (28-30)
+// units with a border and a linear filter (28-30), WHITE (31)
 int stages(const Combiner &c) { return int(c.config & 7); }
 
 int sources_used(uint32_t op) { return op == 0 ? 1 : op == 4 || op == 8 || op == 9 ? 3 : 2; }
@@ -32,12 +33,12 @@ std::string source(uint32_t id, int stage, const Combiner &c) {
     switch (id) {
     case 0: return "primary";
     case 1:
-    case 2: return !c.lights[0] ? "none" : id == 1 ? "lit0" : "lit1";
+    case 2: return id == 1 && (c.config & WHITE) ? "white" : !c.lights[0] ? "none" : id == 1 ? "lit0" : "lit1";
     case 3:
     case 4:
     case 5: return c.samples(int(id - 3)) ? "t" + std::to_string(id - 3) : "none";
     case 0xD: return "kept";
-    case 0xE: return "k" + std::to_string(stage);
+    case 0xE: return "c" + std::to_string(stage);
     case 0xF: return "previous";
     default: return "none"; // the procedural texture
     }
@@ -103,6 +104,10 @@ Combiner latch_combiner(uint32_t units) {
     for (uint32_t i = 0; i < 2 * count; i++)
         for (int k = 0; k < sources_used(c.stage[i] >> 24 & 0xF); k++) used[c.stage[i] >> (4 * k) & 0xF] = true;
     if (used[1] || used[2]) c.lights = latch_lights();
+    if (used[1] && lights_are_white(c.lights)) {
+        c.config |= WHITE;
+        if (!used[2]) c.lights = {};
+    }
     for (uint32_t u = 0; u < 3; u++) {
         if (!(used[3 + u] || lights_sample(c.lights, int(u))) || !(units >> u & 1)) continue;
         uint32_t param = regs[UNIT_PARAM[u]];
@@ -127,12 +132,31 @@ void latch_uniforms(const Combiner &c, backend::Uniforms *u, float (*row_of)(int
         uint32_t size = regs[UNIT_BORDER[i] + 1];
         u->size[i][0] = float(size >> 16 & 0x7FF), u->size[i][1] = float(size & 0x7FF);
     }
+    const uint32_t test = c.config >> 12 & 7;
     u->misc[0] = float((regs[ALPHA_TEST] >> 8) & 0xFF);
+    u->misc[1] = (u->misc[0] + (test == 5 || test == 6 ? 0.5f : -0.5f)) / 255.0f; // from where on an alpha is rounded to more than that; to that
     latch_light_uniforms(c.lights, u, row_of);
     if (c.fog()) color(regs[FOG_COLOR], u->fog), u->fog[3] = row_of(24);
 }
 
-std::string fragment_source(const Combiner &c, bool hlsl, bool only_test) {
+int dialect = 0;
+
+namespace {
+std::string replaced(std::string text, const std::string &what, const std::string &by) {
+    for (size_t at = 0; (at = text.find(what, at)) != std::string::npos; at += by.size()) text.replace(at, what.size(), by);
+    return text;
+}
+// 1.0f to 1.0h: with one of 32 bits in it, all of a product is worked out in as many
+std::string with_suffix(std::string text, char from, char to) {
+    for (size_t i = 1; i < text.size(); i++)
+        if (text[i] == from && text[i - 1] >= '0' && text[i - 1] <= '9') text[i] = to;
+    return text;
+}
+} // namespace
+
+// The vertex programs turn v around, as rows are in the order of the game's memory: a texture is read at a place that comes from them as it
+// is wherever that can be. This GPU has it ready before the program begins then
+std::string fragment_source(const Combiner &c, bool hlsl, uint8_t style) {
     std::string body, parameters;
     auto uniform = [&](const std::string &name) { parameters += ",\n    uniform float4 " + name; };
     for (int u = 0; u < 3; u++) {
@@ -140,10 +164,7 @@ std::string fragment_source(const Combiner &c, bool hlsl, bool only_test) {
         std::string n = std::to_string(u);
         parameters += ",\n    uniform sampler2D tex" + n + (hlsl ? " : register(s" + n + ")" : " : TEXUNIT" + n);
         bool projected = u == 0 && (c.config >> 15 & 1);
-        std::string at = projected ? "at0.xy / at0.z" : u == 0 ? "at0.xy" : u == 2 && (c.config >> 16 & 1) ? "at1" : "at" + n;
-        // rows are in the order of the game's memory, so v runs the other way
-        body += "    float2 uv" + n + " = " + at + ";\n";
-        body += "    float4 t" + n + " = tex2D(tex" + n + ", float2(uv" + n + ".x, 1.0f - uv" + n + ".y));\n";
+        std::string at = projected ? "float2(at0.x / at0.z, 1.0f - (1.0f - at0.y) / at0.z)" : u == 0 ? "at0.xy" : u == 2 && (c.config >> 16 & 1) ? "at1" : "at" + n;
         std::string outside, share; // share: how much of a filtered texel is the texture's, near its edges
         for (int axis = 0; axis < 2; axis++)
             if (c.config >> (20 + 3 * axis + u) & 1) {
@@ -151,10 +172,14 @@ std::string fragment_source(const Combiner &c, bool hlsl, bool only_test) {
                 outside += (outside.empty() ? "" : " || ") + v + " < 0.0f || " + v + " > 1.0f";
                 share += (share.empty() ? "" : " * ") + ("saturate(" + v + size) + " * saturate((1.0f - " + v + ")" + size;
             }
-        if (outside.empty()) continue;
+        if (outside.empty()) {
+            body += "    half4 t" + n + " = tex2D<half4>(tex" + n + ", " + at + ");\n";
+            continue;
+        }
+        body += "    float2 uv" + n + " = " + at + ";\n    half4 t" + n + " = tex2D<half4>(tex" + n + ", uv" + n + "), edge" + n + " = border" + n + ";\n";
         uniform("border" + n);
-        if (c.config >> (28 + u) & 1) body += "    t" + n + " = lerp(border" + n + ", t" + n + ", " + share + ");\n", uniform("size" + n);
-        else body += "    if (" + outside + ") t" + n + " = border" + n + ";\n";
+        if (c.config >> (28 + u) & 1) body += "    half share" + n + " = " + share + ";\n    t" + n + " = lerp(edge" + n + ", t" + n + ", share" + n + ");\n", uniform("size" + n);
+        else body += "    if (" + outside + ") t" + n + " = edge" + n + ";\n";
     }
     if (c.tables()) parameters += std::string(",\n    uniform sampler2D luts") + (hlsl ? " : register(s3)" : " : TEXUNIT3");
     if (c.lights[0]) {
@@ -169,7 +194,7 @@ std::string fragment_source(const Combiner &c, bool hlsl, bool only_test) {
             at = end + 1;
         }
     }
-    bool buffer = false, konst[6] = {}, none = false;
+    bool buffer = false, konst[6] = {}, none = false, white = false;
     int count = stages(c);
     std::string combine_text;
     for (int i = 0; i < count; i++) {
@@ -180,7 +205,7 @@ std::string fragment_source(const Combiner &c, bool hlsl, bool only_test) {
             for (int k = 0; k < sources_used(op); k++) {
                 uint32_t id = w >> (4 * k) & 0xF, operand = w >> (12 + 4 * k) & 0xF;
                 std::string s = source(id, i, c);
-                buffer |= id == 0xD, none |= s == "none";
+                buffer |= id == 0xD, none |= s == "none", white |= s == "white";
                 if (id == 0xE) konst[i] = true;
                 v[k] = alpha ? alpha_operand(s, operand) : color_operand(s, operand);
             }
@@ -194,35 +219,42 @@ std::string fragment_source(const Combiner &c, bool hlsl, bool only_test) {
         uint32_t op = c.stage[2 * i] >> 24 & 0xF;
         bool dot = op == 6 || op == 7;
         std::string s = "s" + std::to_string(i);
-        combine_text += "    float4 " + s + ";\n    " + s + ".rgb = " + (dot ? "float3(1.0f, 1.0f, 1.0f) * " : "") + part[0] + ";\n    " +
+        combine_text += "    half4 " + s + ";\n    " + s + ".rgb = " + (dot ? "half3(1.0f, 1.0f, 1.0f) * " : "") + part[0] + ";\n    " +
                         s + ".a = " + (op == 7 ? s + ".r" : part[1]) + ";\n";
         combine_text += "    previous = " + s + ";\n    kept = next;\n"; // a stage's update is seen two stages later
         if (c.config >> (4 + i) & 1) combine_text += "    next.rgb = " + s + ".rgb;\n";
         if (c.config >> (8 + i) & 1) combine_text += "    next.a = " + s + ".a;\n";
     }
     for (int i = 0; i < 6; i++)
-        if (konst[i]) uniform("k" + std::to_string(i));
+        if (konst[i]) uniform("k" + std::to_string(i)), body += "    half4 c" + std::to_string(i) + " = k" + std::to_string(i) + ";\n";
     if (buffer) uniform("buffer0");
-    body += "    float4 primary = saturate(color), previous = float4(0.0f, 0.0f, 0.0f, 0.0f);\n";
-    if (none) body += "    float4 none = float4(0.0f, 0.0f, 0.0f, 0.0f);\n";
-    body += std::string("    float4 kept = ") + (buffer ? "buffer0" : "previous") + ", next = kept;\n" + combine_text;
-    if (c.fog()) { // 128 steps of depth, each with a value and what to add on the way to the next
+    body += "    half4 primary = color, previous = half4(0.0h, 0.0h, 0.0h, 0.0h);\n";
+    if (none) body += "    half4 none = half4(0.0h, 0.0h, 0.0h, 0.0h);\n";
+    if (white) body += "    half4 white = half4(1.0h, 1.0h, 1.0h, 1.0h);\n";
+    body += std::string("    half4 kept = ") + (buffer ? "buffer0" : "previous") + ", next = kept;\n" + with_suffix(combine_text, 'f', 'h');
+    if (c.fog()) { // 128 steps of depth, each with a value and what to add on the way to the next, which is the next one's value
         uniform("fog");
-        body += "    float far = saturate(depth.x / depth.y);\n    far = " + std::string(c.config >> 27 & 1 ? "(1.0f - far)" : "far") + " * 128.0f;\n";
-        body += "    float mist = clamp(floor(far), 0.0f, 127.0f);\n    float2 haze = tex2D(luts, float2((mist + 0.5f) / 256.0f, fog.w)).rg;\n";
-        body += "    previous.rgb = lerp(fog.rgb, previous.rgb, saturate(haze.x + haze.y * (far - mist)));\n";
+        body += std::string("    float far = saturate(") + (c.config >> 27 & 1 ? "1.0f - " : "") + "depth.x / depth.y);\n    half3 mist = fog.rgb;\n";
+        if (c.filters_tables()) body += "    half haze = tex2D<half4>(luts, float2(far * 0.5f + 0.001953125f, fog.w)).r;\n";
+        else body += "    far = far * 128.0f;\n    float nearer = clamp(floor(far), 0.0f, 127.0f);\n    float2 steps = tex2D(luts, float2((nearer + 0.5f) / 256.0f, fog.w)).rg;\n"
+                     "    half haze = saturate(steps.x + steps.y * (far - nearer));\n";
+        body += "    previous.rgb = lerp(mist, previous.rgb, haze);\n";
     }
     uint32_t test = c.config >> 12 & 7;
-    static const char *const COMPARE[8] = {"", "", "==", "!=", "<", "<=", ">", ">="};
     if (test == 0) body += "    discard;\n";
     else if (test != 1) {
         uniform("misc");
-        body += std::string("    if (!(floor(previous.a * 255.0f + 0.5f) ") + COMPARE[test] + " misc.x)) discard;\n";
+        if (test < 4) body += std::string("    if (!(floor(previous.a * 255.0h + 0.5h) ") + (test == 2 ? "==" : "!=") + " misc.x)) discard;\n";
+        else body += std::string("    half least = misc.y;\n    if (previous.a ") + (test >= 6 ? "<" : ">=") + " least) discard;\n";
     }
-    return std::string("float4 main(float4 color : TEXCOORD0, float3 at0 : TEXCOORD1, float2 at1 : TEXCOORD2, float2 at2 : TEXCOORD3") +
-           // all that come before the last one used: Direct3D wants them in the vertex program's order
-           (c.tables() ? ", float4 quat : TEXCOORD4, float3 view : TEXCOORD5, float2 depth : TEXCOORD6" : "") + (c.lights[0] ? ", float3 normal : TEXCOORD7" : "") +
-           parameters + ") : " + (hlsl ? "SV_Target" : "COLOR") + " {\n" + body + (only_test ? "    return previous.aaaa;\n}\n" : "    return previous;\n}\n"); // the compiler leaves out what that doesn't need
+    std::string all = std::string("half4 main(half4 color : TEXCOORD0, float3 at0 : TEXCOORD1, float2 at1 : TEXCOORD2, float2 at2 : TEXCOORD3") +
+                      // all that come before the last one used: Direct3D wants them in the vertex program's order
+                      (c.tables() ? ", float4 quat : TEXCOORD4, float3 view : TEXCOORD5, float2 depth : TEXCOORD6" : "") + (c.lights[0] ? ", float3 normal : TEXCOORD7" : "") +
+                      parameters + ") : " + (hlsl ? "SV_Target" : "COLOR") + " {\n" + body +
+                      (style & ONLY_TEST ? "    return previous.aaaa;\n}\n" : style & COVERS ? "    return half4(previous.rgb, 1.0h);\n}\n" : "    return previous;\n}\n"); // the compiler leaves out what that doesn't need
+    if (hlsl || dialect > 0) all = replaced(all, "tex2D<half4>", "tex2D");
+    if (!hlsl && dialect > 1) all = with_suffix(replaced(all, "half", "float"), 'h', 'f');
+    return all;
 }
 
 // The same stages as above, from the least to the most each value can be
@@ -231,7 +263,7 @@ float least_alpha(const Combiner &c, const backend::Uniforms &u, float primary, 
         float low = 0, high = 1;
     };
     auto cut = [](float low, float high) { return Range{std::clamp(low, 0.0f, 1.0f), std::clamp(high, 0.0f, 1.0f)}; };
-    const bool lit = c.lights[0] && !(c.lights[0] >> 9 & 1); // the primary color's alpha is 1 without shadows or fresnel
+    const bool lit = (c.config & WHITE) || (c.lights[0] && !(c.lights[0] >> 9 & 1)); // the primary color's alpha is 1 without shadows or fresnel
     Range previous{0, 0}, kept = cut(u.buffer0[3], u.buffer0[3]), next = kept;
     for (int i = 0; i < stages(c); i++) {
         const uint32_t w = c.stage[2 * i + 1], op = w >> 24 & 0xF, scale = w >> 28 & 3;

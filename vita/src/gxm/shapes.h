@@ -53,18 +53,19 @@ struct Reach {
         } from[3];
     };
     std::vector<Step> steps;
-    uint8_t outputs[3][2] = {};    // alpha, s and t: register and component
+    uint8_t outputs[4][2] = {};    // alpha, s and t (or a place's x, y, z and w): register and component
     int8_t attribute_of[16] = {};  // each input register's, or -1
     uint32_t attributes = 0;       // those that matter, one bit each
     bool known = false;
+    bool straight = false;         // nothing but sums and products with uniforms: what is between two vertices comes to between what they do
 };
 struct Reached {
-    Range alpha, s, t;
+    Range alpha, s, t, fourth;
 };
 // `attributes`: from the least to the most each component is, for those that matter
 Reached how_far(const Reach &reach, const Vec4 *uniforms, const Range attributes[12][4]);
 
 // the Cg (or HLSL) source; empty if it can't be translated, and `why`
-std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool hlsl, const char **why, Reach *reach = nullptr);
+std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool hlsl, const char **why, Reach *reach = nullptr, Reach *place = nullptr); // place: of its position
 
 } // namespace pica::gpu

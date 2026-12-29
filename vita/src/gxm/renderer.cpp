@@ -166,6 +166,8 @@ struct KeptMesh {
     uint32_t first = 0, vertices = 0;
     const void *reach_of = nullptr; // the program `reaches` are for: how far the attributes go that it makes alpha and coordinates of
     pica::gpu::Range reaches[4][4];
+    const void *place_of = nullptr; // the same for its place
+    pica::gpu::Range box[4];
 };
 using MeshKey = std::array<uint32_t, 28>;
 std::map<MeshKey, KeptMesh> kept_meshes;
@@ -569,6 +571,10 @@ float row_of(int table) {
                 table_rows.push_back({});
                 to = backend::unused_pixels(tables, &stride);
             }
+            if (fog) { // the end of the last step, for the filter to go to
+                float end = float(t[127] >> 13 & 0x7FF) / 2047.0f + float(int32_t(t[127] << 19) >> 19) / 2047.0f;
+                to[int(r) * stride + 128] = to[int(r) * stride + 129] = half_float(std::clamp(end, 0.0f, 1.0f));
+            }
             for (int i = 0; fog && i < 128; i++)
                 to[int(r) * stride + i] = half_float(float(t[i] >> 13 & 0x7FF) / 2047.0f) | uint32_t(half_float(float(int32_t(t[i] << 19) >> 19) / 2047.0f)) << 16;
             for (int i = 0; !fog && i < 256; i++) {
@@ -630,14 +636,17 @@ bool blend_supported(uint32_t f) {
     return (f & 7) <= 4 && (f >> 8 & 7) <= 4;
 }
 
-std::map<std::tuple<Combiner, backend::Output, backend::Shape *, bool>, backend::Program *> programs;
+std::map<std::tuple<Combiner, backend::Output, backend::Shape *, uint8_t>, backend::Program *> programs;
 
-backend::Program *program_for(const Combiner &c, const backend::Output &o, backend::Shape *shape = nullptr, bool only_test = false) {
-    auto [it, fresh] = programs.try_emplace({c, o, shape, only_test}, nullptr);
+backend::Program *program_for(const Combiner &c, const backend::Output &o, backend::Shape *shape = nullptr, uint8_t style = WHOLE) {
+    auto [it, fresh] = programs.try_emplace({c, o, shape, style}, nullptr);
     if (fresh) {
         int64_t t = now_us();
-        it->second = backend::program(fragment_source(c, backend::HLSL, only_test), o, shape);
-        if (new_program) new_program(fragment_source(c, false, only_test), false);
+        while (!(it->second = backend::program(fragment_source(c, backend::HLSL, style), o, shape)) && !backend::HLSL && dialect + 1 < DIALECTS) {
+            dialect++;
+            LOG("gpu: the compiler doesn't take that; its programs are written another way from here on: %d", dialect);
+        }
+        if (new_program) new_program(fragment_source(c, false, style), false);
         costs.pipelines++, costs.pipeline_ns += (now_us() - t) * 1000;
         if (!it->second) LOG("gpu: this program can't be made, its draws stay with the processor:\n%s", fragment_source(c, backend::HLSL).c_str());
     }
@@ -670,10 +679,10 @@ bool covers_all(const Combiner &c, float alpha) { // `alpha`: the least of its v
 struct Programs {
     backend::Program *first, *usual;
 };
-bool compiled(const Combiner &c, bool only_test) { // true: program_for() won't take long
-    static std::map<std::pair<Combiner, bool>, std::string> sources; // empty: compiled
-    auto [it, fresh] = sources.try_emplace({c, only_test});
-    if (fresh) it->second = fragment_source(c, backend::HLSL, only_test);
+bool compiled(const Combiner &c, uint8_t style) { // true: program_for() won't take long
+    static std::map<std::pair<Combiner, uint8_t>, std::string> sources; // empty: compiled
+    auto [it, fresh] = sources.try_emplace({c, style});
+    if (fresh) it->second = fragment_source(c, backend::HLSL, style);
     if (it->second.empty()) return true;
     if (!checking && !backend::program_ready(it->second)) return false;
     it->second.clear();
@@ -695,13 +704,14 @@ Programs plainer_program(backend::Program *usual, const Reached &v, backend::Sha
     const bool covering = covers_all(c, std::min(std::min(std::fabs(v.alpha.low), std::fabs(v.alpha.high)), 1.0f) * float(v.alpha.low * v.alpha.high > 0));
     if (covering) c.config = (c.config & ~TEST) | 1u << 12, o.blend = false, o.blend_func = 0;
     if (!(c == cur.combiner && o == cur.output)) {
-        backend::Program *p = compiled(c, false) ? program_for(c, o, shape) : nullptr;
+        const uint8_t style = covering ? COVERS : WHOLE;
+        backend::Program *p = compiled(c, style) ? program_for(c, o, shape, style) : nullptr;
         if (!p) return {nullptr, usual};
         usual = p;
     }
     report.covering += covering;
-    if (!twice || !cut_out(c, o) || !backend::same_depths() || !compiled(c, true)) return {nullptr, usual};
-    backend::Program *first = program_for(c, {false, 0, 0}, shape, true);
+    if (!twice || !cut_out(c, o) || !backend::same_depths() || !compiled(c, ONLY_TEST)) return {nullptr, usual};
+    backend::Program *first = program_for(c, {false, 0, 0}, shape, ONLY_TEST);
     report.twice += first != nullptr;
     return {first, usual};
 }
@@ -753,6 +763,12 @@ int prepare() {
     }
     cur = Current{};
     out.blend_func = out.blend ? regs[BLEND_FUNC] : 0;
+    // With an alpha of 0 left out, and blending that would leave what is there as it is with one: the same without the test, which costs this GPU more
+    if (uint32_t op = c.config >> 12 & 7, reference = regs[ALPHA_TEST] >> 8 & 0xFF; ((op == 6 && reference == 0) || (op == 7 && reference == 1)) && out.blend && !test.write && !test.stencil.on) {
+        const uint32_t f = out.blend_func;
+        auto keeps = [&](int at) { uint32_t to = f >> (at + 4) & 15; return (f >> at & 15) == 6 && (to == 7 || to == 1); };
+        if (!(f & 0x707) && keeps(16) && keeps(24)) c.config = (c.config & ~TEST) | 1u << 12;
+    }
     out.mask = regs[COLOR_WRITE_ALLOW] ? uint8_t(dm >> 8 & 15) : uint8_t(0);
     if (!has_alpha(b.format)) out.mask &= 7; // the target's alpha reads as 1
     cur.program = program_for(c, out);
@@ -761,7 +777,7 @@ int prepare() {
     if (c.tables()) {
         if (!tables) tables = create(backend::Kind::Table, 256, ROWS);
         if (!tables) return refuse(MEMORY);
-        cur.samplers[3] = {tables, false, backend::CLAMP, backend::CLAMP};
+        cur.samplers[3] = {tables, c.filters_tables(), backend::CLAMP, backend::CLAMP};
     }
     latch_uniforms(c, &cur.uniforms, row_of);
     for (int u = 0; u < 3; u++) {
@@ -898,6 +914,10 @@ Report take_report(bool by_check) {
     report = {};
     return r;
 }
+int written_as() { return dialect; }
+void write_as(int which) { dialect = std::clamp(which, 0, DIALECTS - 1), programs.clear(); }
+bool write_otherwise() { return dialect + 1 < DIALECTS ? write_as(DIALECTS - 1), true : false; }
+
 const char *reason_name(int bit) { return bit < REASONS ? REASON_NAMES[bit] : nullptr; }
 
 void leave_3d() { no_3d = no_stencil = true; }
@@ -1011,9 +1031,9 @@ void triangle(const Vertex &v0, const Vertex &second, const Vertex &third) {
         const float *f = from[i]->a;
         in[i] = {{f[POS] * cur.ax + f[POS + 3] * cur.bx, f[POS + 1] * cur.ay + f[POS + 3] * cur.by, f[POS + 2], f[POS + 3]},
                  {f[COLOR], f[COLOR + 1], f[COLOR + 2], f[COLOR + 3]},
-                 {f[TEX0], f[TEX0 + 1], f[TEX0_W]},
-                 {f[TEX1], f[TEX1 + 1]},
-                 {f[TEX2], f[TEX2 + 1]},
+                 {f[TEX0], 1 - f[TEX0 + 1], f[TEX0_W]}, // see fragment_source
+                 {f[TEX1], 1 - f[TEX1 + 1]},
+                 {f[TEX2], 1 - f[TEX2 + 1]},
                  {f[QUAT], f[QUAT + 1], f[QUAT + 2], f[QUAT + 3]},
                  {f[VIEW], f[VIEW + 1], f[VIEW + 2]}};
     }
@@ -1161,7 +1181,7 @@ void end_draw() {
         backend::Program *program = cur.program;
         if (may_be_plainer()) {
             auto of = [](const float &x) { return Range{x, x}; };
-            Reached r{of(vertices[0].color[3]), of(vertices[0].tex0[0]), of(vertices[0].tex0[1])};
+            Reached r{of(vertices[0].color[3]), of(vertices[0].tex0[0]), of(vertices[0].tex0[1]), {}};
             auto add = [](Range &to, float x) { to.low = std::min(to.low, x), to.high = std::max(to.high, x); };
             for (auto &v : vertices) add(r.alpha, v.color[3]), add(r.s, v.tex0[0]), add(r.t, v.tex0[1]);
             program = plainer_program(program, r, nullptr, false).usual;
@@ -1182,7 +1202,7 @@ struct KnownShape {
     uint8_t streams = 0, stream_of[12] = {}; // per attribute
     uint32_t strides[12] = {};
     std::string source; // while it is being compiled
-    Reach reach;
+    Reach reach, place;
 };
 
 // How far the attributes go that matter to `reach`, in the order of their numbers. False: more than there is room for
@@ -1264,7 +1284,7 @@ static KnownShape *shape_for(const ShapeDraw &d, const uint8_t *streams[12]) {
 
     int64_t t = now_us();
     const char *why = nullptr;
-    std::string source = fresh ? shape_source(k, vs, backend::HLSL, &why, &it->second.reach) : it->second.source;
+    std::string source = fresh ? shape_source(k, vs, backend::HLSL, &why, &it->second.reach, &it->second.place) : it->second.source;
     if (fresh && !why && new_program) new_program(shape_source(k, vs, false, &why), true);
     // the processor does these vertices until it is there
     if (!why && !checking && !backend::shape_ready(source)) {
@@ -1326,6 +1346,31 @@ bool draw_shape(const ShapeDraw &d) {
     }
     if (plan.clear && (!plan.first || plan.skip)) clear_area(plan.area);
     return true;
+}
+
+// Whether all of a model is on the far side of one edge of the picture, or behind the eye: by the corners of the box around it. The game
+// leaves out most of what isn't seen itself, but by larger pieces
+static bool out_of_sight(const KnownShape &k, KeptMesh &m, const ShapeDraw &d) {
+    const Reach &place = k.place;
+    if (!place.straight || !place.attributes || (place.attributes & (place.attributes - 1))) return false; // a single one that has data
+    int number = 0;
+    while (!(place.attributes >> number & 1)) number++;
+    if (uint32_t(number) >= std::min(d.attribute_count, 12u) || !d.attributes[number].data) return false;
+    if (m.place_of != &k) {
+        Range all[4][4];
+        if (!measure(place, d, m.first, m.vertices, all)) return false;
+        std::copy_n(all[0], 4, m.box), m.place_of = &k;
+    }
+    uint32_t past = 63; // the edges that all corners so far are past
+    for (int corner = 0; corner < 8 && past; corner++) {
+        Range at[12][4];
+        for (int c = 0; c < 4; c++) at[number][c].low = at[number][c].high = c < 3 && corner >> c & 1 ? m.box[c].high : m.box[c].low;
+        if (m.box[3].low != m.box[3].high) return false;
+        const Reached r = how_far(place, vs.f, at);
+        const float x = r.alpha.low, y = r.s.low, z = r.t.low, w = r.fourth.low, across = x * cur.ax + w * cur.bx, up = y * cur.ay + w * cur.by;
+        past &= uint32_t(across < cur.left * w) | uint32_t(across > cur.right * w) << 1 | uint32_t(up < cur.bottom * w) << 2 | uint32_t(up > cur.top * w) << 3 | uint32_t(z > 0) << 4 | uint32_t(z + w < 0) << 5;
+    }
+    return past;
 }
 
 static bool mesh_checked = false, meshes_full = false; // in this list; no more room
@@ -1403,6 +1448,7 @@ static bool draw_shape_as_planned(const ShapeDraw &d) {
         }
         if (good) {
             set_uniforms();
+            if (d.count >= 60 && out_of_sight(*k, kept, d)) return report.unseen++, true;
             open_scene();
             const Programs chosen = best(d.count >= 120); // a few triangles don't hide much of each other
             backend::DepthTest test = cur.test;
@@ -1413,7 +1459,7 @@ static bool draw_shape_as_planned(const ShapeDraw &d) {
         }
         kept.written = true;
     }
-    kept.reach_of = nullptr;
+    kept.reach_of = kept.place_of = nullptr;
     bool keep = false;
     if (kept.written) kept.written = false, kept.mesh = nullptr, kept.range_count = 0, kept.changes++;
     else keep = kept.range_count && used_before != list && kept.changes < 4 && list >= meshes_paused; // seen before, and unchanged since
@@ -1580,7 +1626,7 @@ static bool copy_picture(Surface &from, Surface *to, uint32_t x, uint32_t y, uin
         v[i].position[0] = 2 * float(right ? x + w : x) / float(to->width) - 1;
         v[i].position[1] = 1 - 2 * float(top ? y : y + h) / float(to->height);
         v[i].position[2] = 0.5f, v[i].position[3] = 1;
-        v[i].tex0[0] = right ? 1.0f : 0.0f, v[i].tex0[1] = top ? 1.0f : 0.0f, v[i].tex0[2] = 1;
+        v[i].tex0[0] = right ? 1.0f : 0.0f, v[i].tex0[1] = top ? 0.0f : 1.0f, v[i].tex0[2] = 1;
     }
     backend::begin(to->image);
     backend::draw(copy, samplers, u, v, 6);
@@ -1659,8 +1705,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
         bool right = corner & 1, top = corner & 2;
         v[i].position[0] = right ? 1.0f : -1.0f, v[i].position[1] = top ? 1.0f : -1.0f;
         v[i].position[2] = 0.5f, v[i].position[3] = 1;
-        // the program turns v around, as textures need: 1 is the first row
-        v[i].tex0[0] = top ? 1.0f : 0.0f, v[i].tex0[1] = right == !(flags & 1) ? 0.0f : 1.0f, v[i].tex0[2] = 1;
+        v[i].tex0[0] = top ? 1.0f : 0.0f, v[i].tex0[1] = right == !(flags & 1) ? 1.0f : 0.0f, v[i].tex0[2] = 1;
     }
     backend::begin(image);
     backend::draw(copy, samplers, u, v, 6);

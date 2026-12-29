@@ -13,6 +13,9 @@ namespace pica::gpu {
 using Lights = std::array<uint32_t, 5>;
 Lights latch_lights();
 bool lights_sample(const Lights &l, int unit); // a texture for shadows or relief
+bool lights_look_up(const Lights &l);          // any of the tables
+// Whether the primary color comes out white wherever a surface faces, by the registers: Yo-kai Watch 2 has all of its scenery so
+bool lights_are_white(const Lights &l);
 
 // `row_of(table)`: where a lookup table is in the picture of all tables, as a texture coordinate
 void latch_light_uniforms(const Lights &l, backend::Uniforms *u, float (*row_of)(int table));

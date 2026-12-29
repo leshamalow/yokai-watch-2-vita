@@ -381,6 +381,7 @@ void report_cpu(double seconds, uint64_t frames) {
     raster = r, vertices = v, count = c;
     if (gpu_mode == pica::gpu::Mode::Off) return;
     pica::gpu::Report g = pica::gpu::take_report();
+    if (g.gpu_draws) LOG("  gpu: %.1f draws a picture, %.1f let nothing through, %.1f in two steps, %.1f out of sight", g.gpu_draws / f, g.covering / f, g.twice / f, g.unseen / f);
     if ((g.stencils || g.reasons & 4) && !stencil_seen.exchange(true)) {
         LOG("STENCIL from about %.1f s on", ::seconds());
         if (!halt) found = ::seconds(); // else it is when the player came to a halt

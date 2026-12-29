@@ -46,6 +46,10 @@ struct Check {
     bool stencil = false;
 };
 Check self_check(int draws);
+// The programs for colors in another way (combiner.h's `dialect`), if there is one left; false: there isn't
+bool write_otherwise();
+int written_as();
+void write_as(int which);
 // The top screen's pictures at 1 or 2 times the game's 400 by 240, from the next command list on. Any thread
 void set_detail(int times);
 int detail();
@@ -61,6 +65,7 @@ struct Report { // since the last call
     int fills = 0, filled = 0;           // put off; done in the end
     int copied = 0;                      // pictures copied by the GPU itself
     int covering = 0;                    // draws that let nothing through, whatever the game has set: drawn as such
+    int unseen = 0;                      // draws that lie outside of the picture altogether
     int twice = 0;                       // leaves, fences: first where they are, then what is seen of them
     int left_out = 0;                    // draws for the right eye
     long long hash_us = 0, texture_us = 0, copy_us = 0, wait_us = 0;

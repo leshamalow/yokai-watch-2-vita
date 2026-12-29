@@ -68,6 +68,25 @@ bool lights_sample(const Lights &l, int unit) {
     return (bit(l[0], 4) && int(l[0] >> 18 & 3) == unit) || ((l[0] >> 12 & 3) && int(l[0] >> 16 & 3) == unit);
 }
 
+bool lights_look_up(const Lights &l) {
+    if (!l[0]) return false;
+    bool used = false;
+    for (int t = 0; t < TABLES; t++) used |= table_use(l, t) & 1;
+    for (int i = 0; i < count(l); i++) used |= bit(light_bits(l, i), DISTANCE);
+    return used;
+}
+
+bool lights_are_white(const Lights &l) {
+    if (!l[0] || bit(l[0], 9)) return false; // the last: its alpha changes
+    for (int c = 0; c < 30; c += 10)
+        if ((regs[LIGHTING_AMBIENT] >> c & 0x3FF) < 255) return false;
+    for (int i = 0; i < count(l); i++) {
+        const uint32_t *r = &regs[LIGHT0 + 0x10 * (regs[LIGHTING_PERMUTATION] >> (4 * i) & 7)];
+        if (r[2] & 0x3FFFFFFF || r[3] & 0x3FFFFFFF) return false; // diffuse and ambient
+    }
+    return true;
+}
+
 void latch_light_uniforms(const Lights &l, backend::Uniforms *u, float (*row_of)(int)) {
     if (!l[0]) return;
     auto color = [](uint32_t c, float *o) {
@@ -193,7 +212,7 @@ void light_source(const Lights &l, std::string *body, std::string *uniforms) {
         if (bit(l[0], 9)) s += "    alpha0 *= shadow.a;\n";
         if (bit(l[0], 10)) s += "    alpha1 *= shadow.a;\n";
     }
-    s += "    float4 lit0 = saturate(float4(diffuse + " + need("ambient") + ".rgb, alpha0)), lit1 = saturate(float4(specular, alpha1));\n";
+    s += "    half4 lit0 = saturate(float4(diffuse + " + need("ambient") + ".rgb, alpha0)), lit1 = saturate(float4(specular, alpha1));\n";
     *uniforms += used;
 }
 

@@ -88,7 +88,7 @@ void main(float4 p : A0, float4 c : A1, float3 t0 : A2, float2 t1 : A3, float2 t
           out float3 o0 : TEXCOORD1, out float2 o1 : TEXCOORD2, out float2 o2 : TEXCOORD3, out float4 oq : TEXCOORD4, out float3 ov : TEXCOORD5,
           out float2 od : TEXCOORD6, out float3 oNormal : TEXCOORD7, out float4 op : SV_Position) {
     float4 oQuat = q;
-    op = p; od = p.zw; oc = c; o0 = t0; o1 = t1; o2 = t2; oq = q; ov = v;
+    op = p; od = p.zw; oc = saturate(c); o0 = t0; o1 = t1; o2 = t2; oq = q; ov = v;
 )" NORMAL_FROM_QUAT "}";
 
 ID3DBlob *compile(const std::string &source, const char *profile) {

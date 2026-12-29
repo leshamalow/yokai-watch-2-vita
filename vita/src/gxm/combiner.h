@@ -19,11 +19,18 @@ struct Combiner {
     bool samples(int unit) const;
     bool fog() const { return config >> 26 & 1; }
     bool tables() const { return lights[0] || fog(); } // reads the picture of lookup tables
+    bool filters_tables() const { return fog() && !lights_look_up(lights); } // the fog's alone, whose steps the GPU can go between itself
 };
 // from the registers; `units`: texture units that have a texture
 Combiner latch_combiner(uint32_t units);
 void latch_uniforms(const Combiner &c, backend::Uniforms *u, float (*row_of)(int table)); // row_of: see lights.h; 24 is the fog's
-std::string fragment_source(const Combiner &c, bool hlsl, bool only_test = false); // only_test: for the test on alpha alone, no color
+// `style`: for the test on alpha alone, no color; its alpha is known to be 1
+enum Style : uint8_t { WHOLE = 0, ONLY_TEST = 1, COVERS = 2 };
+std::string fragment_source(const Combiner &c, bool hlsl, uint8_t style = WHOLE);
+// How the console's compiler is to be spoken to: colors in 16 bits and read so from textures; without the latter; all in 32 bits. It goes on
+// to the next one, for all programs, when one isn't understood
+extern int dialect;
+constexpr int DIALECTS = 3;
 // the least alpha that can come out of it, if it is at least `primary` for the vertices and `textures` for what is read from each unit
 float least_alpha(const Combiner &c, const backend::Uniforms &u, float primary, const float textures[3]);
 

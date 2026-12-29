@@ -335,6 +335,38 @@ des combats, apparaît avec les deux façons : elle existait déjà. Le journal 
 
 Outils : `FRAME_COST=<fichier> headless.exe ...` écrit deux fois par seconde chaque dessin d'une image, ses pixels et son programme, avec la place de la caméra ; `ONE_STEP=1` dessine les feuillages en une fois, pour comparer.
 
+### Optimisation et résolution (nuit du 29 au 30 décembre)
+
+**Point de départ, mesuré sur console** (journal du 29 décembre, 23 h 35, version `2c2f17f`), par image, en moyenne :
+
+| | Exploration | Loupe | Combat |
+|---|---|---|---|
+| Images par seconde | 29,5 (28,4 à 30) | 29,7 (29,4 à 30) | 28,6 (26 à 29,8) |
+| Puce graphique, en tout (33,3 ms disponibles) | 24,7 ms | 31,5 ms | 25,8 ms |
+| dont écran du haut / bas / petites images / copies / assemblage 960 x 544 | 18,2 / 1,2 / 0 / 0,8 / 4,4 | 23,6 / 1,0 / 2,9 / 0,9 / 3,0 | 15,6 / 5,4 / 0 / 0,8 / 4,0 |
+| Processeur : préparer les dessins, sur le fil de la puce | 8,4 ms | 7,8 ms | 13,2 ms |
+| Fil principal du jeu | 35 % d'un cœur | 29 % | 49 % |
+| Dessins par image | 52 | 34 | 91 |
+| Résolution de la scène | 480 x 400 (deux points par ligne), réduite à 400 x 240, agrandie à 960 x 544 | la même | la même |
+| Mémoire vidéo (comptée sur PC), sur 64 Mo | 31 Mo : images 7, textures 23, profondeur 1 | 37 Mo : images 10, textures 26 | - |
+| RAM libre | 41 Mo | 41 Mo | 40 Mo |
+
+Le retour a confirmé la correction d'hier soir : écran du haut à 14-23 ms dans la rue au lieu de 28-33, 13-19 ms en combat au lieu de 24-29. **C'est la puce qui limite, pas le processeur**, et surtout dans la loupe.
+
+#### Étape 1 : la puce
+
+- **L'éclairage du décor ne fait rien.** Dans tous les dessins relevés, la lumière diffuse est nulle et l'ambiante est à 100 % : le jeu a peint les ombres dans les couleurs des sommets. La puce calculait quand même une normale, sa longueur et
+  un produit par pixel, pour multiplier par 1. `lights_are_white` le voit dans les registres (`WHITE`), et le programme n'a plus rien à calculer. Les personnages, eux, gardent leurs reflets.
+- **Textures lues sans calcul.** Le programme retournait la coordonnée (`1 - v`) : la puce de la Vita ne peut alors pas préparer la lecture à l'avance. Les programmes de sommets la retournent maintenant eux-mêmes.
+- **Couleurs en 16 bits** (`half`) au lieu de 32. Si le compilateur de la console n'en veut pas, ou si le contrôle au lancement échoue, les programmes sont réécrits en 32 bits (`dialect`, noté dans `gpu_check.txt`).
+- **Brouillard** : la table est lue une fois, avec le filtre de la puce, au lieu d'être interpolée à la main. **Test de transparence** : une comparaison au lieu de cinq opérations ; supprimé pour ce qui est translucide et ne garde que l'invisible (`alpha > 0`), qui ne change déjà rien.
+- **Hors champ** (`out_of_sight`) : un modèle dont la boîte est tout entière d'un côté de l'image n'est pas envoyé. 1 500 écartés sur deux parcours, aucun n'avait un pixel visible. Pas de limite de distance ajoutée : le jeu en a déjà une, et une plus courte ferait des trous dans le décor.
+- **Réglages répétés** : programme, sommets et textures ne sont renvoyés à la puce que s'ils changent. Trier les dessins n'est pas possible sans risque (l'ordre compte pour ce qui est translucide) ; les signes de l'écran sont déjà regroupés, 3 à 8 dessins en tout.
+- Ni MSAA, ni effet ajouté par le portage : rien à retirer. Les textures ETC1 sont lues telles quelles par la puce, sans être décompressées.
+
+Sur PC, à l'endroit le plus chargé de la rue : 13 millions d'instructions par image, contre 23,5 hier soir et 50 avant ; dans la loupe, 13,3 contre 22,7. Ce compte ne voit ni le gain des 16 bits ni celui des lectures directes. **Même image** : 0,32 % d'écart avec le rendu logiciel dans la rue
+(0,41 avant), aucun par plaques, et 100 dessins sur 100 au contrôle.
+
 ### La puce dessine à côté du jeu
 
 Sur la 3DS, la puce graphique est un autre processeur : le jeu lui confie une liste et continue. Ici, le fil qui la confiait

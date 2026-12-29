@@ -74,14 +74,19 @@ pica::gpu::Check checked_gpu() {
     auto path = platform::data_dir() / "gpu_check.txt";
     std::ifstream in(path);
     std::string before;
-    int flat = 0, solid = 0, shapes = 0, stencil = 0;
-    if (std::getline(in, before) && before == version && in >> flat >> solid >> shapes >> stencil) {
-        LOG("gpu: checked before, with this version: %d %d %d %d", flat, solid, shapes, stencil);
+    int flat = 0, solid = 0, shapes = 0, stencil = 0, written = 0;
+    if (std::getline(in, before) && before == version && in >> flat >> solid >> shapes >> stencil >> written) {
+        LOG("gpu: checked before, with this version: %d %d %d %d, programs written as %d", flat, solid, shapes, stencil, written);
+        pica::gpu::write_as(written);
         return {flat != 0, solid != 0, shapes != 0, stencil != 0};
     }
     in.close();
     pica::gpu::Check good = pica::gpu::self_check(100);
-    std::snprintf(line, sizeof line, "%s\n%d %d %d %d\n", version, good.flat, good.solid, good.shapes, good.stencil);
+    if ((!good.flat || !good.solid) && pica::gpu::write_otherwise()) {
+        LOG("gpu: the programs aren't right in 16 bits; again in 32");
+        good = pica::gpu::self_check(100);
+    }
+    std::snprintf(line, sizeof line, "%s\n%d %d %d %d %d\n", version, good.flat, good.solid, good.shapes, good.stencil, pica::gpu::written_as());
     std::ofstream(path) << line;
     return good;
 }

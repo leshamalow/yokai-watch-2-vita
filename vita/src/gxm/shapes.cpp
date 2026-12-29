@@ -213,7 +213,7 @@ int summed(uint32_t op) { return op == 0x01 ? 3 : op == 0x02 ? 4 : 0; } // produ
 
 // only the steps that lead there, each for the components that are read later
 static void trace(Reach *reach, const std::vector<Reach::Step> &all) {
-    uint8_t wanted[32] = {};
+    uint8_t wanted[32] = {}, moving[32] = {}; // moving: comes from the vertices
     for (auto &o : reach->outputs) wanted[o[0]] |= uint8_t(1 << o[1]);
     for (size_t i = all.size(); i--;) {
         Reach::Step s = all[i];
@@ -231,6 +231,24 @@ static void trace(Reach *reach, const std::vector<Reach::Step> &all) {
         reach->steps.insert(reach->steps.begin(), s);
     }
     reach->known = reach->steps.size() <= 24; // it is done for each draw
+    reach->straight = reach->known;
+    for (const Reach::Step &s : reach->steps) {
+        if (!sources_of(s.op) || s.op == 0x0C || s.op == 0x0D) reach->straight = false;
+        bool moves[3][4] = {};
+        for (int k = 0; k < sources_of(s.op); k++)
+            for (int c = 0; c < 4; c++) {
+                const uint32_t r = s.from[k].reg;
+                moves[k][c] = r < 0x10 ? reach->attribute_of[r] >= 0 : r < 0x20 && (moving[r] >> component(s.from[k].selector, c) & 1);
+            }
+        uint8_t now = 0;
+        const int sum = summed(s.op);
+        for (int c = 0; c < 4; c++) {
+            if (sum ? c >= sum : !(s.mask >> c & 1)) continue;
+            if ((sum || s.op == 0x08 || s.op == 0x30) && moves[0][c] && moves[1][c]) reach->straight = false;
+            if (moves[0][c] || moves[1][c] || moves[2][c]) now |= sum ? s.mask : uint8_t(1 << c);
+        }
+        moving[s.to] = uint8_t((moving[s.to] & ~s.mask) | now);
+    }
 }
 
 Reached how_far(const Reach &reach, const Vec4 *uniforms, const Range attributes[12][4]) {
@@ -276,11 +294,11 @@ Reached how_far(const Reach &reach, const Vec4 *uniforms, const Range attributes
         }
     }
     const auto &o = reach.outputs;
-    return {registers[o[0][0]][o[0][1]], registers[o[1][0]][o[1][1]], registers[o[2][0]][o[2][1]]};
+    return {registers[o[0][0]][o[0][1]], registers[o[1][0]][o[1][1]], registers[o[2][0]][o[2][1]], registers[o[3][0]][o[3][1]]};
 }
 
-std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool hlsl, const char **why, Reach *reach) {
-    Translator t{program, key, {}};
+std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool hlsl, const char **why, Reach *reach, Reach *place) {
+    Translator t{program, key, {}, nullptr, false, 0, 0, 0, 0, {}};
     t.block(key.entry, 4096);
     if (!t.ended) t.fail("no end");
     if ((*why = t.problem)) return {};
@@ -346,11 +364,14 @@ std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool h
             is[semantic] = "o" + std::to_string(reg) + "." + "xyzw"[c];
             for (uint32_t i = 0; reach && i < 3; i++)
                 if (semantic == (i ? TEX0 + i - 1 : COLOR + 3)) reach->outputs[i][0] = uint8_t(reg), reach->outputs[i][1] = uint8_t(c), given |= 1u << i;
+            if (place && semantic < 4) place->outputs[semantic][0] = uint8_t(reg), place->outputs[semantic][1] = uint8_t(c), given |= 8u << semantic;
         }
     }
-    if (reach && given == 7) {
-        for (int i = 0; i < 16; i++) reach->attribute_of[i] = from[i].empty() ? int8_t(-1) : int8_t(std::stoi(from[i].substr(2)));
-        trace(reach, t.steps);
+    if (reach) reach->outputs[3][0] = reach->outputs[2][0], reach->outputs[3][1] = reach->outputs[2][1];
+    for (Reach *r : {(given & 7) == 7 ? reach : nullptr, given >> 3 == 15 ? place : nullptr}) {
+        if (!r) continue;
+        for (int i = 0; i < 16; i++) r->attribute_of[i] = from[i].empty() ? int8_t(-1) : int8_t(std::stoi(from[i].substr(2)));
+        trace(r, t.steps);
     }
     auto pack = [&](std::initializer_list<int> semantics) {
         std::string r = "float" + std::to_string(semantics.size()) + "(";
@@ -367,6 +388,7 @@ std::string shape_source(const ShapeKey &key, const ShaderSetup &program, bool h
         body += "    clip2 = oPosition.x - bounds.x * p.w;\n    clip3 = bounds.y * p.w - oPosition.x;\n    clip4 = oPosition.y - bounds.z * p.w;\n"
                 "    clip5 = bounds.w * p.w - oPosition.y;\n";
     if (hlsl) body += "    cuts0 = float4(clip0, clip1, clip2, clip3);\n    cuts1 = float4(clip4, clip5, 0.0f, 0.0f);\n";
+    for (int v : {TEX0 + 1, TEX1 + 1, TEX2 + 1}) is[v] = "1.0f - " + is[v]; // see fragment_source
     body += "    oColor = min(abs(" + pack({COLOR, COLOR + 1, COLOR + 2, COLOR + 3}) + "), 1.0f);\n    oTex0 = " + pack({TEX0, TEX0 + 1, TEX0_W}) +
             ";\n    oTex1 = " + pack({TEX1, TEX1 + 1}) + ";\n    oTex2 = " + pack({TEX2, TEX2 + 1}) + ";\n    oQuat = " + pack({QUAT, QUAT + 1, QUAT + 2, QUAT + 3}) +
             ";\n    oView = " + pack({VIEW, VIEW + 1, VIEW + 2}) + ";\n" + NORMAL_FROM_QUAT;
