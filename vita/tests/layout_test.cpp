@@ -276,7 +276,9 @@ int main() {
     check(h.shown() == BOTTOM && buttons(h, BTN_A) == BTN_A, "an order that takes the whole bottom screen opens it");
     buttons(h, 0), sight.orders = true, sight.task = false, see(0.2);
     check(h.shown() == TOP, "and once it is given, the fight again");
-    sight.orders = false, sight.aiming = true, see(0.2);
+    sight.orders = false, sight.task = sight.begun = true, see(0.4);
+    check(h.shown() == TOP, "an order that has only just begun may be aiming");
+    sight.task = sight.begun = false, sight.aiming = true, see(0.2);
     check(h.shown() == TOP && h.overlay() == hud::AIMING && stick(h) && buttons(h, BTN_A) == BTN_A, "aiming at an enemy: where it is, with stick and button");
     buttons(h, 0);
     t = touch(h, {true, 480, 200});

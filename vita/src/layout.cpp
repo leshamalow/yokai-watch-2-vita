@@ -81,7 +81,7 @@ void Director::see(const hud::Sight &sight, double now) {
     sight_ = sight, seen_once_ = true;
     auto next = sight.orders ? ORDERS : sight.aiming ? AIMING : TASK;
     if (next == battle_ || next != battle_next_) orders_since_ = now, battle_next_ = next;
-    else if (now - orders_since_ > (next != TASK ? 0.1 : sight.task ? 0.3 : 2.5)) { // not for what comes between two of them, nor for a won battle's last moments
+    else if (now - orders_since_ > (next != TASK ? 0.1 : sight.begun ? 0.6 : sight.task ? 0.3 : 2.5)) { // not for what comes between two of them, nor for a won battle's last moments
         battle_ = next;
         // an order that needs the bottom screen whole: it opens, even if the player preferred to watch the last time
         if (battle_ == TASK && chosen_[BATTLE] == TOP + 1) chosen_[BATTLE] = 0;

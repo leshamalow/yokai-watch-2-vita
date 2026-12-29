@@ -27,6 +27,7 @@ struct Sight { // what the latest pictures of the two screens have shown
     // a battle. The wheel's places: the three in front from left to right, then those behind them, below
     bool orders = false;     // the wheel and the four orders around it, with nothing over them
     bool task = false;       // something else that is known to need the bottom screen whole
+    bool begun = false;      // that is, a way back is there but nothing else yet: it may turn out to be the next
     bool aiming = false;     // at an enemy, on the top screen, with two buttons below and no wheel
     bool ready = false;      // before it starts: FIGHT! in the place of the first
     int chosen = -1;         // which of the orders the game's cursor is on: Soultimate, Target, Purify, Item

@@ -170,10 +170,10 @@ static void tracks() {
         check(s.orders && !s.ready && s.chosen == 1 && !s.map, "a battle's orders are seen, whatever is shown");
         check(std::fabs(s.turn[0] * 57.3f + 60) < 1 && std::fabs(s.turn[4] * 57.3f - 180) < 1, "and how the faces are turned");
         picture(1, menu);
-        check(!tracker.sight().orders && tracker.sight().task, "a menu over them is seen");
+        check(!tracker.sight().orders && tracker.sight().task && !tracker.sight().begun, "a menu over them is seen");
         std::vector<Flat> choice = wheel;
         choice.push_back({1, UI, 36, 0, 193, 74, 239}), picture(1, choice);
-        check(!tracker.sight().orders && !tracker.sight().aiming && tracker.sight().task, "an order that asks whom it is for takes the bottom screen");
+        check(!tracker.sight().orders && !tracker.sight().aiming && tracker.sight().task && tracker.sight().begun, "an order that asks whom it is for takes the bottom screen");
         picture(1, {{1, 2, 552, 51, 11, 268, 229}, {1, UI, 42, 0, 0, 320, 240}, {1, UI, 36, 0, 193, 74, 239}, {1, UI, 30, 83, 193, 237, 239}});
         check(!tracker.sight().orders && tracker.sight().aiming, "aiming doesn't");
         picture(1, map), s = tracker.sight();

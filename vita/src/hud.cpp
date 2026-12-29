@@ -137,7 +137,7 @@ bool Tracker::done(int screen) {
     building_.layer = layer;
     building_.orders = corners_ == 4 && faces_ == 6 && !covered_ && !back_;
     building_.aiming = !corners_ && back_ && pin_;
-    building_.task = covered_ || (back_ && !building_.aiming);
+    building_.task = covered_ || (back_ && !building_.aiming), building_.begun = building_.task && !covered_;
     if (building_.title[0] >= building_.title[1]) building_.title[0] = 60, building_.title[1] = 260;
     {
         std::lock_guard lk(lock_);
