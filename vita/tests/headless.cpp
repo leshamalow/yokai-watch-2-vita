@@ -77,7 +77,7 @@ std::vector<std::pair<double, double>> goals;
 bool search = false, halt = false;
 std::atomic<bool> stencil_seen{false}; 
 int reach = 24, give_up = 40; // seconds on the way to a goal
-std::vector<double> draws_after;
+std::vector<double> draws_after, draws_in_battle;
 std::atomic<double> found{0}; // when search ended, or 0
 std::vector<Press> presses, after, in_battle;
 bool booting = false; // START, then A, until the player can walk, however slow this is
@@ -92,7 +92,9 @@ struct Tap { // of a finger on the Vita's screen, through the arrangement of the
 std::vector<Tap> taps, taps_after, taps_in_battle;
 bool list_scenes = false;
 layout::Director director;
-hud::Tracker tracker;
+struct Told : hud::Tracker { // TELL=<signs>: every flat draw while those are shown ("results"), and what becomes of it, for a few pictures
+    pica::gpu::Plan draw(const pica::gpu::Flat &f) override;
+} tracker;
 std::mutex director_lock;
 std::atomic<uint32_t> picture[2]; // a hash of each screen's latest picture
 std::atomic<int> lit[2];          // how many of its pixels in 100 aren't black
@@ -155,7 +157,7 @@ void compose_now() {
         std::lock_guard lk(director_lock);
         v = director.view();
     }
-    if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, &a, v.strength);
+    if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, v.player, &a, v.strength);
     else a.piece_count = 1, a.spot_count = 0, a.pieces[0] = {}, a.pieces[0].source = compose::BOTTOM, a.pieces[0].from = {0, 0, 320, 240}, a.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
     std::vector<uint32_t> rows, below(320 * 240);
     int draws = compose_pc(a, sources, &rows);
@@ -204,6 +206,15 @@ void shown(int screen, backend::Image *image) {
     if (gpu_mode == pica::gpu::Mode::Verify) return; // frontend::present comes next
     perf_vita::frames[screen]++;
     note_picture(screen, reinterpret_cast<uint8_t *>(p.data()), backend::width(image), backend::height(image));
+}
+
+pica::gpu::Plan Told::draw(const pica::gpu::Flat &f) {
+    pica::gpu::Plan p = Tracker::draw(f);
+    static const char *const tell = std::getenv("TELL");
+    static int left = 400;
+    if (tell && left > 0 && !std::strcmp(tell, hud::OVERLAY_NAMES[director.overlay()]))
+        left--, LOG("told: screen %d, %u vertices, %.0f,%.0f-%.0f,%.0f%s%s; %.0f %.0f, high %.2f", f.screen, f.vertices, f.x0, f.y0, f.x1, f.y1, p.skip ? ", skipped" : "", p.layer ? ", as a layer" : "", p.dx, p.dy, p.high);
+    return p;
 }
 
 // <second>:quads, also after + and battle+: what both screens' flat draws are made of, for two frames, in
@@ -406,7 +417,8 @@ void watch_lens(uint32_t width, bool stencil, const float (*c)[4]) {
 }
 
 // Moves the lens over what is hidden, if anything is, and keeps it there
-std::atomic<float> stick[2];
+std::atomic<float> stick[2], pen[2];
+std::atomic<bool> pen_down{false};
 bool sweeping = false;
 void sweep() {
     double since = seconds(), said = 0, pressed = 0, moved = seconds();
@@ -414,11 +426,16 @@ void sweep() {
     int message = 0;
     while (sweeping && (hidden_seen ? director.scene() != layout::FIELD : seconds() < since + 6)) {
         Sleep(30);
-        if (!hidden_seen) continue;
         // a message on the bottom screen: nothing goes on until it is closed. PRESS=<ms>: how long A is held for that
         bool open = false;
         for (uint64_t t : pica::scene_info().bottom_textures) open |= uint32_t(t ^ t >> 32) == 0x63740802;
         message = open ? message + 1 : 0;
+        if (!hidden_seen) { // it may come before anything is seen
+            if (message > 20 && seconds() > pressed + 1.5) LOG("lens: %.1f s, A for the first message", pressed = since = seconds()), roam_buttons = 1, Sleep(200), roam_buttons = 0;
+            continue;
+        }
+        // LENS_QUADS: as :quads, every other second while the lens looks for it
+        if (static double noted = 0; std::getenv("LENS_QUADS") && seconds() > noted + 2) noted = seconds(), quads_wanted++;
         if (lens_at[0] != last[0] || lens_at[1] != last[1]) last[0] = lens_at[0], last[1] = lens_at[1], moved = seconds();
         int below = pica::scene_info().bottom_draws;
         if (below >= 40) { // caught, and it fights
@@ -434,11 +451,17 @@ void sweep() {
         }
         // its middle is somewhat above its feet, by how much depends on what it is
         float up = hidden_at[0] + 0.05f * float(int(seconds() / 3) % 6) - lens_at[0], right = hidden_at[1] - lens_at[1], far_ = std::hypot(up, right);
-        float push = far_ < 0.02f ? 0 : std::clamp(far_ * 500, 50.0f, 150.0f);
-        stick[0] = push * right / std::max(far_, 0.001f), stick[1] = push * up / std::max(far_, 0.001f);
+        if (static const bool by_stick = std::getenv("SWEEP_STICK"); by_stick) {
+            float push = far_ < 0.02f ? 0 : std::clamp(far_ * 500, 50.0f, 150.0f);
+            stick[0] = push * right / std::max(far_, 0.001f), stick[1] = push * up / std::max(far_, 0.001f);
+        } else { // a finger that takes the lens along: a part of the way each time
+            float x = pen[0] + right * 480 * 0.3f, y = pen[1] - up * 272 * 0.3f;
+            if (!pen_down || x < 30 || x > 930 || y < 20 || y > 480) pen_down = false, Sleep(60), pen[0] = 480, pen[1] = 272, pen_down = true;
+            else pen[0] = x, pen[1] = y;
+        }
         if (seconds() > said + 2) said = seconds(), LOG("lens: %.1f s, at %.2f %.2f, what is hidden at %.2f %.2f", said, lens_at[0].load(), lens_at[1].load(), hidden_at[0].load(), hidden_at[1].load());
     }
-    stick[0] = stick[1] = 0;
+    stick[0] = stick[1] = 0, pen_down = false;
 }
 
 // Walks by the camera's position: to each goal in turn, around the walls it runs into, then wherever it
@@ -615,6 +638,7 @@ Input input() {
         if (p.walk > 0 && s >= p.at && s < p.at + p.walk) in.circle_x = int16_t(150 * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(150 * std::sin(p.angle / 57.2958));
         else if (p.walk == 0 && s >= p.at && s < p.at + 0.3) in.buttons |= p.buttons;
     layout::Finger finger;
+    if (pen_down) finger = {true, pen[0], pen[1]};
     for (auto &t : taps)
         if (s >= t.at && s < t.at + t.length) finger = {true, t.x, t.y};
     for (auto &t : taps_after)
@@ -627,6 +651,15 @@ Input input() {
     static layout::View before;
     director.see(tracker.sight(), s);
     bool other = director.follow(pica::scene_info(), s);
+    { // what is seen of a battle, each time it changes
+        hud::Sight t = tracker.sight();
+        uint32_t seen = t.orders | t.ready << 1 | t.choosing << 2 | t.charging << 3 | t.aiming << 4 | t.poking << 5 | t.task << 6 | t.message << 7 | t.banner << 8 | t.fast << 9 | t.zero << 10;
+        static uint32_t last = 0;
+        if (seen != last && director.scene() == layout::BATTLE)
+            LOG("seen: %.2f s,%s%s%s%s%s%s%s%s%s%s", s, t.orders ? " orders" : "", t.ready ? " ready" : "", t.choosing ? " choosing" : "", t.charging ? " charging" : "", t.aiming ? " aiming" : "", t.poking ? " poking" : "",
+                t.task ? " task" : "", t.message ? " message" : "", t.banner ? " banner" : "", t.fast ? " fast" : "");
+        last = seen;
+    }
     if (layout::View v = director.view(); other || v.screen != before.screen || v.overlay != before.overlay) {
         LOG("layout: %.1f s, %s scene, %s screen, signs: %s", s, layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay]);
         before = v;
@@ -698,6 +731,10 @@ int main(int argc, char **argv) {
         if (std::sscanf(argv[i], "giveup=%d", &give_up) == 1 || std::sscanf(argv[i], "reach=%d", &reach) == 1) continue;
         if (double at; std::strstr(argv[i], ":draws") && std::sscanf(argv[i], "+%lf:", &at) == 1) {
             draws_after.push_back(at);
+            continue;
+        }
+        if (double at; std::strstr(argv[i], ":draws") && std::sscanf(argv[i], "battle+%lf:", &at) == 1) {
+            draws_in_battle.push_back(at);
             continue;
         }
         if (std::sscanf(argv[i], "roam=%d", &roam_from) == 1 || std::sscanf(argv[i], "seed=%u", &seed) == 1) continue;
@@ -836,6 +873,7 @@ int main(int argc, char **argv) {
             LOG("comparing the two renderers from here on");
         }
         if (found > 0 && !draws_after.empty() && now >= found + draws_after.front()) draws_at.insert(draws_at.begin(), int(now)), draws_after.erase(draws_after.begin());
+        if (battle > 0 && !draws_in_battle.empty() && now >= battle + draws_in_battle.front()) draws_at.insert(draws_at.begin(), int(now)), draws_in_battle.erase(draws_in_battle.begin());
         if (!draws_at.empty() && now >= draws_at.front()) {
             auto dir = data / ("draws" + std::to_string(draws_at.front()));
             std::filesystem::create_directories(dir);

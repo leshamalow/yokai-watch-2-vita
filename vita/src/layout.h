@@ -38,6 +38,7 @@ struct View { // the one screen shown, where, and what goes over it
     Rect place;
     hud::Overlay overlay = hud::NONE;
     float strength = 1; // of that, while it comes back
+    hud::Player player = {};
 };
 
 Scene classify(const pica::SceneInfo &s);
@@ -95,7 +96,7 @@ private:
     uint8_t chosen_[SCENES] = {}; // by the player: a screen and 1, or 0
     bool hud_ = true, seen_once_ = false;
     hud::Sight sight_;
-    enum { TASK, ORDERS, AIMING } battle_ = TASK, battle_next_ = TASK; // what a battle's bottom screen has, for long enough: something else
+    enum { TASK, ORDERS, AIMING, TOUCHING } battle_ = TASK, battle_next_ = TASK; // what a battle's bottom screen has, for long enough: something else
     bool results_ = false; // than its orders or an aim takes it whole. What it brought
     double orders_since_ = 0, results_since_ = 0, talked_ = -1; // when there was a box of text last
     bool talking_ = false;
@@ -111,7 +112,13 @@ private:
     uint32_t held_ = 0, stale_ = 0; // stale: held since before the game could have them
     enum { FREE, GAME, LENS_FINGER, IGNORED } finger_ = FREE; // whom the finger that is down belongs to
     LensHand hand_;
-    double zero_ = -1; // when the Zero Button was pressed last
+    void pick(int by); // another of the orders at the side
+    hud::Player player_;
+    int zoom_ = 1;          // which of the map's sizes
+    double eased_ = 0;      // when the two above were moved on last
+    double tapped_ = -1;    // when an order was given by a button, which the game has as a place to touch
+    int tapped_order_ = 0;
+    bool tilted_ = false;   // the stick has picked one already
 
 public:
     Director();

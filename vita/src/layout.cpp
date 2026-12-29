@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <sstream>
 
 namespace layout {
@@ -72,16 +73,18 @@ bool Director::follow(const pica::SceneInfo &scene, double now) {
     if (seen_ < 4 || now - since_ < wait) return false;
     if (finger_ == GAME) return false; // not under the player's finger
     scene_ = s;
-    if (s == BATTLE) battle_ = ORDERS, battle_next_ = battle_, /* they come, or see() finds out that they don't */ orders_since_ = now;
+    if (s == BATTLE) player_.pick = hud::SOULTIMATE, battle_ = ORDERS, battle_next_ = battle_, /* they come, or see() finds out that they don't */ orders_since_ = now;
     // SELECT holds for the scene it was pressed in: for a battle, until it is over, whatever comes in between
     for (int i = 0; i < SCENES; i++)
         if (i != BATTLE || s == FIELD) chosen_[i] = 0;
     return true;
 }
 
+constexpr float ZOOMS[3] = {0.78f, 1.3f, 2.1f}; // all of the bottom screen's map; around the player; near them
+
 void Director::see(const hud::Sight &sight, double now) {
     sight_ = sight, seen_once_ = true;
-    auto next = sight.orders ? ORDERS : sight.aiming || (sight.poking && below_ <= 8) ? AIMING : TASK;
+    auto next = sight.orders ? ORDERS : sight.aiming || (sight.poking && below_ <= 8) ? AIMING : sight.choosing || sight.charging ? TOUCHING : TASK;
     if (next == battle_ || next != battle_next_) orders_since_ = now, battle_next_ = next;
     else if (now - orders_since_ > (next != TASK ? 0.1 : sight.begun ? (sight.bare ? 1.0 : 0.6) : sight.task ? 0.3 : 2.5)) { // not for what comes between two of them, nor for a won battle's last moments
         battle_ = next;
@@ -94,6 +97,12 @@ void Director::see(const hud::Sight &sight, double now) {
     talking_ = now - talked_ < 0.4; // from one line to the next the box may be gone for a moment
     if (overlay() == hud::NONE || (overlay() == hud::EXPLORING && (!sight.map || sight.shaded))) without_ = now;
     strength_ = float(std::clamp((now - without_) / 0.15, 0.0, 1.0));
+    // the map's size and the signs that make way go there in a fifth of a second
+    float share = 1 - std::exp(-float(std::clamp(now - eased_, 0.0, 0.1)) / 0.06f);
+    eased_ = now;
+    player_.zoom += (ZOOMS[zoom_] - player_.zoom) * share, player_.drop += ((sight.banner ? 62.0f : 0.0f) - player_.drop) * share;
+    player_.gauge += ((sight.gauge ? 1.0f : 0.0f) - player_.gauge) * share;
+    if (sight.gauge) player_.gauge_box = sight.gauge_box;
 }
 
 Screen Director::home() const {
@@ -103,16 +112,22 @@ Screen Director::home() const {
 
 hud::Overlay Director::overlay() const {
     if (!hud_ || !seen_once_ || shown() != TOP || talking_) return hud::NONE;
-    return scene_ == FIELD ? hud::EXPLORING : scene_ == BATTLE && battle_ != TASK ? (battle_ == AIMING ? hud::AIMING : hud::FIGHTING) : scene_ == RESULT && results_ ? hud::RESULTS : hud::NONE;
+    if (scene_ == BATTLE) return battle_ == ORDERS ? hud::FIGHTING : battle_ == AIMING ? hud::AIMING : battle_ == TOUCHING ? hud::TOUCHING : hud::NONE;
+    return scene_ == FIELD ? hud::EXPLORING : scene_ == LENS ? hud::LENS_OPEN : scene_ == RESULT && results_ ? hud::RESULTS : hud::NONE;
 }
 
 View Director::view() const {
     View v = view_of(shown());
-    v.overlay = overlay(), v.strength = strength_;
+    v.overlay = overlay(), v.strength = strength_, v.player = player_;
     return v;
 }
 
-bool Director::all_act() const { return shown() == ACTS_ON[scene_] || overlay() == hud::FIGHTING || overlay() == hud::AIMING; }
+bool Director::all_act() const { return shown() == ACTS_ON[scene_] || (scene_ == BATTLE && overlay() != hud::NONE); }
+
+void Director::pick(int by) {
+    int count = sight_.zero ? hud::ORDERS : int(hud::ZERO);
+    player_.pick = (std::min(player_.pick, count - 1) + by + count) % count;
+}
 
 void Director::flip() {
     chosen_[scene_] = uint8_t(!shown() + 1);
@@ -169,12 +184,13 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
         if (shown() == BOTTOM) {
             if (whole.holds(f.x, f.y)) finger_ = GAME, spot_ = {{whole.x, whole.y, whole.w, whole.h}, {0, 0, 320, 240}};
         } else if (overlay() != hud::NONE) {
-            hud::arrange(overlay(), sight_, &places_);
+            hud::arrange(overlay(), sight_, player_, &places_);
             for (int i = 0; i < places_.spot_count && finger_ != GAME; i++) {
                 const compose::Box &p = places_.spots[i].place;
                 if (Rect{p.x, p.y, p.w, p.h}.holds(f.x, f.y)) finger_ = GAME, spot_ = places_.spots[i];
             }
-            if (finger_ == GAME && spot_.other) flip();
+            if (finger_ == GAME && spot_.zoom) zoom_ = (zoom_ + 1) % int(std::size(ZOOMS)), finger_ = IGNORED;
+            if (finger_ == GAME && spot_.order >= 0) player_.pick = spot_.order;
         }
         if (finger_ == IGNORED && lens) finger_ = LENS_FINGER;
     }
@@ -188,18 +204,38 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
         in->touch_x = uint16_t(std::clamp(x, t.x, t.x + t.w - 1)), in->touch_y = uint16_t(std::clamp(y, t.y, t.y + t.h - 1));
     }
 
-    // The watch's Zero Button, which the game only has as a place to touch: SQUARE, which does nothing in a battle, touches it.
-    // It isn't the wheel's business, so L and R go on meanwhile; a finger that is down comes first
-    bool zero = scene_ == BATTLE && battle_ == ORDERS && sight_.zero;
-    if (zero && (pressed & BTN_Y)) zero_ = now;
-    if (zero && zero_ >= 0 && now - zero_ < 0.12 && !in->touching && !by_finger) {
-        in->touching = true;
-        in->touch_x = uint16_t(hud::ZERO.x + hud::ZERO.w / 2), in->touch_y = uint16_t(hud::ZERO.y + hud::ZERO.h / 2);
-    } else zero_ = -1;
-
     uint32_t allowed = all_act() ? ~uint32_t(BTN_SELECT) : 0;
+    // The orders at the side: up and down pick one, CIRCLE gives it, and SQUARE is the Zero Button from anywhere. The game has them in the
+    // corners and the middle of its own screen, so an order is given by touching it there. L and R turn the wheel meanwhile; a
+    // finger that is down comes first
+    bool orders = scene_ == BATTLE && battle_ == ORDERS && sight_.orders;
+    if (orders && overlay() == hud::FIGHTING) {
+        float up = in->circle_y;
+        bool tilts = std::fabs(up) > (tilted_ ? 50 : 100) && std::fabs(up) > std::fabs(float(in->circle_x));
+        if (pressed & BTN_UP || (tilts && !tilted_ && up > 0)) pick(-1);
+        if (pressed & BTN_DOWN || (tilts && !tilted_ && up < 0)) pick(1);
+        tilted_ = tilts;
+        bool fight = sight_.ready && player_.pick == hud::SOULTIMATE; // FIGHT! is there: that is the button's own
+        if (!fight && (pressed & BTN_A)) tapped_ = now, tapped_order_ = player_.pick;
+        allowed &= ~uint32_t(BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT | (fight ? 0u : uint32_t(BTN_A)));
+        in->circle_x = in->circle_y = 0;
+    }
+    if (orders && sight_.zero) {
+        if (pressed & BTN_Y) tapped_ = now, tapped_order_ = hud::ZERO;
+        allowed &= ~uint32_t(BTN_Y);
+    }
+    if (orders && tapped_ >= 0 && now - tapped_ < 0.12 && !in->touching && !by_finger) {
+        const compose::Box at = hud::touched(tapped_order_);
+        in->touching = true, in->touch_x = uint16_t(at.x + at.w / 2), in->touch_y = uint16_t(at.y + at.h / 2);
+    } else tapped_ = -1;
+    // exploring: left is another size of the map, right the lens, as SQUARE is. The game has nothing on them
+    if (overlay() == hud::EXPLORING) {
+        if (pressed & BTN_LEFT) zoom_ = (zoom_ + 1) % int(std::size(ZOOMS));
+        if (held & BTN_RIGHT) held |= BTN_Y;
+        allowed &= ~uint32_t(BTN_LEFT | BTN_RIGHT);
+    }
+
     if (!allowed && scene_ == BATTLE) allowed = BTN_L | BTN_R | BTN_X; // turning the Yo-kai Wheel and speeding up are seen above as well
-    if (zero) allowed &= ~uint32_t(BTN_Y);
     stale_ = (stale_ | ~allowed) & held;
     in->buttons = (held & ~stale_) | by_finger;
     if (!all_act()) in->circle_x = in->circle_y = 0;

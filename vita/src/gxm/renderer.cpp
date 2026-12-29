@@ -1006,8 +1006,9 @@ static void open_scene() {
 // ---- what observer.h promises ----
 
 static bool observed() { // is this draw one to tell of?
-    return observer && mode == Mode::On && cur.surface && (cur.surface->height == 320 || cur.surface->height == 400) && cur.test.compare == 1 && !cur.test.write && !cur.combiner.fog() &&
-           (regs[LIGHTING_OFF] & 1) && observer->wants(cur.surface->height == 320);
+    if (!observer || mode != Mode::On || !cur.surface || (cur.surface->height != 320 && cur.surface->height != 400) || cur.test.write || cur.combiner.fog() || !(regs[LIGHTING_OFF] & 1)) return false;
+    bool bottom = cur.surface->height == 320;
+    return observer->wants(bottom) && (cur.test.compare == 1 || observer->wants_deep(bottom));
 }
 static Plan plan_for(float x0, float y0, float x1, float y1, uint32_t count, float turn = 0) {
     static uint32_t address = 0, bytes = 0, texture = 0, looked = 0;
@@ -1027,6 +1028,8 @@ static Plan plan_for(float x0, float y0, float x1, float y1, uint32_t count, flo
     }
     return p;
 }
+// What a plan makes of the line that is `up` in clip space, from the lower edge to the upper one: up * high + this
+static float raised(const Plan &p) { return (1 - p.high) * (1 - p.foot / 120) - p.dy / 120; }
 // the target is on its side: its x runs from the screen's lower edge up, its y from the left one
 static void clear_area(const float *a) {
     static backend::Program *plain = nullptr;
@@ -1058,7 +1061,7 @@ void end_draw() {
             x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
         }
         plan = plan_for(x0, y0, x1, y1, uint32_t(vertices.size()));
-        for (auto &v : vertices) v.position[1] += plan.dx / wide * v.position[3], v.position[0] -= plan.dy / 120 * v.position[3];
+        for (auto &v : vertices) v.position[1] += plan.dx / wide * v.position[3], v.position[0] = v.position[0] * plan.high + raised(plan) * v.position[3];
     }
     if (!plan.skip) {
         open_scene();
@@ -1154,7 +1157,7 @@ static bool draw_shape_as_planned(const ShapeDraw &d);
 // Yo-kai Watch 2's flat draws: places as three floats, a matrix (constants 8 to 10), then one to clip space (0 and 1)
 static bool box_of(const ShapeDraw &d, float *box) {
     const auto &a = d.attributes[0];
-    if (!a.data || a.type != 3 || a.count < 2 || d.count > observer->most_vertices(cur.surface->height == 320)) return false;
+    if (!a.data || a.type != 3 || a.count < 2 || !observer->wants_draw(cur.surface->height == 320, d.count)) return false;
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     for (uint32_t i = 0; i < d.count; i++) {
         uint32_t v = !d.indices ? d.first + i : d.wide ? load16(d.indices + 2 * i) : d.indices[i];
@@ -1178,10 +1181,10 @@ bool draw_shape(const ShapeDraw &d) {
     auto *program = cur.program;
     Plan plan = plan_for(box[0], box[1], box[2], box[3], d.count, std::atan2(vs.f[9].v[0], vs.f[8].v[0]));
     if (!plan.skip) {
-        float ax = cur.bx, ay = cur.by;
-        cur.bx -= plan.dy / 120, cur.by += plan.dx / (float(cur.surface->height) / 2);
+        float times = cur.ax, up = cur.bx, across = cur.by;
+        cur.ax *= plan.high, cur.bx = up * plan.high + raised(plan), cur.by += plan.dx / (float(cur.surface->height) / 2);
         bool drawn = draw_shape_as_planned(d);
-        cur.bx = ax, cur.by = ay;
+        cur.ax = times, cur.bx = up, cur.by = across;
         if (!drawn) return cur.output = output, cur.program = program, false; // the processor's vertices then: end_draw() asks again
     }
     if (plan.clear) clear_area(plan.area);

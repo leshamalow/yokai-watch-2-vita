@@ -191,7 +191,7 @@ void display_loop_gpu() {
             sources[s] = pictures[s][turn[s]];
         }
         if (!sources[v.screen]) continue;
-        if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, &arrangement, v.strength);
+        if (v.screen == layout::TOP) hud::arrange(v.overlay, sight, v.player, &arrangement, v.strength);
         else {
             arrangement.piece_count = 1, arrangement.pieces[0] = {};
             arrangement.pieces[0].source = compose::BOTTOM, arrangement.pieces[0].from = {0, 0, 320, 240}, arrangement.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};

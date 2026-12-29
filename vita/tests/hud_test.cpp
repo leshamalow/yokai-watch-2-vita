@@ -9,13 +9,24 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
+#include <new>
 #include <string>
 
 namespace pica { // what the texture code of the runtime asks for, and nothing here uses
 uint32_t regs[0x300];
 uint8_t *phys(uint32_t, uint32_t) { return nullptr; }
 } // namespace pica
+
+static int taken = 0; // how often memory has been asked for
+void *operator new(size_t size) {
+    taken++;
+    if (void *p = std::malloc(size ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { std::free(p); }
+void operator delete(void *p, size_t) noexcept { std::free(p); }
 
 static int failures = 0;
 static void check(bool good, const char *what) {
@@ -135,14 +146,14 @@ static Screen brought() {
 // the game's pictures as the renderer tells of them, with the places and sizes it really has
 using pica::gpu::Flat;
 static hud::Tracker tracker;
-static int lifted = 0, skipped = 0;
+static int lifted = 0, skipped = 0, thinner = 0;
 static void picture(int screen, const std::vector<Flat> &flats) {
     for (const Flat &f : flats) {
-        if (!tracker.wants(screen) || f.vertices > tracker.most_vertices(screen)) continue;
+        if (!tracker.wants(screen) || !tracker.wants_draw(screen, f.vertices)) continue;
         Flat told = f;
         if (!tracker.wants_texture(screen, f.vertices)) told.texture = 0;
         pica::gpu::Plan p = tracker.draw(told);
-        lifted += p.dy < 0, skipped += p.skip;
+        lifted += p.dy < 0, skipped += p.skip, thinner += p.high < 1;
     }
     tracker.done(screen);
 }
@@ -165,7 +176,7 @@ static void tracks() {
     won = {{0, 0, 6, 0, 0, 400, 240}, {0, 3, 270, 16, 24, 384, 114}, {0, 3, 270, 16, 140.1f, 384, 232}};
     for (auto &c : WON) won.push_back({0, FACE, 6, c[0], c[1], c[0] + 64, c[1] + 64});
     // whatever the console shows, the same is seen: else what is shown and what is seen would chase each other
-    for (hud::Overlay o : {hud::NONE, hud::EXPLORING, hud::FIGHTING, hud::RESULTS, hud::AIMING, hud::FIGHTING, hud::NONE}) {
+    for (hud::Overlay o : {hud::NONE, hud::EXPLORING, hud::FIGHTING, hud::RESULTS, hud::AIMING, hud::TOUCHING, hud::LENS_OPEN, hud::FIGHTING, hud::NONE}) {
         tracker.show(o), picture(0, {}), picture(1, wheel);
         picture(0, bars), picture(1, wheel);
         hud::Sight s = tracker.sight();
@@ -177,7 +188,20 @@ static void tracks() {
         check(!tracker.sight().orders && tracker.sight().task && !tracker.sight().begun, "a menu over them is seen");
         std::vector<Flat> choice = wheel;
         choice.push_back({1, UI, 36, 0, 193, 74, 239}), picture(1, choice);
-        check(!tracker.sight().orders && !tracker.sight().aiming && tracker.sight().task && tracker.sight().begun, "an order that asks whom it is for takes the bottom screen");
+        check(!tracker.sight().orders && !tracker.sight().aiming && tracker.sight().choosing, "an order that asks whom it is for");
+        picture(1, {{1, 3, 186, 0, 0, 320, 240}, {1, 3, 192, 48, 8, 272, 232}, {1, 3, 6, 144, 14, 176, 46}, {1, UI, 36, 0, 193, 74, 239}, {1, 3, 6, 233, 8, 312, 35}});
+        check(tracker.sight().charging && !tracker.sight().choosing && !tracker.sight().poking, "and then a game in the round of the watch");
+        std::vector<Flat> things = menu;
+        things.push_back({1, UI, 72, 7, 0, 313, 45}), picture(1, things);
+        check(tracker.sight().task && !tracker.sight().choosing && !tracker.sight().charging, "but the things to use take the bottom screen");
+        picture(1, {{1, 4, 6, 2, 208, 78, 240}});
+        check(tracker.sight().lens_back && !tracker.sight().map, "the lens has a way back");
+        picture(0, {{0, FACE, 42, 123, 62, 193, 132}, {0, FACE, 132, 112, 51, 204, 143}}), picture(1, {{1, 4, 6, 2, 208, 78, 240}});
+        check(tracker.sight().gauge && tracker.sight().gauge_box.x == 112, "and a gauge around it, at times");
+        picture(0, {{0, FACE, 36, -16, 162, 416, 240}, {0, 6, 60, 28, 209, 100, 224}}), picture(1, wheel);
+        check(tracker.sight().message && !tracker.sight().banner && !tracker.sight().bars, "a battle's message is seen");
+        picture(0, {{0, FACE, 72, -16, -8, 416, 30}, {0, FACE, 6, 350, 26, 385, 46}}), picture(1, wheel);
+        check(!tracker.sight().message && tracker.sight().banner && tracker.sight().fast, "and a line above, and that it goes faster");
         picture(1, {{1, 2, 552, 51, 11, 268, 229}, {1, UI, 42, 0, 0, 320, 240}, {1, UI, 36, 0, 193, 74, 239}, {1, UI, 30, 83, 193, 237, 239}});
         check(!tracker.sight().orders && tracker.sight().aiming && !tracker.sight().poking, "aiming doesn't");
         std::vector<Flat> poke;
@@ -204,6 +228,12 @@ static void tracks() {
     }
     lifted = 0, tracker.show(hud::FIGHTING), picture(0, {}), picture(0, bars), picture(1, wheel);
     check(lifted == 3 && tracker.sight().bars == 7, "the three gauges go up");
+    lifted = 0, picture(0, {{0, FACE, 36, -16, 162, 416, 240}, {0, 6, 60, 28, 209, 100, 224}});
+    check(!lifted, "a message's text doesn't"), picture(1, wheel);
+    thinner = 0, picture(0, {{0, 8, 24, 0, 211, 400, 243}, {0, 6, 108, 92, 221, 243, 236}, {0, 6, 108, 92, 100, 243, 120}});
+    check(thinner == 2, "what the player is to do is on a thinner band, with its text"), picture(1, wheel);
+    skipped = 0, picture(0, {{0, 9, 18, 14, 163, 386, 238}}), picture(0, {{0, 8, 24, 0, 211, 400, 243}, {0, 6, 108, 92, 221, 243, 236}});
+    check(skipped == 2, "and not over what someone says"), picture(0, bars), picture(1, wheel);
     for (const Flat &f : bars) tracker.wants(0), tracker.draw(f); // the two screens' pictures, one within the other
     picture(1, wheel), tracker.done(0);
     check(tracker.sight().bars == 7, "in whatever order the screens are drawn");
@@ -221,28 +251,38 @@ int main(int argc, char **argv) {
     hud::Sight sight;
     sight.map = sight.names = sight.area = true, sight.icons = 15, sight.title[0] = 56, sight.title[1] = 263;
     static hud::Arrangement a;
+    hud::Player player;
     std::vector<uint32_t> rows;
     auto at = [&](float x, float y) { return rows[size_t(y) * compose::WIDTH + size_t(x)] & 0xFFFFFF; };
 
-    hud::arrange(hud::EXPLORING, sight, &a);
+    hud::arrange(hud::EXPLORING, sight, player, &a);
     int draws = compose_pc(a, pictures, &rows);
     write_png(folder + "/hud_exploring.png", rows.data(), compose::WIDTH, compose::HEIGHT);
     std::printf("exploring: %d pieces in %d draws, %d places for a finger\n", a.piece_count, draws, a.spot_count);
     check(draws > 0 && draws <= 4, "few draws");
+    hud::Player near_, far_;
+    near_.zoom = 2.1f, far_.zoom = 0.78f;
+    for (hud::Player *p : {&near_, &far_}) {
+        hud::arrange(hud::EXPLORING, sight, *p, &a), compose_pc(a, pictures, &rows);
+        write_png(folder + (p == &near_ ? "/hud_near.png" : "/hud_far.png"), rows.data(), compose::WIDTH, compose::HEIGHT);
+        const compose::Piece &m = a.pieces[2];
+        check(m.from.x >= 0 && m.from.y >= 30 && m.from.x + m.from.w <= 312 && m.from.y + m.from.h <= 199, "the map at every size is the map alone");
+    }
+    hud::arrange(hud::EXPLORING, sight, player, &a), compose_pc(a, pictures, &rows);
     check(at(2, 100) == (street().p[size_t(100 / 2.267f) * 400] & 0xFFFFFF) && at(957, 300) != 0, "the game fills the whole screen");
     check(at(480, 272) == at(480, 270), "nothing over the middle");
-    sight.shaded = true, hud::arrange(hud::EXPLORING, sight, &a), sight.shaded = false;
+    sight.shaded = true, hud::arrange(hud::EXPLORING, sight, player, &a), sight.shaded = false;
     check(a.piece_count == 1 && !a.spot_count, "nothing over the game while its map is in the shade");
-    hud::arrange(hud::EXPLORING, sight, &a, 0.5f);
+    hud::arrange(hud::EXPLORING, sight, player, &a, 0.5f);
     check(a.pieces[0].alpha == 1 && a.piece_count > 1 && a.pieces[1].alpha < 0.5f, "halfway back, the signs are faint and the game isn't");
-    hud::arrange(hud::NONE, sight, &a);
+    hud::arrange(hud::NONE, sight, player, &a);
     check(a.piece_count == 1 && !a.spot_count, "nothing over the game when nothing is wanted");
     std::vector<uint32_t> bare;
     compose_pc(a, pictures, &bare);
-    hud::arrange(hud::EXPLORING, sight, &a), compose_pc(a, pictures, &rows);
+    hud::arrange(hud::EXPLORING, sight, player, &a), compose_pc(a, pictures, &rows);
     int covered = 0;
     for (int y = 100; y < 440; y++)
-        for (int x = 330; x < 630; x++) covered += rows[size_t(y) * compose::WIDTH + x] != bare[size_t(y) * compose::WIDTH + x];
+        for (int x = 260; x < 850; x++) covered += rows[size_t(y) * compose::WIDTH + x] != bare[size_t(y) * compose::WIDTH + x];
     check(!covered, "the middle is the game's alone");
     auto apart = [&] {
       for (int i = 0; i < a.spot_count; i++) {
@@ -250,47 +290,100 @@ int main(int argc, char **argv) {
         check(p.x >= 0 && p.y >= 0 && p.x + p.w <= compose::WIDTH && p.y + p.h <= compose::HEIGHT, "places for a finger are on the screen");
         for (int k = 0; k < i; k++) {
             const compose::Box &q = a.spots[k].place;
-            check(p.x >= q.x + q.w || q.x >= p.x + p.w || p.y >= q.y + q.h || q.y >= p.y + p.h, "and apart from each other");
+            bool apart = p.x >= q.x + q.w || q.x >= p.x + p.w || p.y >= q.y + q.h || q.y >= p.y + p.h;
+            check(apart, "and apart from each other");
+            if (!apart) std::printf("   %g,%g %gx%g and %g,%g %gx%g\n", p.x, p.y, p.w, p.h, q.x, q.y, q.w, q.h);
         }
       }
     };
     apart();
 
     // the whole area's map above
-    sight.area_open = true, hud::arrange(hud::EXPLORING, sight, &a), sight.area_open = false, apart();
+    sight.area_open = true, hud::arrange(hud::EXPLORING, sight, player, &a), sight.area_open = false, apart();
     compose_pc(a, pictures, &rows), write_png(folder + "/hud_area.png", rows.data(), compose::WIDTH, compose::HEIGHT);
     // the start of the game: one icon only
     sight.icons = 1u << hud::PAD, sight.title[0] = 76, sight.title[1] = 245, sight.arrow[0] = 187, sight.arrow[1] = 148;
     pictures[compose::BOTTOM] = map(1).image();
-    hud::arrange(hud::EXPLORING, sight, &a), compose_pc(a, pictures, &rows);
+    hud::arrange(hud::EXPLORING, sight, player, &a), compose_pc(a, pictures, &rows);
     write_png(folder + "/hud_start.png", rows.data(), compose::WIDTH, compose::HEIGHT);
     check(rows[208u * compose::WIDTH + 736] == bare[208u * compose::WIDTH + 736], "an icon the game doesn't have isn't there");
+    // through the lens
+    hud::Sight glass;
+    glass.lens_back = true, hud::arrange(hud::LENS_OPEN, glass, player, &a), apart();
+    int bare_pieces = a.piece_count;
+    player.gauge = 1, player.gauge_box = {112, 51, 92, 92}, hud::arrange(hud::LENS_OPEN, glass, player, &a), player.gauge = 0;
+    check(a.piece_count == bare_pieces + 1 && a.pieces[1].source == compose::TOP && a.pieces[1].to.x > 800 && a.pieces[1].to.y < 20, "the gauge, where the radar is otherwise");
+    hud::arrange(hud::LENS_OPEN, glass, player, &a);
+    check(a.spot_count == 1 && a.pieces[1].to.x < 60 && a.pieces[1].to.y > 440, "the way back from the lens, in the lower corner");
     // a battle
     hud::Sight battle;
     battle.orders = battle.zero = battle.unity[0] = true, battle.bars = 7, battle.chosen = 1;
     for (int i = 0; i < 3; i++) battle.turn[i] = float(i - 1) * 1.0471976f, battle.turn[3 + i] = float(i == 0 ? 4 : i == 1 ? 3 : 2) * 1.0471976f;
-    pictures[compose::TOP] = fight(38).image(), pictures[compose::BOTTOM] = wheel().image();
-    hud::arrange(hud::FIGHTING, battle, &a);
+    pictures[compose::TOP] = fight(22).image(), pictures[compose::BOTTOM] = wheel().image();
+    hud::arrange(hud::FIGHTING, battle, player, &a);
     draws = compose_pc(a, pictures, &rows);
     write_png(folder + "/hud_fighting.png", rows.data(), compose::WIDTH, compose::HEIGHT);
     std::printf("fighting: %d pieces in %d draws, %d places for a finger\n", a.piece_count, draws, a.spot_count);
     check(draws <= 4, "few draws in a battle too"), apart();
     auto zeros = [&] {
         int n = 0;
-        for (int i = 0; i < a.spot_count; i++) n += a.spots[i].touches.x == hud::ZERO.x && a.spots[i].touches.y == hud::ZERO.y;
+        for (int i = 0; i < a.spot_count; i++) n += a.spots[i].order == hud::ZERO && a.spots[i].touches.x == 150 && a.spots[i].touches.y == 110;
         return n;
     };
     check(zeros() == 1, "the Zero Button has its place");
-    battle.zero = false, hud::arrange(hud::FIGHTING, battle, &a), battle.zero = true;
+    battle.zero = false, hud::arrange(hud::FIGHTING, battle, player, &a), battle.zero = true;
     check(!zeros(), "and none before the watch has it");
+    // over the whole fight, but for the sides and what the game itself has along the lower edge
+    hud::arrange(hud::NONE, battle, player, &a), compose_pc(a, pictures, &bare), hud::arrange(hud::FIGHTING, battle, player, &a), compose_pc(a, pictures, &rows), covered = 0;
+    for (int y = 60; y < 400; y++)
+        for (int x = 180; x < 940; x++) covered += rows[size_t(y) * compose::WIDTH + x] != bare[size_t(y) * compose::WIDTH + x];
+    check(!covered, "a battle's middle and right side are the game's alone");
+    for (int i = 0; i < hud::ORDERS; i++) { // the one picked is told from the others
+        player.pick = i, hud::arrange(hud::FIGHTING, battle, player, &a), apart();
+        int rings = 0;
+        for (int k = 0; k < a.piece_count; k++) rings += a.pieces[k].ring == 3.5f;
+        check(rings == 1, "one of the orders is picked");
+    }
+    player.pick = hud::TARGET, battle.fast = battle.banner = true, player.drop = 62;
+    hud::arrange(hud::FIGHTING, battle, player, &a), apart(), compose_pc(a, pictures, &rows);
+    write_png(folder + "/hud_fast.png", rows.data(), compose::WIDTH, compose::HEIGHT);
+    for (int i = 1; i < a.piece_count; i++) check(a.pieces[i].to.y >= 68 || a.pieces[i].to.x < 160 || a.pieces[i].alpha == 0, "nothing over a line of text above");
+    player = {}, battle.fast = battle.banner = false;
+    battle.ready = battle.message = true, battle.bars = 0, hud::arrange(hud::FIGHTING, battle, player, &a), apart(), compose_pc(a, pictures, &rows);
+    write_png(folder + "/hud_ready.png", rows.data(), compose::WIDTH, compose::HEIGHT);
+    for (int i = 1; i < a.piece_count; i++) check(a.pieces[i].to.y + a.pieces[i].to.h < 367, "nor over a message");
+    battle.ready = battle.message = false, battle.bars = 7;
+    for (int game = 0; game < 2; game++) {
+        battle.choosing = !game, battle.charging = game, hud::arrange(hud::TOUCHING, battle, player, &a), compose_pc(a, pictures, &rows);
+        write_png(folder + (game ? "/hud_charging.png" : "/hud_choosing.png"), rows.data(), compose::WIDTH, compose::HEIGHT);
+        const hud::Spot &round_ = a.spots[a.spot_count - 1];
+        check(round_.place.w == round_.place.h && round_.touches.w == round_.touches.h && std::fabs(round_.touches.x + round_.touches.w / 2 - 160) < 0.01f, "the round of the watch, in proportion");
+        check(round_.place.x + round_.place.w < 340, "and at the side");
+    }
+    battle.choosing = battle.charging = false;
     battle.orders = false;
-    hud::arrange(hud::FIGHTING, battle, &a);
+    hud::arrange(hud::FIGHTING, battle, player, &a);
     check(a.piece_count == 1 && !a.spot_count, "nothing when the orders aren't there");
+    // each picture's work, from what is seen to the vertices, asks for no memory
+    {
+        static backend::Vertex to[compose::VERTICES];
+        static compose::Batch batches[compose::PIECES];
+        hud::Sight all = battle;
+        all.map = all.choosing = all.charging = all.aiming = all.lens_back = all.names = all.area = all.orders = true, all.icons = 15;
+        const Flat flat = {1, 0x336EF0F7, 192, 0, 1, 95, 121};
+        int before = taken;
+        for (int o = 0; o < hud::OVERLAYS; o++) {
+            tracker.show(hud::Overlay(o));
+            for (int k = 0; k < 2; k++) tracker.wants(k), tracker.draw(flat), tracker.done(k);
+            hud::arrange(hud::Overlay(o), all, player, &a), compose::build(a.pieces, a.piece_count, pictures, to, batches);
+        }
+        check(taken == before, "no memory is asked for while pictures follow each other");
+    }
     // what it brought
     hud::Sight after;
     after.results = after.ok = true;
     pictures[compose::TOP] = won(false).image(), pictures[compose::CARDS] = won(true).image(), pictures[compose::BOTTOM] = brought().image();
-    hud::arrange(hud::RESULTS, after, &a);
+    hud::arrange(hud::RESULTS, after, player, &a);
     draws = compose_pc(a, pictures, &rows);
     write_png(folder + "/hud_results.png", rows.data(), compose::WIDTH, compose::HEIGHT);
     std::printf("results: %d pieces in %d draws\n", a.piece_count, draws);

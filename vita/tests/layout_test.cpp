@@ -214,17 +214,25 @@ int main() {
     };
     see(0.1), explore(h, 1);
     check(h.shown() == TOP && h.overlay() == hud::EXPLORING && h.view().overlay == hud::EXPLORING, "exploring: map and icons over the street");
-    check(buttons(h, ALL) == ALL && stick(h), "with every button and the stick");
+    check(buttons(h, ALL) == (ALL & ~(BTN_LEFT | BTN_RIGHT)) && stick(h), "with every button the game has a use for, and the stick");
+    buttons(h, 0), buttons(h, BTN_LEFT), buttons(h, 0), buttons(h, BTN_LEFT), buttons(h, 0), see(0.5); // left was one of them
+    check(buttons(h, BTN_RIGHT) == BTN_Y, "right is the lens, as SQUARE is"), buttons(h, 0);
+    float size = h.view().player.zoom, sizes[3];
+    for (float &z : sizes) check(!buttons(h, BTN_LEFT), "left isn't the game's"), buttons(h, 0), see(0.5), z = h.view().player.zoom;
+    check(std::fabs(sizes[0] - 2.1f) < 0.02f && std::fabs(sizes[1] - 0.78f) < 0.02f && std::fabs(sizes[2] - size) < 0.02f, "but the map's three sizes, in turn");
+    buttons(h, BTN_LEFT), buttons(h, 0), see(0.02);
+    check(h.view().player.zoom > size && h.view().player.zoom < 1.9f, "one after the other, not at once");
+    buttons(h, BTN_LEFT), buttons(h, 0), buttons(h, BTN_LEFT), buttons(h, 0), see(0.5);
     buttons(h, 0);
     static hud::Arrangement a;
     sight.names = sight.area = true, see(0.1);
-    hud::arrange(hud::EXPLORING, sight, &a);
+    hud::arrange(hud::EXPLORING, sight, h.view().player, &a);
     int opens = 0, touches = 0;
     for (int i = 0; i < a.spot_count; i++) {
         const hud::Spot &p = a.spots[i];
         Finger f = {true, p.place.x + p.place.w / 2, p.place.y + p.place.h / 2};
         t = touch(h, f);
-        if (p.other) opens++, check(!t.down && h.shown() == BOTTOM, "a finger on the map opens the whole one"), touch(h, {}), select(h);
+        if (p.zoom) opens++, check(!t.down && h.shown() == TOP, "a finger on the map isn't the game's"), touch(h, {}), see(0.5), check(h.view().player.zoom > 2, "it has the map larger");
         else {
             touches++;
             check(t.down && std::abs(t.x - (p.touches.x + p.touches.w / 2)) <= 1 && std::abs(t.y - (p.touches.y + p.touches.h / 2)) <= 1, "each icon is touched where the game has it");
@@ -234,6 +242,7 @@ int main() {
         }
     }
     check(opens == 1 && touches == 8, "the map, its two switches, L, R and four icons");
+    buttons(h, BTN_LEFT), buttons(h, 0), buttons(h, BTN_LEFT), buttons(h, 0), see(0.5);
     sight.area_open = true, map = true, play(h, 2, 0, 15, 2, 0.6), map = false, see(0.1);
     check(h.scene() == FIELD && h.shown() == TOP, "the whole area's map comes up on the top screen, without a glimpse of the bottom one");
     t = touch(h, {true, 480, 140});
@@ -264,9 +273,9 @@ int main() {
     sight = {}, see(2.8);
     check(h.shown() == BOTTOM, "but if they don't come, the bottom screen");
     sight = {}, sight.orders = true, sight.bars = 7, see(0.3);
-    check(h.shown() == TOP && h.overlay() == hud::FIGHTING && buttons(h, ALL) == ALL && stick(h), "with them: the fight, orders over it, every button");
+    check(h.shown() == TOP && h.overlay() == hud::FIGHTING && buttons(h, ALL) == (BTN_B | BTN_X | BTN_Y | BTN_L | BTN_R | BTN_START) && !stick(h), "with them: the fight, orders at its side. What picks and gives them isn't the game's");
     buttons(h, 0);
-    hud::arrange(hud::FIGHTING, sight, &a);
+    hud::arrange(hud::FIGHTING, sight, h.view().player, &a);
     uint32_t keys = 0;
     touches = 0;
     for (int i = 0; i < a.spot_count; i++) {
@@ -278,6 +287,33 @@ int main() {
         h.act(&in, {});
     }
     check(keys == (BTN_L | BTN_R | BTN_X | BTN_START) && touches == 10, "six faces, four orders, and four buttons");
+    // up and down pick an order, CIRCLE gives it: a touch where the game has it
+    auto give = [&](uint32_t held, int stick_up = 0) {
+        Input in;
+        in.buttons = held, in.circle_y = int16_t(stick_up);
+        h.act(&in, {}, now += 0.02);
+        return in;
+    };
+    constexpr float AT[4][2] = {{38, 14}, {284, 16}, {40, 219}, {278, 219}};
+    give(0), give(BTN_A), give(0);
+    for (int first = h.view().player.pick, i = 0; i < 5; i++) {
+        int pick = h.view().player.pick;
+        check(pick == (first + i) % 4, "down goes through the four orders and round");
+        now += 1, give(0);
+        Input in = give(BTN_A);
+        check(in.touching && !in.buttons && std::abs(in.touch_x - AT[pick][0]) <= 1 && std::abs(in.touch_y - AT[pick][1]) <= 1, "CIRCLE touches the one picked");
+        now += 1, check(!give(BTN_A).touching, "once"), give(0);
+        i % 2 ? give(BTN_DOWN) : give(0, -140), check(h.view().player.pick == (pick + 1) % 4, "by the cross or the stick"), give(0);
+    }
+    for (int i = 0, pick = h.view().player.pick; i < 10; i++) give(0, 140), check(h.view().player.pick == (pick + 3) % 4, "the stick held picks only one");
+    give(0), give(BTN_UP), give(0);
+
+    sight.ready = true, see(0.1);
+    while (h.view().player.pick != hud::SOULTIMATE) give(BTN_DOWN), give(0);
+    check(give(BTN_A).buttons == BTN_A && !give(BTN_A).touching, "FIGHT! is CIRCLE itself"), give(0);
+    give(BTN_DOWN), give(0), check(give(BTN_A).touching, "but not when another is picked"), give(0), now += 1, give(0), give(BTN_UP), give(0);
+    sight.ready = false, see(0.1);
+
     // SQUARE is the watch's Zero Button, touched where the game has it
     auto square = [&](uint32_t held, double seconds) {
         Input in;
@@ -296,6 +332,28 @@ int main() {
     check(!square(0, 0.01).touching && !square(BTN_Y, 0.02).touching, "nothing is touched once an order has the bottom screen"), square(0, 0.02);
     sight.orders = true, sight.task = false, see(0.2);
 
+    // whom an order is for, and the games for the finger: at the side over the fight, all buttons the game's again
+    sight.orders = false, sight.choosing = true, sight.task = sight.begun = true, see(0.2);
+    check(h.shown() == TOP && h.overlay() == hud::TOUCHING && buttons(h, ALL) == ALL && stick(h), "whom it is for: the wheel at the side of the fight"), buttons(h, 0);
+    hud::arrange(hud::TOUCHING, sight, h.view().player, &a);
+    const hud::Spot wheel = a.spots[a.spot_count - 1];
+    float cx = wheel.place.x + wheel.place.w / 2, cy = wheel.place.y + wheel.place.h / 2, times = wheel.place.w / wheel.touches.w;
+    t = touch(h, {true, cx, cy - 86 * times});
+    check(t.down && std::abs(t.x - 160) <= 1 && std::abs(t.y - 34) <= 1, "a finger on a face touches it"), touch(h, {});
+    sight.choosing = false, sight.charging = true, see(0.2);
+    hud::arrange(hud::TOUCHING, sight, h.view().player, &a);
+    const hud::Spot game = a.spots[a.spot_count - 1];
+    times = game.place.w / game.touches.w;
+    bool follows = true;
+    for (int i = 0; i <= 72; i++) { // round and round, as one of the games asks
+        float angle = float(i) * 0.2618f, dx = 90 * std::sin(angle), dy = -90 * std::cos(angle);
+        t = touch(h, {true, cx + dx * times, cy + dy * times});
+        follows &= t.down && std::fabs(float(t.x) - 160 - dx) <= 1.5f && std::fabs(float(t.y) - 120 - dy) <= 1.5f;
+    }
+    check(follows, "a finger that goes round does so on the game's screen"), touch(h, {});
+    sight.charging = sight.begun = sight.task = false, sight.orders = true, see(0.2);
+    check(h.overlay() == hud::FIGHTING, "then the orders again");
+
     sight.orders = false, see(0.8);
     check(h.shown() == TOP, "what comes between two of them changes nothing");
     sight.task = true, see(0.4);
@@ -312,10 +370,10 @@ int main() {
     check(t.down && t.x == 160 && t.y == 120, "a finger anywhere doesn't make it jump");
     t = touch(h, {true, 760, 200});
     check(t.down && std::abs(t.x - 176) <= 1 && t.y == 120, "and takes it along"), touch(h, {});
-    hud::arrange(hud::AIMING, sight, &a);
+    hud::arrange(hud::AIMING, sight, h.view().player, &a);
     check(a.spot_count == 2 && touch(h, {true, a.spots[0].place.x + 40, a.spots[0].place.y + 20}).x < 74, "but for its two buttons"), touch(h, {});
     sight.aiming = false, sight.poking = true, play(h, 60, 37, 8, 3, 0.2), see(1);
-    check(h.shown() == TOP && h.overlay() == hud::AIMING && stick(h), "aiming a poke is the same"), hud::arrange(hud::AIMING, sight, &a);
+    check(h.shown() == TOP && h.overlay() == hud::AIMING && stick(h), "aiming a poke is the same"), hud::arrange(hud::AIMING, sight, h.view().player, &a);
     check(a.spot_count == 1, "with one button");
     play(h, 60, 37, 9, 3, 0.2), see(3);
     check(h.shown() == BOTTOM, "but what has more to it needs the bottom screen"), sight.poking = false;
@@ -332,6 +390,11 @@ int main() {
     for (map = false, watch = true; l.scene() != LENS && now < 1e6;) play(l, 40, 38, 2, 1, 0.1);
     watch = false;
     check(l.shown() == TOP && l.overlay() == hud::NONE, "the lens is on the top screen, alone");
+    {
+        hud::Sight back;
+        back.lens_back = true, l.see(back, now += 0.1);
+        check(l.overlay() == hud::LENS_OPEN && touch(l, {true, 50, 515}).y > 208, "with the way back in the lower corner"), touch(l, {});
+    }
     double at = 100;
     auto lens = [&](int x, int y, Finger f) {
         Input in;
@@ -365,7 +428,7 @@ int main() {
     for (int i = 0; i < 40; i++) still &= lens(0, 0, {true, 460 + (i % 2 ? 0.8f : -0.8f), 220}).touch_x == in.touch_x;
     check(still, "a finger that rests leaves it still");
     check(!lens(0, 0, {}).touching, "lifted");
-    in = lens(0, 0, {true, 100, 500});
+    in = lens(0, 0, {true, 300, 500});
     check(in.touch_x == 160 && in.touch_y == 120, "and down elsewhere: from where the lens is");
     lens(0, 0, {}), select(l);
     check(l.shown() == BOTTOM && !stick(l) && touch(l, {true, 480, 272}).x == 160, "SELECT: the bottom screen, touched as it is");

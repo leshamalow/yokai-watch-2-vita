@@ -64,11 +64,18 @@ Canvas point(Mark m, float x, float y) { // from the middle of its cell
     case CROSS: disc(), c.paint(std::min(to_line(x, y, -5, -5, 5, 5), to_line(x, y, 5, -5, -5, 5)) - 1.3f, {0.55f, 0.72f, 1.0f, 1}); break;
     case SQUARE: disc(), c.paint(std::fabs(to_box(x, y, 0, 0, 5.4f, 5.4f, 0.5f)) - 1.2f, {0.96f, 0.6f, 0.86f, 1}); break;
     case PAD_UP:
-    case PAD_DOWN: {
+    case PAD_DOWN:
+    case PAD_LEFT: {
         disc();
         c.paint(std::min(to_box(x, y, 0, 0, 2.8f, 8.6f, 1), to_box(x, y, 0, 0, 8.6f, 2.8f, 1)), DIM);
-        float s = m == PAD_UP ? -1.0f : 1.0f;
-        c.paint(to_box(x, y, 0, s * 5.7f, 2.8f, 2.9f, 1), {1.0f, 0.86f, 0.25f, 1});
+        float s = m == PAD_DOWN ? 5.7f : -5.7f;
+        c.paint(m == PAD_LEFT ? to_box(x, y, s, 0, 2.9f, 2.8f, 1) : to_box(x, y, 0, s, 2.8f, 2.9f, 1), {1.0f, 0.86f, 0.25f, 1});
+        break;
+    }
+    case ZOOM: { // a magnifying glass with a plus
+        float glass = std::hypot(x + 2.5f, y + 2.5f), d = std::min(std::fabs(glass - 8.2f) - 1.6f, to_line(x, y, 4, 4, 11, 11) - 2.2f);
+        c.paint(std::min(d, glass - 8.2f) - 1.8f, DARK), c.paint(d, PALE);
+        c.paint(std::min(to_line(x, y, -6, -2.5f, 1, -2.5f), to_line(x, y, -2.5f, -6, -2.5f, 1)) - 1.0f, PALE);
         break;
     }
     case KEY_L:
