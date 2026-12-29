@@ -14,8 +14,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <vector>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 namespace audio {
 namespace {
@@ -345,11 +349,14 @@ struct Voice {
         frame.fill({});
         // a looping PCM16 buffer may be refilled while it plays (streamed music)
         if (cur_looping && cur_format == PCM16 && cur_addr && sample_number < cur_length && !samples.empty()) {
-            uint32_t channels = cur_stereo ? 2 : 1;
+            uint32_t channels = cur_stereo ? 2 : 1, left = cur_length - sample_number;
             int16_t a = 0, b = 0;
-            auto fresh = decode(PCM16, cur_stereo, (cur_addr & ~3u) + sample_number * channels * 2,
-                                cur_length - sample_number, coeffs, a, b);
-            if (!fresh.empty()) samples = std::move(fresh), pos = 0;
+            // as many as this frame can use: the rest is read again when its turn comes
+            uint32_t enough = uint32_t(std::min(double(rate) * SAMPLES_PER_FRAME + 8, 1e6));
+            bool there = !empty() && samples.size() - pos == left; // the same samples as in the buffer, from here to its end
+            auto fresh = decode(PCM16, cur_stereo, (cur_addr & ~3u) + sample_number * channels * 2, there ? std::min(left, enough) : left, coeffs, a, b);
+            if (!fresh.empty() && there) std::copy(fresh.begin(), fresh.end(), samples.begin() + ptrdiff_t(pos));
+            else if (!fresh.empty()) samples = std::move(fresh), pos = 0;
         }
         if (empty()) {
             if (dequeue()) return;
@@ -369,6 +376,21 @@ struct Voice {
         filters.process(frame);
     }
 
+    void mix_steady(std::array<Quad, SAMPLES_PER_FRAME> &dest, const float k[4]) const {
+#ifdef __ARM_NEON
+        float32x4_t by = vld1q_f32(k);
+        for (int i = 0; i < SAMPLES_PER_FRAME; i++) {
+            int32_t both;
+            std::memcpy(&both, frame[i].data(), 4);
+            float32x4_t x = vcvtq_f32_s32(vmovl_s16(vreinterpret_s16_s32(vdup_n_s32(both)))); // left, right, left, right
+            vst1q_s32(dest[i].data(), vaddq_s32(vld1q_s32(dest[i].data()), vcvtq_s32_f32(vmulq_f32(x, by))));
+        }
+#else
+        for (int i = 0; i < SAMPLES_PER_FRAME; i++)
+            for (int ch = 0; ch < 4; ch++) dest[i][size_t(ch)] += int32_t(k[ch] * frame[i][size_t(ch & 1)]);
+#endif
+    }
+
     void mix_into(std::array<Quad, SAMPLES_PER_FRAME> &dest, int m) {
         if (!enabled) {
             ramp_start[m] = gain[m];
@@ -376,16 +398,22 @@ struct Voice {
             return;
         }
         const auto &g = gain[m], &s = ramp_start[m];
+        auto silent = [](const std::array<float, 4> &v) { return v[0] == 0 && v[1] == 0 && v[2] == 0 && v[3] == 0; };
+        if (silent(g) && (!ramp_active[m] || silent(s))) { // as the two aux mixes often are
+            if (ramp_active[m]) ramp_start[m] = g, ramp_active[m] = false;
+            return;
+        }
+        if (!ramp_active[m]) return mix_steady(dest, g.data());
         for (int i = 0; i < SAMPLES_PER_FRAME; i++) {
             float t = float(i) / float(SAMPLES_PER_FRAME - 1);
             float k[4];
-            for (int ch = 0; ch < 4; ch++) k[ch] = ramp_active[m] ? s[ch] + (g[ch] - s[ch]) * t : g[ch];
+            for (int ch = 0; ch < 4; ch++) k[ch] = s[ch] + (g[ch] - s[ch]) * t;
             dest[i][0] += int32_t(k[0] * frame[i][0]);
             dest[i][1] += int32_t(k[1] * frame[i][1]);
             dest[i][2] += int32_t(k[2] * frame[i][0]);
             dest[i][3] += int32_t(k[3] * frame[i][1]);
         }
-        if (ramp_active[m]) ramp_start[m] = g, ramp_active[m] = false;
+        ramp_start[m] = g, ramp_active[m] = false;
     }
 
     void status(const Region &w, uint32_t off) {
@@ -474,6 +502,7 @@ void tick() {
     int16_t out[SAMPLES_PER_FRAME * 2] = {};
     for (int m = 0; m < 3; m++) {
         float g = mixer.volume[m];
+        if (g == 0) continue;
         for (int s = 0; s < SAMPLES_PER_FRAME; s++) {
             const Quad &q = mixer.buffers[m][s];
             int16_t l, r;
