@@ -72,7 +72,7 @@ int roam_from = 0;
 std::atomic<int> heading{-1}; // of roam(), in eighths of a turn
 std::atomic<uint32_t> roam_buttons{0};
 std::vector<std::pair<double, double>> goals;
-bool search = false;
+bool search = false, halt = false;
 std::atomic<bool> stencil_seen{false}; 
 int reach = 24, give_up = 40; // seconds on the way to a goal
 std::vector<double> draws_after;
@@ -126,6 +126,14 @@ void note_picture(int screen, const uint8_t *rgba, int width, int height) {
             blocks++, empty += high[0] - low[0] < 8 && high[1] - low[1] < 8 && high[2] - low[2] < 8;
         }
     plain = blocks ? empty * 100 / blocks : 0, most_plain = std::max(most_plain.load(), plain.load());
+    static const bool every = std::getenv("EVERY_PICTURE"); // one line a picture: how plain it is, its middle's color, what draws it
+    if (every && std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count() > 38) {
+        const uint8_t *m = rgba + 4 * (height / 2 * width + width / 4);
+        pica::SceneInfo s = pica::scene_info();
+        hud::Sight t = tracker.sight();
+        LOG("picture %.2f: %d%% plain, %02x%02x%02x; top %d draws, %d 3D; bottom %d; map %d icons %x; %s", seconds(), plain.load(), m[0], m[1], m[2], s.top_draws, s.top_3d_draws, s.bottom_draws, t.map, t.icons,
+            layout::SCENE_NAMES[director.scene()]);
+    }
 }
 
 // <second>:compose, also after + and battle+: puts the console's picture together from the game's, measures it, and with
@@ -370,6 +378,10 @@ void slow_down(int factor) {
 std::atomic<bool> hidden_seen{false};
 std::atomic<float> lens_at[2], hidden_at[2]; // up and to the right, -1 to 1
 void watch_lens(uint32_t width, bool stencil, const float (*c)[4]) {
+    // GPU_SLOW=<ms>: every picture takes the thread that draws that much longer, from the street on
+    static const int behind = std::getenv("GPU_SLOW") ? std::atoi(std::getenv("GPU_SLOW")) : 0;
+    static uint64_t late = 0;
+    if (uint64_t now = pica::scene_info().frames; behind && explored && now != late) late = now, Sleep(DWORD(behind));
     if (c[3][2] != -1) return; // flat
     if (width == 72) {
         lens_at[0] = c[0][2] * 0.3f, lens_at[1] = c[1][2] * 0.3f; // it magnifies 3.33 times
@@ -458,7 +470,10 @@ void roam(unsigned seed) {
         else if (there || seconds() - wandering > (wander ? 8 : give_up)) {
             LOG("roam: %.1f s, %s %.0f %.0f, at %.0f %.0f", seconds(), there ? "reached" : "gave up", goal[0], goal[1], x, z);
             if (next < goals.size()) goal[0] = goals[next].first, goal[1] = goals[next].second, next++;
-            else if (search && !found) { // A here and all around, until the game shows something else
+            else if (halt) { // the player stands there, and + options begin
+                heading = -1, found = seconds();
+                return;
+            } else if (search && !found) { // A here and all around, until the game shows something else
                 double since = seconds();
                 for (int i = 0; seconds() < since + 20 && !found; i++) {
                     heading = int(random() % 8), Sleep(i % 3 ? 250 : 500), heading = -1, Sleep(250);
@@ -694,6 +709,10 @@ int main(int argc, char **argv) {
         }
         if (!std::strcmp(argv[i], "sweep")) {
             sweeping = true;
+            continue;
+        }
+        if (!std::strcmp(argv[i], "halt")) {
+            halt = true;
             continue;
         }
         if (!std::strcmp(argv[i], "search")) {

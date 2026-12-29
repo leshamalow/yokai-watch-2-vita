@@ -12,7 +12,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Décors | Complets autour de la maison, confirmé sur console |
 | Vitesse dans la rue | **16 à 30 vraies images par seconde, le plus souvent au-dessus de 23** (console, 29 décembre au matin), contre 10 à 17 la veille |
 | Sauvegarde | Celle du jeu fini est en place et se charge, confirmé sur console |
-| Un seul écran | Image du haut sur toute la Vita, avec les signes utiles de l'écran du bas autour (exploration, combat, résultats) ; **SELECT** montre l'écran du bas entier. Vérifié sur PC, **pas encore essayé sur console** |
+| Un seul écran | Image du haut sur toute la Vita, avec les signes utiles de l'écran du bas autour (exploration, combat, résultats) ; **SELECT** montre l'écran du bas entier. **Exploration confirmée sur console**, 30 images par seconde ; combat et résultats vérifiés sur PC seulement |
 | Loupe Yo-kai | **Confirmé sur console** (29 décembre, 11 h 30) : stencil conforme, 25 sur 25, Yo-kai attrapé. Le plus souvent 18 à 30 images par seconde, un creux à 8 |
 | Combats | **Confirmé sur console** : combat lancé par la loupe, gagné, retour dans la rue. 18 à 29 images par seconde |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
@@ -315,6 +315,13 @@ l'exécutait lui-même et attendait la fin. Un fil à part s'en charge maintenan
 autre cœur. Désactivé d'origine sur PC.
 
 - Les commandes sortent de la file du jeu pendant son appel système, jamais pendant qu'il la modifie.
+- **Jamais plus d'une image de retard** : l'appel qui commence une image ne revient qu'une fois les précédentes dessinées. Le jeu écrit ses
+  listes et ses sommets dans deux tampons, à tour de rôle, et juge du retard de la puce à ce qui reste dans la file ; ici elle est toujours
+  vide. Quand la puce prenait du retard (en ouvrant ou en fermant la loupe), il réécrivait donc des listes pas encore lues : environ 0,7 s
+  d'image grise avec des morceaux de l'écran du bas, vus sur la console le 29 décembre. Le défaut date du fil à part.
+  Reproduit sur PC avec `CLOCKWORK_GPU_ASIDE=1` et `GPU_SLOW=45` (`headless.cpp`), qui ralentit le fil de dessin : 41 images grises,
+  14 relectures de surfaces en 5 s et jusqu'à 25 commandes en attente avant ; aucune image grise, aucune relecture, aucune des près de 6 000 listes
+  réécrite après. **Sans ces deux réglages, le PC ne montre pas ce genre de défaut.**
 - Le jeu lit et modifie la file des interruptions par lectures et écritures exclusives, que seuls ses propres fils respectent. Une
   interruption qui arrive pendant qu'il calcule attend donc son prochain appel système (`kernel::when_guest_stops`). **Sur PC aussi.**
 
@@ -391,7 +398,10 @@ sombre. L'ordre choisi a un halo clair, posé d'après le curseur du jeu.
 Dans `ux0:data/clockwork/layouts.txt` : `hud=off` pour revenir aux écrans entiers, `battle=bottom` pour garder la roue en combat,
 `detail=2` pour calculer l'image du haut en 800 x 480 (coût non mesuré).
 
-**Vérifié sur PC** (la console n'a pas encore essayé) :
+**Confirmé sur console** le 29 décembre à 13 h 27, en exploration : places, noms, touches affichées, et 29 à 31 vraies images par seconde
+avec les signes. Pas encore confirmés : le combat, les résultats, le doigt sur les signes.
+
+**Vérifié sur PC** :
 
 - `run_hud_test.bat` : places, tailles, zones tactiles séparées et dans l'écran, centre intact, sur de fausses images de couleurs unies
   (`hud_*.png`). Il vérifie aussi que ce qui est reconnu ne dépend jamais de ce qui est affiché : un premier réglage faisait osciller
@@ -403,7 +413,7 @@ Dans `ux0:data/clockwork/layouts.txt` : `hud=off` pour revenir aux écrans entie
   des leurs (mesuré en français).
 
 **Coût** : 438 sommets lus par image en exploration, 2 200 en combat, soit moins de 1 ms de processeur estimé par image sur la Vita
-(33 disponibles). Pas encore mesuré sur console.
+(33 disponibles). Sur console, la rue reste à 30 images par seconde.
 
 ### Flou d'écran au début des combats
 

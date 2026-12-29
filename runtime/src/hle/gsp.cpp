@@ -273,19 +273,44 @@ struct Gsp : Service {
     const bool aside = std::getenv("CLOCKWORK_GPU_ASIDE") != nullptr;
     bool aside_started = false;
     std::deque<std::array<uint32_t, 8>> work; // the commands, in order
-    std::condition_variable work_ready;
+    std::condition_variable work_ready, work_done;
+    uint64_t asked = 0, done = 0; // how many commands
+    bool picture_ended = false;   // both screens' have been asked for: the next fill begins another
+    int top_pictures = 0;         // since the last one ended
 
-    // takes the commands out of the game's queues, in its call: it changes their counts itself while it runs
-    void work_aside() {
+    static int picture_of(const uint32_t *c) { // the screen this command copies a finished picture to, or -1
+        if ((c[0] & 0xFF) != 0x03 || (c[5] & 0x22)) return -1; // those stay in tiles: textures
+        uint32_t columns = c[3] >> 16;
+        return columns == 400 ? 0 : columns == 320 ? 1 : -1;
+    }
+
+    // Takes the commands out of the game's queues, in its call: it changes their counts itself while it runs.
+    // Games write their command lists and vertices in two buffers, in turn, and wait for the GPU by what is left in
+    // the queue. Here nothing ever is, so a slow picture would have its lists written over before they are read.
+    // That is why the call that begins a picture only returns once those before are done
+    void work_aside(std::unique_lock<std::mutex> &lk) {
+        uint64_t needed = 0;
         for (uint32_t t = 0; t < threads && t < 4; t++) {
             uint8_t *q = shm(0x800 + t * 0x200);
             for (; q[1] > 0; q[1] = uint8_t(q[1] - 1), q[0] = uint8_t((q[0] + 1) % 15)) {
                 auto &c = work.emplace_back();
                 std::memcpy(c.data(), q + 0x20 + (q[0] % 15) * 0x20, sizeof c);
+                if (picture_ended && (c[0] & 0xFF) == 0x02) needed = asked, picture_ended = false, top_pictures = 0;
+                int screen = picture_of(c.data());
+                if (screen == 1 || (screen == 0 && top_pictures++)) picture_ended = true; // some games draw above only
+                asked++;
             }
         }
         work_ready.notify_one();
-        if (aside_started) return;
+        if (!aside_started) start_aside();
+        if (done >= needed) return;
+        kernel::Thread *self = kernel::current_thread();
+        kernel::release_cpu(); // the game's other threads go on
+        work_done.wait(lk, [&] { return done >= needed; });
+        kernel::reacquire_cpu(lk, self);
+    }
+
+    void start_aside() {
         aside_started = true;
         std::thread([this] {
             std::unique_lock lk(kernel::k().lock);
@@ -294,6 +319,7 @@ struct Gsp : Service {
                 auto c = work.front();
                 work.pop_front();
                 run_command(c.data(), lk);
+                done++, work_done.notify_all();
             }
         }).detach();
     }
@@ -363,7 +389,7 @@ struct Gsp : Service {
             req.reply(1, 0);
             break;
         case 0x000C: // TriggerCmdReqQueue
-            if (aside) work_aside();
+            if (aside) work_aside(*req.lock);
             else
                 for (uint32_t t = 0; t < threads; t++) process_queue(t, *req.lock);
             req.reply(1, 0);
