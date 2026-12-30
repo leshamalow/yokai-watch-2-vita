@@ -10,8 +10,8 @@ for folder in folders:
     for f in pathlib.Path(folder).glob("*.[vf]p"):
         key = (f.suffix == ".vp", f.read_bytes())
         seen[key] = seen.get(key, 0) + 1
-# the short ones for colors first: they are soon compiled. Then what every run has needed
-order = sorted(seen, key=lambda k: (-seen[k], k[0], len(k[1]), k[1]))
+# the short ones for colors first: soon compiled, and what the others are drawn with until they are there. Then what every run has needed
+order = sorted(seen, key=lambda k: (k[0] or len(k[1]) > 600, -seen[k], k[0], len(k[1]), k[1]))
 with open(out, "wb") as f:
     for vertex, text in order:
         f.write((b"V" if vertex else b"F") + struct.pack("<I", len(text)) + text)

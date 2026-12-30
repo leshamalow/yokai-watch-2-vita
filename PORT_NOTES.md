@@ -912,7 +912,7 @@ Le jeu mettait 21 à 26 s à afficher quelque chose. Deux causes :
 
 Au premier lancement d'une version, il reste ce contrôle et les programmes nouveaux. Pour ceux-ci, `headless.exe ...
 sources=<dossier>` écrit sur PC la liste de ceux que le jeu demande ; copiés dans `ux0:data/clockwork/shaders/todo`, ils sont
-compilés pendant l'écran-titre (`gxm::prepare_todo`). Vérifié : les programmes que la nuit n'a pas changés portent les mêmes noms
+compilés pendant l'écran-titre. (Remplacé depuis par une liste dans le VPK, voir plus haut.) Vérifié : les programmes que la nuit n'a pas changés portent les mêmes noms
 sur PC et sur la carte (7 sur 7). La liste envoyée en compte 46. **Durée du démarrage sur console : pas encore mesurée.**
 
 ### Rejouer un problème de la console sur PC

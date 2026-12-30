@@ -58,7 +58,7 @@ bool Tracker::wants(int screen) {
     Overlay before = now_[screen];
     now_[screen] = overlay_;
     if (early_ && is_menu(published_.menu)) now_[screen] = published_.menu; // it is kept from being seen until it is there: no need to wait for the others
-    if (!screen && is_menu(before) && !is_menu(now_[0]) && !is_menu(published_.menu)) answered_ = held_ = early_ = 0; // out of a menu, the same way
+    if (!screen && before == SHEET && !is_menu(now_[0]) && !is_menu(published_.menu)) answered_ = held_ = early_ = 0; // out of a menu, the same way
     if (!is_menu(now_[screen])) return true;
     if (before != now_[screen]) turn_[screen] = 0, drawn_[screen] = page_[screen] = 0, bars_ = 0, bars_turn_ = -100;
     cleared_[screen] = false;

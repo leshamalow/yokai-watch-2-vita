@@ -272,11 +272,11 @@ void film(int screen) {
     if (now < from || now > to) return;
     layout::View v;
     layout::Scene scene;
+    const hud::Sight sight = tracker.sight();
     {
         std::lock_guard lk(director_lock);
-        v = director.view(), scene = director.scene();
+        director.see(sight, now), v = director.view(), scene = director.scene(); // the view is of that, as on the console
     }
-    const hud::Sight sight = tracker.sight();
     const bool same = v.screen == view_before.screen && v.overlay == view_before.overlay;
     if (same && latest_image[0] == before && cards_image == cards_before) return;
     const bool layers[2] = {latest_image[0] && pica::gpu::is_layer(latest_image[0]), latest_image[1] && pica::gpu::is_layer(latest_image[1])};

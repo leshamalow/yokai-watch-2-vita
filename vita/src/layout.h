@@ -89,7 +89,7 @@ struct Waiting {
             if (now - since < (out && !here ? 1.5 : 0.4)) return true;
         } else since = 0;
         gone = top;
-        return menu = hud::is_menu(view.overlay), false;
+        return menu = view.overlay == hud::SHEET, false; // the title has a long way to go: it fades as the game has it
     }
 };
 
