@@ -334,7 +334,7 @@ pica::gpu::Picture Tracker::done(int screen) {
     building_.diaries = rows_ == 3;
     if (menu || (leads_[1] && published_.leads && !published_.scenery)) building_.ask = {}; // it has windows of its own
     veiled_ = false;
-    if (leads_[1] && !framed_ && published_.leads) building_.menu = published_.logo ? choices_ ? TITLE : NONE : header_ ? SHEET : NONE;
+    if (leads_[1] && !framed_ && published_.leads) building_.menu = published_.logo ? choices_ ? TITLE : NONE : header_ || published_.book /* to save: that page above, and a question below without a name or buttons */ ? SHEET : NONE;
     const uint32_t all = 1u << CONTENT | 1u << GROUND, rest = 1u << STARS | 1u << BARS;
     if (building_.ask.there && (building_.ask.count || !building_.ask.loose)) answered_ = held_ = early_ = 0;
     building_.composed = menu && drawn_[0] == all && drawn_[1] == (now_[1] == TITLE ? 1u << CONTENT : all | rest);

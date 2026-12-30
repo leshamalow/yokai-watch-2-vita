@@ -370,6 +370,11 @@ static void menus(const std::string &folder) {
         add(bottom, {{60, -40, 0, 360, 240, 0, Drawn::DARK, 0x63740802}, {864, 8, 12, 312, 228, 0xF8F0E0}, {1182, 22, 36, 299, 52, INK, Drawn::TEXT}, {0, 22, 70, 280, 86, INK, Drawn::TEXT}, {6, 291, 211, 311, 230, 0xD04040}});
         cases.push_back({"diary_message", hud::SHEET, {page, bottom}, 1});
     }
+    { // whether to save: no name above, no buttons below
+        Drawns bottom = {{36, 0, 0, 320, 240, 0x7050F0, Drawn::SHADES, UNDER, 0xF0E8C0}, {6, 0, 0, 320, 240, 0, Drawn::STARS, PATTERN}, {6, 0, 22, 320, 118, 0xF0E080, Drawn::TEXT}, {54, 6, 106, 314, 238, 0xF8F0E0}, {6, 13, 112, 24, 129, 0xD04040},
+                         {0, 40, 120, 280, 136, INK, Drawn::TEXT}, {78, 68, 192, 144, 233, YELLOW}, {0, 90, 206, 122, 220, INK, Drawn::TEXT}, {78, 176, 192, 252, 233, LILAC}, {0, 198, 206, 230, 220, INK, Drawn::TEXT}};
+        cases.push_back({"save", hud::SHEET, {page, bottom}, 1});
+    }
     { // the Yo-kai Pad
         Drawns top = above, bottom = below;
         add(top, team());
@@ -481,7 +486,7 @@ static void menus(const std::string &folder) {
         other[0][0].texture = 99, shown.draw(c.overlay, other, 1);
         if (c.overlay == hud::SHEET) good(!shown.sight.composed, "another page isn't shown on the ground of this one");
         shown.draw(c.overlay, other, 5), good(shown.sight.composed, "but on its own");
-        if (c.overlay != hud::SHEET) continue;
+        if (c.overlay != hud::SHEET || !std::strcmp(c.file, "save")) continue; // which has no bar
         { // the bars slide in: kept where they come to rest, not on their way
             Drawns still[2] = {other[0], other[1]};
             for (float y : {-20.0f, -12.0f, -6.0f, -2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}) {

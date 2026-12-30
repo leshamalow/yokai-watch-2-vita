@@ -521,9 +521,13 @@ parlait, donc aussi pendant sa question. Il n'y avait pas d'autre chemin : `Dire
 - La carte, plus grande que l'écran quand elle est agrandie, et son cadre ressemblent à un voile et à un bandeau : ils sont écartés par leurs dimensions exactes (trouvé en
   sortant de la loupe, où une fausse fenêtre apparaissait).
 
+**L'écran de sauvegarde** (le journal en haut, « Oui / Non » en bas) revenait lui aussi à l'écran du bas : il n'a ni nom en haut ni boutons en bas, à quoi les menus sont reconnus. La page du
+journal suffit maintenant. Il passe côte à côte, et « Oui » sauvegarde (rejoué sur une copie). Trouvé en parlant à l'autre personne de la boutique ; ses autres menus et ceux de la vendeuse sont tous reconnus.
+Une question par-dessus deux images plates (scène `DUAL`) s'affiche aussi par-dessus celle du haut.
+
 Contrôlé sur PC avec la vraie boutique (sauvegarde du joueur) : ouverture, croix, Rond, Croix, et un doigt sur la deuxième et la troisième
-réponse. Fenêtres inventées à deux, trois et cinq réponses, sans réponse et sans bandeau dans `hud_test`. Télémir, l'arrêt de
-quête et le train n'ont pas été rejoués ; le jeu emploie la même fenêtre dans la vidéo de Télémir.
+réponse. Fenêtres inventées à deux, trois et cinq réponses, sans réponse et sans bandeau dans `hud_test`. **Télémir, l'arrêt d'une
+quête et le train n'ont pas été rejoués** ; le jeu emploie la même fenêtre dans la vidéo de Télémir.
 
 #### Du choix au menu, sans noir
 

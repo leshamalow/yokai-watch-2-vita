@@ -532,6 +532,15 @@ int main() {
         asks.ask.count = 0, look(0.5);
         check(q.shown() == BOTTOM, "but what a battle has without answers is a task for the bottom screen");
         select(q), check(q.shown() == TOP, "SELECT is still the player's");
+        Director flat;
+        hud::Sight drawn;
+        auto look_flat = [&](double seconds) {
+            for (double end = now + seconds; now < end; now += 1.0 / 60) flat.see(drawn, now);
+        };
+        look_flat(0.1), play(flat, 8, 0, 30, 7, 1);
+        check(flat.scene() == DUAL && flat.shown() == BOTTOM, "two flat pictures");
+        drawn.ask = asks.ask, drawn.ask.there = true, drawn.ask.count = 2, look_flat(0.1);
+        check(flat.shown() == TOP && flat.overlay() == hud::ASKING && buttons(flat, BTN_A) == BTN_A, "a question over them, too");
     }
     { // what isn't shown yet
         Waiting w;
