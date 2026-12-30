@@ -11,7 +11,7 @@ const char *const SCENE_NAMES[SCENES] = {"other", "field", "cutscene", "lens", "
 const char *const SCREEN_NAMES[2] = {"top", "bottom"};
 
 // The screen the game's buttons act on in each scene, which is also the one it starts with, but for battles
-constexpr Screen ACTS_ON[SCENES] = {TOP, TOP, TOP, TOP, BOTTOM, BOTTOM, BOTTOM, TOP, BOTTOM, BOTTOM};
+constexpr Screen ACTS_ON[SCENES] = {TOP, TOP, TOP, TOP, BOTTOM, BOTTOM, BOTTOM, TOP, TOP, BOTTOM}; // a question: over the scene, see overlay()
 
 // What Yo-kai Watch 2's bottom screen shows, by two textures that are always there and nowhere else
 struct Pair {
@@ -108,13 +108,21 @@ void Director::see(const hud::Sight &sight, double now) {
     player_.drift = float(std::fmod(now * 6.2, 128)); // as fast as the game has it
 }
 
+// Whether there is something to answer over what else is there: its window goes over the scene, never the whole of the bottom screen
+bool Director::asked() const {
+    return hud_ && seen_once_ && sight_.ask.there && scene_ != MENU && scene_ != BACKDROP && scene_ != DUAL && (scene_ != BATTLE || sight_.ask.count > 0) &&
+           (scene_ == QUESTION || sight_.ask.count > 0 || !sight_.ask.loose);
+}
+
 Screen Director::home() const {
+    if (scene_ == BATTLE && home_[BATTLE] == TOP && asked()) return TOP;
     if (scene_ == BATTLE && hud_ && seen_once_ && home_[BATTLE] == TOP) return battle_ != TASK ? TOP : BOTTOM;
     return scene_ == BATTLE ? BOTTOM : home_[scene_];
 }
 
 hud::Overlay Director::overlay() const {
     if (scene_ == MENU && hud_ && shown() == BOTTOM) return sight_.menu; // or none yet
+    if (shown() == TOP && asked()) return hud::ASKING;
     if (!hud_ || !seen_once_ || shown() != TOP || talking_) return hud::NONE;
     if (scene_ == BATTLE) return battle_ == ORDERS ? hud::FIGHTING : battle_ == AIMING ? hud::AIMING : battle_ == TOUCHING ? hud::TOUCHING : hud::NONE;
     return scene_ == FIELD ? hud::EXPLORING : scene_ == LENS ? hud::LENS_OPEN : scene_ == RESULT && results_ ? hud::RESULTS : hud::NONE;
@@ -126,7 +134,7 @@ View Director::view() const {
     return v;
 }
 
-bool Director::all_act() const { return shown() == ACTS_ON[scene_] || (scene_ == BATTLE && overlay() != hud::NONE); }
+bool Director::all_act() const { return shown() == ACTS_ON[scene_] || scene_ == QUESTION || overlay() == hud::ASKING || (scene_ == BATTLE && overlay() != hud::NONE); }
 
 void Director::pick(int by) {
     int count = sight_.zero ? hud::ORDERS : int(hud::ZERO);
@@ -179,7 +187,7 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
 
     in->touching = false;
     uint32_t by_finger = 0;
-    bool lens = shown() == TOP && (scene_ == LENS || overlay() == hud::AIMING);
+    bool lens = shown() == TOP && (scene_ == LENS || overlay() == hud::AIMING) && overlay() != hud::ASKING;
     if (!f.down) finger_ = FREE;
     else if (finger_ == LENS_FINGER && !lens) finger_ = IGNORED;
     else if (finger_ == FREE) { // what is it on?
@@ -196,6 +204,8 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
             if (finger_ == GAME && spot_.zoom) zoom_ = (zoom_ + 1) % int(std::size(ZOOMS)), finger_ = IGNORED;
             if (finger_ == GAME && spot_.order >= 0) player_.pick = spot_.order;
         }
+        // something is said, and the game waits: a finger anywhere goes on, as A does
+        if (finger_ == IGNORED && scene_ == QUESTION && overlay() != hud::ASKING && shown() == TOP) finger_ = GAME, spot_ = {}, spot_.button = BTN_A;
         if (finger_ == IGNORED && lens) finger_ = LENS_FINGER;
     }
     if (finger_ == LENS_FINGER) hand_.finger(in, f, now);

@@ -14,7 +14,7 @@ using compose::Piece;
 using pica::gpu::Flat;
 using pica::gpu::Plan;
 
-const char *const OVERLAY_NAMES[OVERLAYS] = {"none", "exploring", "fighting", "aiming", "touching", "results", "lens", "title", "menu"};
+const char *const OVERLAY_NAMES[OVERLAYS] = {"none", "exploring", "fighting", "aiming", "touching", "results", "lens", "asking", "title", "menu"};
 
 // ---- which draw is which ----
 
@@ -189,8 +189,31 @@ Plan Tracker::draw(const Flat &f) {
     return is_menu(now_[f.screen]) ? menu(f) : plan;
 }
 
+// A window: a shade over all that is there, a band from side to side, and on it what there is to say and the answers, each 164 by 41
+void Tracker::asks(const Flat &f) {
+    const float x0 = std::max(f.x0, 0.0f), y0 = std::max(f.y0, 0.0f), x1 = std::min(f.x1, 320.0f), y1 = std::min(f.y1, 240.0f), w = x1 - x0, h = y1 - y0;
+    Ask &a = building_.ask;
+    if (f.vertices == 6 && f.x0 < 1 && f.y0 < 1 && f.x1 > 319 && f.y1 > 239) return veiled_ = true, void(a = {});
+    if (!veiled_ || w <= 0 || h <= 0) return;
+    auto join = [](compose::Box *to, float x0, float y0, float x1, float y1) {
+        if (!to->w) return void(*to = {x0, y0, x1 - x0, y1 - y0});
+        const float right = std::max(to->x + to->w, x1), low = std::max(to->y + to->h, y1);
+        to->x = std::min(to->x, x0), to->y = std::min(to->y, y0), to->w = right - to->x, to->h = low - to->y;
+    };
+    if (w > 300 && h > 12) {
+        if (a.loose) a.content = {}, a.loose = false; // the band comes first; what was there before is under it
+        return join(&a.window, x0, y0, x1, y1);
+    }
+    if (f.vertices == 72 && near_to(w, 164, 5) && near_to(h, 41, 4) && a.count < Ask::MOST) a.answers[a.count++] = {x0, y0, w, h};
+    a.loose = !a.window.w;
+    if (a.loose || y0 >= a.window.y - 2 && y1 <= a.window.y + a.window.h + 2) join(&a.content, x0, y0, x1, y1);
+    // without a band it can be the face of someone who talks on the top screen, 120 wide at most: that is no window
+    a.there = a.loose ? a.count || a.content.w > 180 && a.content.h > 40 : a.window.h > 40 && a.content.w > 0;
+}
+
 Plan Tracker::signs(const Flat &f) {
     Plan plan;
+    if (f.screen) asks(f);
     if (f.screen == 0) {
         float w = f.x1 - f.x0, h = f.y1 - f.y0;
         for (const Point &p : CARDS)
@@ -275,6 +298,8 @@ pica::gpu::Picture Tracker::done(int screen) {
     building_.choosing = corners_ == 4 && faces_ == 6 && back_ && !covered_, building_.charging = round_ && !corners_;
     building_.task = covered_ || (back_ && !building_.aiming && !building_.poking), building_.begun = building_.task && !covered_, building_.bare = building_.begun && !corners_;
     building_.diaries = rows_ == 3;
+    if (menu || leads_[1]) building_.ask = {}; // it has windows of its own
+    veiled_ = false;
     if (leads_[1] && !framed_ && published_.leads) building_.menu = published_.logo ? choices_ ? TITLE : NONE : header_ ? SHEET : NONE;
     const uint32_t all = 1u << CONTENT | 1u << GROUND, rest = 1u << STARS | 1u << BARS;
     building_.composed = drawn_[0] == all && drawn_[1] == (now_[1] == TITLE ? 1u << CONTENT : all | rest);
@@ -415,6 +440,30 @@ void lens(const Sight &s, const Player &player, Builder b) {
     b.framed(compose::BOTTOM, {2.5f, 208.5f, 75, 31}, BACK, 12);
     b.mark(marks::CROSS, BACK.x + 3, BACK.y + 3);
     b.spot(BACK, {14, 216, 50, 16});
+}
+
+// Something to answer, in the middle of the scene, above what is being said there: the game's own window, cut down to what is on it
+void asking(const Sight &s, Builder b) {
+    Ask a = s.ask;
+    if (!a.there || s.layer) return; // that picture still is of signs alone
+    if (a.loose) a.window = {0, 0, 320, 240};
+    constexpr float SIDE = 20, ABOVE = 10, HIGHEST = 312, WIDEST = 640, MIDDLE = 186; // the box of what is said begins at 370
+    Box from = a.content;
+    from.x -= SIDE, from.w += 2 * SIDE, from.y -= ABOVE, from.h += 2 * ABOVE;
+    const float right = std::min(from.x + from.w, 320.0f), low = std::min(from.y + from.h, a.window.y + a.window.h);
+    from.x = std::max(from.x, 0.0f), from.y = std::max(from.y, a.window.y), from.w = right - from.x, from.h = low - from.y;
+    if (from.w < 40 || from.h < 20) return;
+    const float times = std::min({1.95f, HIGHEST / from.h, WIDEST / from.w});
+    const Box to = {std::round(compose::WIDTH / 2.0f - from.w * times / 2), std::round(std::max(MIDDLE - from.h * times / 2, 26.0f)), std::round(from.w * times), std::round(from.h * times)};
+    b.band({to.x - 4, to.y + 5, to.w + 8, to.h + 6}, 24, 0, 0, 0, 0.35f);
+    b.framed(compose::BOTTOM, from, to, 20)->alpha = 1;
+    b.mark(marks::CIRCLE, to.x + to.w - 26, to.y + to.h + 1, 30);
+    if (a.count > 1) b.mark(marks::CROSS, to.x + 26, to.y + to.h + 1, 30);
+    for (int i = 0; i < a.count; i++) {
+        const Box &k = a.answers[i];
+        b.spot({to.x + (k.x - from.x) * times, to.y + (k.y - from.y) * times, k.w * times, k.h * times}, {k.x + 12, k.y + 8, k.w - 24, k.h - 16});
+    }
+    if (!a.count) b.key(to, frontend::BTN_A); // to be read: a finger anywhere on it goes on
 }
 
 // ---- a battle ----
@@ -718,6 +767,7 @@ void arrange(Overlay overlay, const Sight &sight, const Player &player, Arrangem
     b.piece(compose::TOP, {0, 0, 400, 240}, {0, 0, compose::WIDTH, compose::HEIGHT}, 0, 1); // all of the console's screen
     if (overlay == EXPLORING) exploring(sight, player, b);
     if (overlay == LENS_OPEN) lens(sight, player, b);
+    if (overlay == ASKING) asking(sight, b);
     if (overlay == FIGHTING) fighting(sight, player, b);
     if (overlay == AIMING) aiming(sight, b);
     if (overlay == TOUCHING) touching(sight, b);

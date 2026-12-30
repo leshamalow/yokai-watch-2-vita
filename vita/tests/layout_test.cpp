@@ -87,14 +87,21 @@ int main() {
     check(d.scene() == LENS && d.shown() == TOP && stick(d) && buttons(d, BTN_A) == BTN_A, "the Yo-kai Lens: the top screen, where it is, with stick and buttons");
     buttons(d, 0), message = true;
     play(d, 12, 8, 6, 1, 0.4);
-    check(d.scene() == QUESTION && d.shown() == BOTTOM, "something is hidden here: the message about it, which the game waits for");
-    check(buttons(d, BTN_A) == BTN_A && touch(d, {true, 480, 272}).down, "to be closed by button or finger");
+    check(d.scene() == QUESTION && d.shown() == TOP, "something is hidden here: it is said on the top screen, and the game waits");
+    check(buttons(d, BTN_A) == BTN_A, "to be closed by a button");
+    buttons(d, 0);
+    {
+        Input in;
+        d.act(&in, {true, 480, 272}, now);
+        check(in.buttons == BTN_A && !in.touching, "or a finger, which is one then");
+        d.act(&in, {}, now);
+    }
     buttons(d, 0), touch(d, {}), message = false;
     play(d, 10, 8, 2, 0, 0.4);
     check(d.scene() == LENS && d.shown() == TOP && stick(d), "then the lens again, at once");
     message = true;
     play(d, 13, 7, 3, 1, 0.4);
-    check(d.shown() == BOTTOM, "it got away: the message");
+    check(d.scene() == QUESTION && d.shown() == TOP, "it got away: the message, on the top screen too");
     message = false;
     play(d, 10, 8, 2, 0, 0.4);
     select(d);
@@ -200,7 +207,7 @@ int main() {
     // a question in front of the map
     window = true;
     explore(d, 0.4);
-    check(d.scene() == QUESTION && d.shown() == BOTTOM && buttons(d, BTN_A) == BTN_A, "a question: its answers, by finger or button");
+    check(d.scene() == QUESTION && d.shown() == TOP && buttons(d, BTN_A) == BTN_A, "a question: over the scene, never the whole bottom screen");
     buttons(d, 0), window = false;
     explore(d, 0.4);
     check(d.scene() == FIELD && d.shown() == TOP, "and the street again");
@@ -496,6 +503,36 @@ int main() {
     for (int i = 0; i < 30; i++) whole.see(sight, now += 1.0 / 60);
     play(whole, 41, 17, 57, 7, 1);
     check(whole.shown() == BOTTOM && buttons(whole, BTN_A) == BTN_A, "a battle may stay on the bottom screen");
+    { // a question there: over the scene at once, whatever kind of scene it is taken for, with all of the pad and a finger on its answers
+        Director q;
+        hud::Sight asks;
+        asks.map = true, asks.icons = 15;
+        auto look = [&](double seconds) {
+            for (double end = now + seconds; now < end; now += 1.0 / 60) q.see(asks, now);
+        };
+        look(0.1), explore(q, 1), asks.shaded = asks.ask.there = true, asks.ask.window = {0, 38, 320, 148}, asks.ask.content = {78, 50, 164, 127}, asks.ask.count = 3;
+        for (int i = 0; i < 3; i++) asks.ask.answers[i] = {78, 50 + 43.0f * float(i), 164, 41};
+        look(0.05);
+        check(q.shown() == TOP && q.overlay() == hud::ASKING, "a question goes over the street");
+        check(buttons(q, ALL) == ALL && stick(q), "with every button, left and right too, and the stick"), buttons(q, 0);
+        static hud::Arrangement over;
+        hud::arrange(hud::ASKING, asks, q.view().player, &over);
+        for (int i = 0; i < over.spot_count; i++) {
+            const compose::Box &p = over.spots[i].place;
+            Touch on = touch(q, {true, p.x + p.w / 2, p.y + p.h / 2});
+            check(on.down && std::abs(on.x - 160) <= 1 && std::abs(on.y - (70 + 43 * i)) <= 1, "a finger ends in the middle of that answer"), touch(q, {});
+        }
+        check(over.spot_count == 3, "three of them");
+        window = true, explore(q, 0.5), window = false;
+        check(q.scene() == QUESTION && q.shown() == TOP && q.overlay() == hud::ASKING, "and stays there once the scene is a question");
+        asks.shaded = false, asks.ask = {}, look(0.05), explore(q, 0.5);
+        check(q.shown() == TOP && q.overlay() == hud::EXPLORING, "then the street again");
+        play(q, 41, 17, 57, 7, 1), asks.ask.there = true, asks.ask.count = 2, asks.task = true, look(1);
+        check(q.scene() == BATTLE && q.shown() == TOP && q.overlay() == hud::ASKING, "in a battle too");
+        asks.ask.count = 0, look(0.5);
+        check(q.shown() == BOTTOM, "but what a battle has without answers is a task for the bottom screen");
+        select(q), check(q.shown() == TOP, "SELECT is still the player's");
+    }
     std::printf("layout: %d wrong\n", failures);
     return failures != 0;
 }

@@ -12,7 +12,7 @@
 namespace hud {
 
 // The last two are menus: both screens side by side, taken apart and put together again on one ground
-enum Overlay { NONE, EXPLORING, FIGHTING, AIMING, TOUCHING, RESULTS, LENS_OPEN, TITLE, SHEET, OVERLAYS };
+enum Overlay { NONE, EXPLORING, FIGHTING, AIMING, TOUCHING, RESULTS, LENS_OPEN, ASKING, TITLE, SHEET, OVERLAYS };
 constexpr bool is_menu(Overlay o) { return o >= TITLE && o <= SHEET; }
 extern const char *const OVERLAY_NAMES[OVERLAYS];
 
@@ -34,7 +34,18 @@ struct Above { // what the latest picture of the top screen has shown
     bool book = false;    // or the page of a book
     bool logo = false;    // the game's name, as on its title
 };
+// A window over the bottom screen, whatever is under it: something to answer or to read. It is all that is shown of that screen then
+struct Ask {
+    static constexpr int MOST = 6;
+    bool there = false;
+    compose::Box window;        // from side to side, the game's own
+    compose::Box content;       // what is written on it, with its buttons
+    compose::Box answers[MOST]; // these, from the top down
+    int count = 0;
+    bool loose = false;         // there is no band, only things over the shade: a window of another kind
+};
 struct Sight : Above { // and that of the bottom one
+    Ask ask;
     bool layer = false;      // it was drawn as signs without their background
     bool map = false;        // exploring: the map's frame
     bool shaded = false;     // and a shade over all of it: the game is on its way to something else, or back
@@ -125,6 +136,8 @@ private:
     void look(const pica::gpu::Flat &flat);
     pica::gpu::Plan menu(const pica::gpu::Flat &flat);
     pica::gpu::Plan signs(const pica::gpu::Flat &flat);
+    void asks(const pica::gpu::Flat &flat);
+    bool veiled_ = false; // there has been a shade over all of the bottom screen, which comes under a window
     pica::gpu::Plan results(const pica::gpu::Flat &flat);
     pica::gpu::Plan battle(const pica::gpu::Flat &flat);
     Sight building_, published_;

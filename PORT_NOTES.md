@@ -441,8 +441,8 @@ autre cœur. Désactivé d'origine sur PC.
 L'image du haut remplit **toute la Vita** (960 x 544, soit 6 % plus large que sur 3DS). Les signes utiles de l'écran du bas sont repris un
 par un et ancrés **sur les côtés et les bords**, avec leur propre transparence. Le centre n'est jamais couvert. La disposition s'inspire du
 mode à un seul écran de *Yo-kai Watch 3* sur PC (ordres empilés à gauche, mini-jeux découpés à gauche, petite carte en bas à gauche), avec les éléments
-de *Yo-kai Watch 2*. Les menus en plein écran mettent les deux écrans **côte à côte** (voir « Menus côte à côte »). L'écran du bas entier ne sert plus qu'aux messages et questions
-de l'exploration, à la liste d'objets en combat, et sur demande avec **SELECT**.
+de *Yo-kai Watch 2*. Les menus en plein écran mettent les deux écrans **côte à côte** (voir « Menus côte à côte »). L'écran du bas entier ne sert plus qu'à la liste d'objets
+en combat, et sur demande avec **SELECT**.
 
 | Le jeu montre | Affiché d'office |
 |---|---|
@@ -458,11 +458,30 @@ de l'exploration, à la liste d'objets en combat, et sur demande avec **SELECT**
 | Résultat du combat | Les deux réunis : les six cartes à gauche, expérience, argent et objets à droite |
 | Scène, film, dialogue | Haut |
 | Écran titre, choix du journal, Yo-kai Pad et toutes ses pages, carte des trains | Les deux, **côte à côte** |
-| Objets en combat, message à fermer, question | **Bas** |
+| Question pendant l'exploration, un dialogue ou un combat (Télémir, boutique, oui / non) | Haut, avec la **fenêtre de la question seule**, centrée au-dessus du texte |
+| Message à fermer (loupe) | Haut, où il est écrit. Rond, Croix ou un doigt n'importe où le ferme |
+| Objets en combat | **Bas** |
 
 **Ce qui vient de l'écran du haut** : le radar, le jour ou la nuit, le bandeau « Objectif » (il apparaît quand on s'arrête), les noms, la vie
 et l'âme des trois Yo-kai de devant, le titre et le total des résultats. *Yo-kai Watch 2* les y dessine déjà. Trois retouches : en combat,
 les trois barres sont remontées de 22 pixels 3DS (38 avant), le bandeau d'objectif est 20 % plus fin, et le `>>` rouge du jeu est remplacé par celui du HUD.
+
+#### Questions par-dessus la scène
+
+Après « Utiliser Télémir ? » ou « Acheter / Vendre / Retour », l'écran du bas entier revenait. Cause : la scène `QUESTION` (reconnue aux textures
+de la fenêtre) avait l'écran du **bas** pour écran d'office dans `layout.cpp` (`ACTS_ON`), et les signes s'effaçaient dès que quelqu'un
+parlait, donc aussi pendant sa question. Il n'y avait pas d'autre chemin : `Director::home()` décide seul.
+
+- `hud::Tracker::asks` reconnaît la fenêtre à ce que le jeu dessine : un voile sur tout l'écran du bas, puis un bandeau d'un bord à l'autre, puis
+  les réponses (72 sommets, 164 x 41). Une fenêtre sans bandeau est reconnue aussi. Le portrait de celui qui parle (120 x 78) n'en est pas une.
+- Le nouvel arrangement `ASKING` découpe cette fenêtre dans l'image du bas, l'agrandit 1,95 fois et la centre au-dessus de la boîte de dialogue,
+  avec le cadre des autres panneaux et les signes Rond et Croix. Rien d'autre de l'écran du bas n'est montré.
+- Tous les boutons, la croix et le stick vont au jeu. Un doigt sur une réponse touche cette réponse ; sur un message sans réponse, il vaut Rond.
+- La fenêtre s'ouvre dès sa première image, sans attendre que la scène soit reconnue.
+
+Contrôlé sur PC avec la vraie boutique (sauvegarde du joueur) : ouverture, croix, Rond, Croix, et un doigt sur la deuxième et la troisième
+réponse. Fenêtres inventées à deux, trois et cinq réponses, sans réponse et sans bandeau dans `hud_test`. Télémir, l'arrêt de
+quête et le train n'ont pas été rejoués ; le jeu emploie la même fenêtre dans la vidéo de Télémir.
 
 #### Touches et zones tactiles
 

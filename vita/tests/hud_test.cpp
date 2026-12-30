@@ -502,11 +502,71 @@ static void menus(const std::string &folder) {
     tracker.show(hud::NONE);
 }
 
+// Something to answer in the street: the places are those of a shop's question. Only its window is to be seen of the bottom screen
+static void questions(const std::string &folder) {
+    constexpr uint32_t PAPER = 0xE4D8F4, LILAC = 0xB8A0E8, YELLOW = 0xF0D020, INK = 0x202028;
+    const Drawns top = {{12, 0, 0, 400, 240, 0x9DB57A, Drawn::SHADES, 21, 0x7C8A8C}, {18, 14, 163, 386, 238, 0xF4F4FA}, {198, 40, 182, 320, 196, INK, Drawn::TEXT}};
+    const Drawns map = {{6, 0, 20, 512, 276, 0xFF00FF, Drawn::PLAIN, 0x2C6CE384}, {6, 93, 136, 109, 152, 0xFF00FF, Drawn::DISC, 0x2C6CE384}, {54, 0, 0, 320, 240, 0xFF00FF, Drawn::PLAIN, 0xFEB6DB66}, {144, 74, 4, 246, 17, 0xFF00FF, Drawn::TEXT, 9},
+                        {18, 8, 198, 81, 240, 0xFF00FF, Drawn::DISC, 0xFEB6DB66}, {12, 288, -2, 320, 23, 0xFF00FF, Drawn::PLAIN, 0xFEB6DB66}, {6, 0, 0, 320, 240, 0, Drawn::DARK, 0x63740802}};
+    struct {
+        const char *file;
+        std::vector<float> answers; // their upper edges
+        float from, to;             // the band
+    } cases[] = {{"three", {50, 93, 136}, 38, 186}, {"two", {71, 114}, 38, 186}, {"read", {}, 60, 160}, {"five", {5, 48, 91, 134, 177}, 0, 230}};
+    static backend::Image *pictures[compose::SOURCES] = {nullptr, nullptr, marks::picture()};
+    static hud::Arrangement a;
+    std::vector<uint32_t> rows;
+    for (auto &c : cases) {
+        const std::string what = std::string("question ") + c.file;
+        auto good = [&](bool is, const char *why) { check(is, (what + ": " + why).c_str()); };
+        Drawns below = map;
+        add(below, {{18, 0, c.from, 320, c.to, PAPER, Drawn::PLAIN, 0x63740802}, {6, 0, c.from + 2, 320, c.to - 2, PAPER, Drawn::PLAIN, 0x63740802}});
+        for (size_t i = 0; i < c.answers.size(); i++) add(below, {{72, 78, c.answers[i], 242, c.answers[i] + 41, i ? LILAC : YELLOW, Drawn::PLAIN, 0x7D447076}, {42, 128, c.answers[i] + 12, 192, c.answers[i] + 25, INK, Drawn::TEXT, 9}});
+        if (c.answers.empty()) add(below, {{240, 40, 84, 280, 98, INK, Drawn::TEXT, 9}, {180, 40, 106, 210, 120, INK, Drawn::TEXT, 9}});
+        const Drawns screens[2] = {top, below}, before[2] = {top, map};
+        Shown shown;
+        shown.draw(hud::EXPLORING, before, 2), good(!shown.sight.ask.there, "a shade alone asks nothing");
+        shown.draw(hud::EXPLORING, screens, 1), good(shown.sight.ask.there && shown.sight.ask.count == int(c.answers.size()), "it is seen, with its answers");
+        hud::arrange(hud::ASKING, shown.sight, {}, &a), good(a.piece_count == 1, "nothing goes over the scene while the picture still is of signs");
+        shown.draw(hud::ASKING, screens, 2), good(!shown.sight.layer, "then it is whole");
+        pictures[compose::TOP] = shown.layers[0]->image(), pictures[compose::BOTTOM] = shown.layers[1]->image();
+        hud::arrange(hud::ASKING, shown.sight, {}, &a);
+        int draws = compose_pc(a, pictures, &rows), pink = 0;
+        write_png(folder + "/question_" + c.file + ".png", rows.data(), compose::WIDTH, compose::HEIGHT);
+        for (uint32_t p : rows) pink += (p & 0xFFFFFF) == 0xFF00FF;
+        std::printf("question %s: %d pieces in %d draws, %d places for a finger, %d of the map\n", c.file, a.piece_count, draws, a.spot_count, pink);
+        good(!pink, "nothing of the map and its icons");
+        good(a.spot_count == int(std::max(c.answers.size(), size_t(1))), "a place for a finger on each answer, or on all that is to be read");
+        for (int i = 0; i < a.spot_count; i++) {
+            const compose::Box &p = a.spots[i].place, &t = a.spots[i].touches;
+            good(p.x >= 0 && p.y >= 0 && p.x + p.w <= compose::WIDTH && p.y + p.h <= 372, "above what is being said");
+            if (c.answers.empty()) good(a.spots[i].button == 1, "a finger goes on, as A does");
+            else good(t.y > c.answers[size_t(i)] && t.y + t.h < c.answers[size_t(i)] + 41 && t.x > 78 && t.x + t.w < 242, "a finger ends on that answer");
+            if (i) good(p.y >= a.spots[i - 1].place.y + a.spots[i - 1].place.h - 1, "apart from each other");
+        }
+        float middle = 0;
+        for (int i = 1; i < a.piece_count; i++)
+            if (a.pieces[i].source == compose::BOTTOM) middle = a.pieces[i].to.x + a.pieces[i].to.w / 2;
+        good(std::fabs(middle - compose::WIDTH / 2) < 2, "in the middle");
+    }
+    auto loose = [&](Drawns more) {
+        Drawns below = map;
+        add(below, more);
+        const Drawns screens[2] = {top, below};
+        Shown shown;
+        shown.draw(hud::ASKING, screens, 3);
+        return shown.sight.ask;
+    };
+    check(!loose({{6, 0, 0, 120, 78, PAPER, Drawn::PLAIN, 5}}).there, "the face of someone who talks above is no window");
+    check(loose({{72, 78, 71, 242, 112, YELLOW, Drawn::PLAIN, 5}}).there && loose({{54, 30, 50, 290, 170, PAPER, Drawn::PLAIN, 5}}).there, "a window of another shape is one, or answers without any");
+}
+
 int main(int argc, char **argv) {
     tracks();
     std::string folder = argc > 1 ? argv[1] : ".";
     if (!backend::init()) return std::puts("no Direct3D"), 1;
     menus(folder);
+    questions(folder);
     backend::Image *pictures[compose::SOURCES] = {street().image(), map(15).image(), marks::picture(), nullptr};
     hud::Sight sight;
     sight.map = sight.names = sight.area = true, sight.icons = 15, sight.title[0] = 56, sight.title[1] = 263;

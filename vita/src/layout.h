@@ -89,6 +89,7 @@ public:
     void choose(const std::string &lines);
 
 private:
+    bool asked() const;
     Screen home() const;
     bool all_act() const; // whether every button does something on what is shown
     void flip();
