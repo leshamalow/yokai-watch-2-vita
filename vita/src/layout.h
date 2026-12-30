@@ -80,11 +80,13 @@ struct Waiting {
     bool wait(const View &view, const hud::Sight &sight, const bool (&layer)[2], const void *left, const void *top, double now) {
         if (view.overlay != before) before = view.overlay, old = left; // that is from another menu, or from what a battle brought
         const bool early = hud::is_menu(view.overlay) ? !sight.composed || !layer[1] || left == old : (view.screen == BOTTOM && sight.layer) || layer[view.screen];
-        const bool nothing = sight.nothing || (sight.leads && !sight.scenery), out = menu && !hud::is_menu(view.overlay) && (nothing || top == gone);
+        // the player may also want one of its screens whole, with SELECT: that one is on its way
+        const bool here = hud::is_menu(sight.menu), nothing = !here && (sight.nothing || (sight.leads && !sight.scenery));
+        const bool out = menu && !hud::is_menu(view.overlay) && (nothing || (view.screen == TOP ? top == gone : !here /* from one page to the next */));
         if (nothing) gone = top;
         if (early || out) {
             if (since == 0) since = now;
-            if (now - since < (out ? 1.5 : 0.4)) return true;
+            if (now - since < (out && !here ? 1.5 : 0.4)) return true;
         } else since = 0;
         gone = top;
         return menu = hud::is_menu(view.overlay), false;

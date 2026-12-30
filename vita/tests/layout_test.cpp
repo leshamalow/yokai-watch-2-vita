@@ -552,6 +552,16 @@ int main() {
         check(!w.wait(bare, there, plain, &two, &above[1], 4.45), "has come");
         check(!w.wait(bare, dark, plain, &two, &above[1], 5), "black between two streets is the game's");
         w.wait(menu, parts, over, &two, &above[1], 5.9), check(!w.wait(menu, parts, over, &one, &above[1], 6) && w.wait(bare, dark, plain, &one, &above[1], 7) && !w.wait(bare, dark, plain, &one, &above[1], 8.6), "and not for longer than a moment");
+        View lower = view_of(BOTTOM);
+        w = {}, parts.menu = hud::SHEET;
+        w.wait(menu, parts, over, &two, &above[1], 8.6), w.wait(menu, parts, over, &one, &above[1], 8.65);
+        parts.layer = false, check(!w.wait(lower, parts, plain, &one, &above[1], 8.66), "SELECT: its lower screen, at once"), parts.layer = true;
+        w = {};
+        w.wait(menu, parts, over, &two, &above[1], 8.6), w.wait(menu, parts, over, &one, &above[1], 8.65);
+        check(w.wait(lower, there, plain, &one, &above[0], 8.67) && w.wait(lower, there, plain, &one, &above[0], 9.5) && !w.wait(lower, there, plain, &one, &above[0], 10.3), "from one page to the next, not a whole screen between");
+        w = {};
+        w.wait(menu, parts, over, &two, &above[1], 8.7), w.wait(menu, parts, over, &one, &above[1], 8.75);
+        check(w.wait(bare, parts, plain, &one, &above[1], 8.8) && !w.wait(bare, parts, plain, &one, &above[0], 8.85), "SELECT: the menu's upper screen, as soon as it is there");
         w = {};
         check(w.wait(menu, dark, plain, &one, &above[1], 9) && !w.wait(menu, dark, plain, &one, &above[1], 9.5), "nor is a menu waited for in vain");
     }
