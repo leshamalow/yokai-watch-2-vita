@@ -88,7 +88,7 @@ struct Waiting {
             if (since == 0) since = now;
             if (now - since < (out && !here ? 1.5 : 0.4)) return true;
         } else since = 0;
-        gone = top;
+        gone = top, old = nullptr; // from here on they are its own, though they take turns in the same memory
         return menu = view.overlay == hud::SHEET, false; // the title has a long way to go: it fades as the game has it
     }
 };

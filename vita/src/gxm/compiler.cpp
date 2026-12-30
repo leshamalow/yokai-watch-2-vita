@@ -213,9 +213,9 @@ std::vector<uint64_t> on_the_card() {
     SceUID d = sceIoDopen(FOLDER);
     if (d < 0) return all;
     for (SceIoDirent e{}; sceIoDread(d, &e) > 0; e = {}) {
-        unsigned long long hash;
-        int length = 0;
-        if (std::sscanf(e.d_name, "%16llx.gxp%n", &hash, &length) == 1 && length == 20 && !e.d_name[20]) all.push_back(hash);
+        char *end;
+        const unsigned long long hash = std::strtoull(e.d_name, &end, 16);
+        if (end - e.d_name == 16 && !std::strcmp(end, ".gxp")) all.push_back(hash);
     }
     sceIoDclose(d);
     return all;
@@ -371,6 +371,7 @@ Program program(const char *name, const char *source, bool vertex) {
     p.code = reinterpret_cast<const SceGxmProgram *>(data);
     if (int r = sceGxmProgramCheck(p.code); r < 0) {
         LOG("gxm: %s: not a valid program (%#x)", name, unsigned(r));
+        sceIoRemove(file.c_str()); // to be compiled anew the next time
         return {};
     }
     if (!register_program(&p)) return {};

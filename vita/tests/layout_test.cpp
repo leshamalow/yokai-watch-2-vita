@@ -544,6 +544,7 @@ int main() {
         check(!w.wait(street, there, signs, &one, &above[0], 1), "the street, with the map as signs");
         check(w.wait(menu, parts, plain, &one, &above[0], 2) && w.wait(menu, parts, over, &one, &above[0], 2.1), "a menu isn't shown with what is left of another one");
         check(!w.wait(menu, parts, over, &two, &above[0], 2.2), "but as soon as it is there");
+        for (int i = 0; i < 6; i++) check(!w.wait(menu, parts, over, i % 2 ? &two : &one, &above[0], 2.23 + i * 0.03), "and each picture after that");
         hud::Sight dark;
         dark.nothing = true;
         View bare = view_of(TOP);
