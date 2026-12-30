@@ -31,6 +31,7 @@ struct Picture { // what one is that has just been completed
     bool layer = false; // onto nothing, to go over something
     int kept = -1;      // set apart instead of shown, under this number: see kept()
     bool coarse = false; // and nothing on it needs more than the game's own size
+    bool hold = false;   // not to be shown at all: the one before it stays
 };
 class Observer { // called by the thread that draws
 public:
@@ -43,6 +44,7 @@ public:
     virtual bool takes_apart(int) { return false; } // this picture is a menu's, drawn in parts: only then untold() is asked, and fog after 3D told of
     virtual Plan draw(const Flat &flat) = 0;
     virtual Plan untold(int) { return {}; } // for the others: skip and layer alone count
+    virtual void deep(int) {}               // the first draw with depth in this picture: it has 3D
     virtual Picture done(int screen) = 0;   // its picture is complete
 };
 extern Observer *observer;

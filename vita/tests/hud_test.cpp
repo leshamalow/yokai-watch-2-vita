@@ -502,6 +502,51 @@ static void menus(const std::string &folder) {
     tracker.show(hud::NONE);
 }
 
+// From an answer to the menu it opens: the black between isn't drawn, and what has nothing on it isn't shown
+static void between() {
+    Flat ground{0, 1, 6, -32, 0, 432, 240}, below{1, 1, 18, 0, 0, 320, 240}, name{1, 1, 18, 0, 0, 320, 24}, thing{1, 1, 18, 23, 86, 297, 114}, black[2] = {{0, 0, 3, 0, 0, 800, 480}, {1, 0, 3, 0, 0, 640, 480}},
+        veil{1, 1, 6, 0, 0, 320, 240}, band{1, 1, 18, 0, 38, 320, 186}, answer{1, 1, 72, 78, 50, 242, 91}, dot{0, 1, 6, 10, 10, 30, 30};
+    int blacks = 0;
+    auto draw = [&](int screen, const std::vector<Flat> &flats, bool deep) {
+        tracker.wants(screen);
+        if (deep) tracker.deep(screen);
+        for (const Flat &f : flats) {
+            tracker.wants(screen);
+            const bool skip = tracker.draw(f).skip;
+            blacks += f.vertices == 3 && !skip;
+        }
+        return tracker.done(screen);
+    };
+    auto pair = [&](const std::vector<Flat> &top, const std::vector<Flat> &bottom, bool deep) { bool hold = draw(0, top, deep).hold; return draw(1, bottom, false).hold && hold; };
+    for (int turn = 0; turn < 3; turn++) {
+        tracker.show(hud::NONE);
+        for (int i = 0; i < 200; i++) check(!pair({dot}, {dot}, true), "the street is shown"); // whatever was before is over
+        blacks = 0, pair({dot, black[0]}, {black[1]}, true), check(blacks == 2, "a street that turns black does");
+        pair({dot}, {veil, band, answer}, true), blacks = 0;
+        check(tracker.sight().ask.there, "a question");
+        for (int i = 0; i < 10; i++) check(!pair({dot, black[0]}, {black[1]}, true), "after its answer the street is still shown");
+        check(!blacks, "and doesn't turn black");
+        for (int i = 0; i < 8; i++) check(pair({black[0]}, {black[1]}, false), "nothing is there: the street stays");
+        check(!blacks && tracker.sight().nothing, "still no black");
+        if (turn == 0) { // a menu
+            check(pair({ground, black[0]}, {below, name, thing, black[1]}, false), "nor is a menu's first picture shown whole");
+            tracker.show(hud::SHEET);
+            int pictures = 0;
+            while (!tracker.sight().composed && pictures < 20) pair({ground, dot}, {below, name, thing}, false), pictures++;
+            check(pictures <= 5, "which is there a few pictures later");
+        } else if (turn == 1) { // another street
+            check(!pair({dot, black[0]}, {black[1]}, true) && !blacks, "another street is there at once");
+            pair({dot}, {dot}, true), pair({dot, black[0]}, {black[1]}, true), check(blacks == 2, "and may turn black later");
+        } else {
+            int held = 0;
+            while (held < 200 && pair({black[0]}, {black[1]}, false)) held++;
+            check(held < 60, "something that takes long");
+            blacks = 0, pair({black[0]}, {black[1]}, false), check(blacks == 2, "is black");
+        }
+    }
+    tracker.show(hud::NONE), pair({dot}, {dot}, true);
+}
+
 // Something to answer in the street: the places are those of a shop's question. Only its window is to be seen of the bottom screen
 static void questions(const std::string &folder) {
     constexpr uint32_t PAPER = 0xE4D8F4, LILAC = 0xB8A0E8, YELLOW = 0xF0D020, INK = 0x202028;
@@ -567,6 +612,7 @@ int main(int argc, char **argv) {
     if (!backend::init()) return std::puts("no Direct3D"), 1;
     menus(folder);
     questions(folder);
+    between();
     backend::Image *pictures[compose::SOURCES] = {street().image(), map(15).image(), marks::picture(), nullptr};
     hud::Sight sight;
     sight.map = sight.names = sight.area = true, sight.icons = 15, sight.title[0] = 56, sight.title[1] = 263;

@@ -533,6 +533,28 @@ int main() {
         check(q.shown() == BOTTOM, "but what a battle has without answers is a task for the bottom screen");
         select(q), check(q.shown() == TOP, "SELECT is still the player's");
     }
+    { // what isn't shown yet
+        Waiting w;
+        View street = view_of(TOP), menu = view_of(BOTTOM);
+        street.overlay = hud::EXPLORING, menu.overlay = hud::SHEET;
+        hud::Sight there, parts;
+        there.scenery = true, parts.composed = parts.layer = true, parts.leads = 2;
+        const bool plain[2] = {}, signs[2] = {false, true}, over[2] = {true, true};
+        int one, two, above[2]; // two pictures of the menu's left half: only which one it is counts
+        check(!w.wait(street, there, signs, &one, &above[0], 1), "the street, with the map as signs");
+        check(w.wait(menu, parts, plain, &one, &above[0], 2) && w.wait(menu, parts, over, &one, &above[0], 2.1), "a menu isn't shown with what is left of another one");
+        check(!w.wait(menu, parts, over, &two, &above[0], 2.2), "but as soon as it is there");
+        hud::Sight dark;
+        dark.nothing = true;
+        View bare = view_of(TOP);
+        check(w.wait(bare, dark, plain, &two, &above[0], 3) && w.wait(bare, dark, plain, &two, &above[0], 4.4), "it stays while there is nothing else");
+        check(w.wait(bare, there, plain, &two, &above[0], 4.44), "until there is, and its picture");
+        check(!w.wait(bare, there, plain, &two, &above[1], 4.45), "has come");
+        check(!w.wait(bare, dark, plain, &two, &above[1], 5), "black between two streets is the game's");
+        w.wait(menu, parts, over, &two, &above[1], 5.9), check(!w.wait(menu, parts, over, &one, &above[1], 6) && w.wait(bare, dark, plain, &one, &above[1], 7) && !w.wait(bare, dark, plain, &one, &above[1], 8.6), "and not for longer than a moment");
+        w = {};
+        check(w.wait(menu, dark, plain, &one, &above[1], 9) && !w.wait(menu, dark, plain, &one, &above[1], 9.5), "nor is a menu waited for in vain");
+    }
     std::printf("layout: %d wrong\n", failures);
     return failures != 0;
 }

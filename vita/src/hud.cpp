@@ -57,12 +57,14 @@ bool Tracker::wants(int screen) {
     started_[screen] = true;
     Overlay before = now_[screen];
     now_[screen] = overlay_;
+    if (early_ && is_menu(published_.menu)) now_[screen] = published_.menu; // it is kept from being seen until it is there: no need to wait for the others
+    if (!screen && is_menu(before) && !is_menu(now_[0]) && !is_menu(published_.menu)) answered_ = held_ = early_ = 0; // out of a menu, the same way
     if (!is_menu(now_[screen])) return true;
     if (before != now_[screen]) turn_[screen] = 0, drawn_[screen] = page_[screen] = 0, bars_ = 0, bars_turn_ = -100;
     cleared_[screen] = false;
     int turn = turn_[screen]++;
     if (now_[screen] == TITLE) part_[screen] = !screen && turn % 2 == 0 ? GROUND : CONTENT; // lanterns swing there
-    else if (!screen) part_[0] = turn % 240 == 0 || turn == 8 || turn == 24 ? GROUND : CONTENT; // the first may be half faded in
+    else if (!screen) part_[0] = turn % 240 == 0 || turn == 3 || turn == 8 || turn == 24 ? GROUND : CONTENT; // the first may be half faded in
     else {
         part_[1] = turn == 0 ? GROUND : turn == 1 ? STARS : turn == 2 || (bars_due_ && turn - bars_turn_ >= 3) ? BARS : CONTENT;
         if (part_[1] == BARS) bars_turn_ = turn;
@@ -184,6 +186,14 @@ Plan Tracker::menu(const Flat &f) {
 
 Plan Tracker::draw(const Flat &f) {
     look(f);
+    if (is_ != BLACK) more_[f.screen] = true;
+    else {
+        dark_[f.screen] = true;
+        if ((answered_ < SOON || lit_) && !is_menu(now_[f.screen])) {
+            Plan none;
+            return none.skip = true, none;
+        }
+    }
     if (f.fog && !is_menu(now_[f.screen])) return {}; // the 3D scene's
     Plan plan = signs(f); // whatever is shown
     return is_menu(now_[f.screen]) ? menu(f) : plan;
@@ -265,7 +275,24 @@ Plan Tracker::signs(const Flat &f) {
     return plan;
 }
 
+bool Tracker::holds(int screen) {
+    const bool more = more_[screen], menu = above_.leads && !deep_; // the ground of one, and no street
+    if (!screen) above_.nothing = !more, above_.scenery = deep_;
+    const bool dark = dark_[screen];
+    more_[screen] = dark_[screen] = false;
+    if (screen) return !is_menu(now_[1]) && (held_ || early_);
+    deep_ = false;
+    if (lit_ && (!dark || --lit_left_ < 0)) lit_ = false; // it has faded in
+    if (answered_ >= SOON) return false;
+    answered_++;
+    auto over = [&](bool lit) { return answered_ = NEVER, held_ = early_ = 0, lit_ = lit, lit_left_ = 40, false; };
+    if (more && menu) return ++early_ > 20 ? over(false) : !is_menu(now_[0]); // a menu is shown once it is composed: layout::Waiting
+    if (more) return held_ || early_ ? over(true) : false; // another place, or the same again: at once, too
+    return ++held_ > LONGEST ? over(false) : true; // else it loads something larger
+}
+
 pica::gpu::Picture Tracker::done(int screen) {
+    const bool hold = holds(screen);
     using pica::gpu::Picture;
     const bool menu = is_menu(now_[screen]);
     const Part part = part_[screen];
@@ -289,7 +316,9 @@ pica::gpu::Picture Tracker::done(int screen) {
         static_cast<Above &>(published_) = above_, above_ = {};
         bool cards = now_[0] == RESULTS && apart_ && begun_;
         apart_ = now_[0] == RESULTS && !apart_, begun_ = false;
-        return menu ? of_menu : Picture{cards};
+        Picture is{cards};
+        is.hold = hold;
+        return menu ? of_menu : is;
     }
     bool layer = now_[1] == EXPLORING && framed_;
     building_.layer = layer;
@@ -298,12 +327,14 @@ pica::gpu::Picture Tracker::done(int screen) {
     building_.choosing = corners_ == 4 && faces_ == 6 && back_ && !covered_, building_.charging = round_ && !corners_;
     building_.task = covered_ || (back_ && !building_.aiming && !building_.poking), building_.begun = building_.task && !covered_, building_.bare = building_.begun && !corners_;
     building_.diaries = rows_ == 3;
-    if (menu || leads_[1]) building_.ask = {}; // it has windows of its own
+    if (menu || (leads_[1] && published_.leads && !published_.scenery)) building_.ask = {}; // it has windows of its own
     veiled_ = false;
     if (leads_[1] && !framed_ && published_.leads) building_.menu = published_.logo ? choices_ ? TITLE : NONE : header_ ? SHEET : NONE;
     const uint32_t all = 1u << CONTENT | 1u << GROUND, rest = 1u << STARS | 1u << BARS;
-    building_.composed = drawn_[0] == all && drawn_[1] == (now_[1] == TITLE ? 1u << CONTENT : all | rest);
+    if (building_.ask.there) answered_ = held_ = early_ = 0;
+    building_.composed = menu && drawn_[0] == all && drawn_[1] == (now_[1] == TITLE ? 1u << CONTENT : all | rest);
     if (menu) building_.layer = true;
+    if (building_.composed) answered_ = NEVER, held_ = early_ = 0;
     if (building_.title[0] >= building_.title[1]) building_.title[0] = 60, building_.title[1] = 260;
     {
         std::lock_guard lk(lock_);
@@ -312,7 +343,9 @@ pica::gpu::Picture Tracker::done(int screen) {
     }
     building_ = {}, building_.title[0] = 320, building_.title[1] = 0;
     framed_ = covered_ = back_ = pin_ = frame_ = round_ = false, corners_ = faces_ = below_ = dial_ = leads_[1] = rows_ = choices_ = 0, header_ = buttons_ = false, bars_now_ = 0;
-    return menu ? of_menu : Picture{layer};
+    Picture is{layer};
+    is.hold = hold;
+    return menu ? of_menu : is;
 }
 
 // ---- where each goes ----

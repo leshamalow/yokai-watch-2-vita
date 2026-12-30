@@ -1208,7 +1208,10 @@ static void open_scene() {
 
 static bool scenery[2]; // this picture has 3D so far
 static bool observed() { // is this draw one to tell of?
-    if (cur.test.write && cur.surface) scenery[cur.surface->height == 320] = true;
+    if (cur.test.write && cur.surface && !scenery[cur.surface->height == 320]) {
+        scenery[cur.surface->height == 320] = true;
+        if (observer && mode == Mode::On && (cur.surface->height == 320 || cur.surface->height == 400)) observer->deep(cur.surface->height == 320);
+    }
     if (!observer || mode != Mode::On || !cur.surface || (cur.surface->height != 320 && cur.surface->height != 400) || cur.test.write || !(regs[LIGHTING_OFF] & 1)) return false;
     bool bottom = cur.surface->height == 320;
     if (!observer->wants(bottom) || (cur.test.compare != 1 && !observer->wants_deep(bottom))) return false;
@@ -1296,7 +1299,7 @@ void end_draw() {
             program = plainer_program(program, r, nullptr, false).usual;
         }
         backend::draw(program, cur.samplers, cur.uniforms, vertices.data(), uint32_t(vertices.size()), cur.test);
-    }
+    } else open_scene(); // there is a picture all the same, if with nothing on it
     if (plan.clear && !plan.first) clear_area(plan.area);
     vertices.clear();
 }
@@ -1452,7 +1455,7 @@ bool draw_shape(const ShapeDraw &d) {
         bool drawn = draw_shape_as_planned(d);
         cur.ax = times, cur.bx = up, cur.by = across;
         if (!drawn) return cur.output = output, cur.program = program, false; // the processor's vertices then: end_draw() asks again
-    }
+    } else open_scene();
     if (plan.clear && (!plan.first || plan.skip)) clear_area(plan.area);
     return true;
 }
@@ -1800,6 +1803,10 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
             if ((screen == 0 || screen == 1) && wanted_detail[screen] != detail_now[screen]) change_detail(screen);
         }
     } at_end{in_h == 320 || in_h == 400 ? screen : -1};
+    if (kind.hold && last_shown[screen]) {
+        std::lock_guard lk(lcd_lock);
+        return lcds[out].same = last_shown[screen], true;
+    }
     // One of the size it is wanted in is shown as it is, on its side: no copy. The one that was shown longest ago takes its place
     if (from->resized() && kind.kept < 0 && (flags & 1) && !from->moved && mode == Mode::On) {
         Image *instead = nullptr;

@@ -68,6 +68,29 @@ private:
 };
 
 // Follows the game and the player. One thread at a time
+// What isn't shown yet: a menu before all its parts are there, or a screen drawn as signs without what is behind them, for one more
+// picture. Out of one, it stays until there is something else to see. All of that takes a moment, after which anything is better than waiting
+struct Waiting {
+    double since = 0;
+    bool menu = false; // that is what is on the screen
+    hud::Overlay before = hud::NONE;
+    const void *old = nullptr, *gone = nullptr;
+    // `layer`: whether each screen's latest picture is of signs alone; `left`: the latest one of the top screen's for a menu; `top`: for anything else.
+    // What is seen of a picture is known a moment before it is there to be shown
+    bool wait(const View &view, const hud::Sight &sight, const bool (&layer)[2], const void *left, const void *top, double now) {
+        if (view.overlay != before) before = view.overlay, old = left; // that is from another menu, or from what a battle brought
+        const bool early = hud::is_menu(view.overlay) ? !sight.composed || !layer[1] || left == old : (view.screen == BOTTOM && sight.layer) || layer[view.screen];
+        const bool nothing = sight.nothing || (sight.leads && !sight.scenery), out = menu && !hud::is_menu(view.overlay) && (nothing || top == gone);
+        if (nothing) gone = top;
+        if (early || out) {
+            if (since == 0) since = now;
+            if (now - since < (!out ? 0.4 : sight.leads && !sight.scenery ? 0.6 : 1.5)) return true;
+        } else since = 0;
+        gone = top;
+        return menu = hud::is_menu(view.overlay), false;
+    }
+};
+
 class Director {
 public:
     // what the game has drawn, at `now` seconds: to be called often. True: another kind of scene

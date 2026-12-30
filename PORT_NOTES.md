@@ -483,6 +483,30 @@ Contrôlé sur PC avec la vraie boutique (sauvegarde du joueur) : ouverture, cro
 réponse. Fenêtres inventées à deux, trois et cinq réponses, sans réponse et sans bandeau dans `hud_test`. Télémir, l'arrêt de
 quête et le train n'ont pas été rejoués ; le jeu emploie la même fenêtre dans la vidéo de Télémir.
 
+#### Du choix au menu, sans noir
+
+La vidéo du 30 décembre, 0 h 39, montrait après « Acheter » : la scène, du noir, un éclair blanc, puis le menu. Refait sur PC avec la même
+sauvegarde, en mesurant chaque image que la console montrerait (`FILM=<de>-<à>` dans `headless.exe`) :
+
+| Moment | Avant | Maintenant |
+|---|---|---|
+| Fondu au noir et chargement du jeu | 0,54 s de noir | La scène reste affichée |
+| Premières images du menu | 0,2 s de son écran du haut seul | Pas montrées |
+| Assemblage côte à côte | 0,15 s mal assemblé : 26 % de noir, 33 % de blanc | Montré une fois complet |
+| Sortie du menu | 0,5 s de noir, puis l'écran du bas entier pendant 0,4 s | Le menu reste, puis la rue |
+
+Causes :
+
+- **Le noir est dessiné par le jeu** : un triangle de trois sommets sur chaque écran, de plus en plus opaque, puis seul pendant qu'il
+  charge. Il n'est plus dessiné pendant les 5 s qui suivent une question ou un menu, et une image où il n'y a que lui n'est pas montrée
+  (`Tracker::holds`, `Picture::hold`). Au-delà de 60 images sans rien, c'est un vrai chargement : le noir revient. Les fondus des portes et des scènes
+  ne changent pas.
+- **L'éclair blanc venait de nous** : le menu était assemblé avec des images d'un menu précédent, parce qu'il était dit « complet » avant d'avoir commencé.
+  `layout::Waiting` vérifie que les images sont bien les siennes.
+- **L'écran du bas à la sortie** aussi : la scène restait « menu » jusqu'à ce que la suivante soit reconnue. L'écran du haut est montré dès que le menu n'y est plus.
+
+Le chargement du jeu lui-même (environ 0,5 s) reste : c'est une image fixe, pas du noir.
+
 #### Touches et zones tactiles
 
 Exploration :

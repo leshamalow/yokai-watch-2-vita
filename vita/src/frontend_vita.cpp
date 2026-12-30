@@ -197,6 +197,7 @@ void display_loop_gpu() {
     uint32_t shown_count[2] = {0, 0}; // what the console shows already
     layout::View shown_view;
     double last = 0;
+    layout::Waiting waiting;
     for (;;) {
         {
             std::unique_lock lk(frame_lock);
@@ -216,10 +217,10 @@ void display_loop_gpu() {
         bool same = v.screen == shown_view.screen && v.overlay == shown_view.overlay, news[2] = {shown[0].count != shown_count[0], shown[1].count != shown_count[1]};
         // the bottom screen's signs go with the next picture of the top one, which is on its way: both come thirty times a second
         if (same && !news[v.screen] && !(v.overlay && news[1] && now - last > 0.03)) continue;
-        // drawn as signs without their background, it isn't the whole screen: one more picture. And a menu isn't shown before all of it is there
         const bool menu = hud::is_menu(v.overlay);
         for (int k = 0; menu && k < pica::gpu::KEPT; k++) sources[compose::UNDER_TOP + k] = pica::gpu::kept(k);
-        if (now - last < 0.4 && (menu ? !sight.composed : (v.screen == layout::BOTTOM && sight.layer) || (shown[v.screen].image && pica::gpu::is_layer(shown[v.screen].image)))) continue;
+        const bool layers[2] = {shown[0].image && pica::gpu::is_layer(shown[0].image), shown[1].image && pica::gpu::is_layer(shown[1].image)};
+        if (waiting.wait(v, sight, layers, sources[compose::CARDS], shown[0].image, now)) continue;
         for (int s = 0; s < 2; s++) {
             Frame &f = shown[s];
             sources[s] = f.image;

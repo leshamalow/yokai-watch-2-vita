@@ -70,7 +70,7 @@ bool Director::follow(const pica::SceneInfo &scene, double now) {
     // A battle's bottom screen sometimes looks like something else for a moment, and between two scenes there
     // is often nothing at all. Two pictures a frame
     bool nothing = scene.top_draws <= 1 && scene.bottom_draws <= 1;
-    double wait = nothing ? 3 : scene_ == BATTLE && !results_ ? 1.5 : 0.15;
+    double wait = nothing ? 3 : scene_ == BATTLE && !results_ ? 1.5 : hud::is_menu(sight_.menu) ? 0.05 : 0.15; // a menu is known by where all of it is
     if (seen_ < 4 || now - since_ < wait) return false;
     if (finger_ == GAME) return false; // not under the player's finger
     scene_ = s;
@@ -116,6 +116,8 @@ bool Director::asked() const {
 
 Screen Director::home() const {
     if (scene_ == BATTLE && home_[BATTLE] == TOP && asked()) return TOP;
+    // out of a menu: what comes next is above, whatever it is. Not the whole bottom screen until that is known
+    if (scene_ == MENU && hud_ && seen_once_ && !hud::is_menu(sight_.menu) && candidate_ != MENU) return TOP;
     if (scene_ == BATTLE && hud_ && seen_once_ && home_[BATTLE] == TOP) return battle_ != TASK ? TOP : BOTTOM;
     return scene_ == BATTLE ? BOTTOM : home_[scene_];
 }

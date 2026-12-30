@@ -33,6 +33,8 @@ struct Above { // what the latest picture of the top screen has shown
     int leads = 0;        // how many draws all over the screen come first, up to two: a ground and a pattern on it
     bool book = false;    // or the page of a book
     bool logo = false;    // the game's name, as on its title
+    bool scenery = false; // there is 3D
+    bool nothing = false; // but for the black between two scenes
 };
 // A window over the bottom screen, whatever is under it: something to answer or to read. It is all that is shown of that screen then
 struct Ask {
@@ -110,6 +112,7 @@ public:
         return p.layer = is_menu(now_[screen]), p.skip = p.layer && part_[screen] != CONTENT, p;
     }
     pica::gpu::Plan draw(const pica::gpu::Flat &flat) override;
+    void deep(int screen) override { more_[screen] = true, deep_ |= !screen; }
     pica::gpu::Picture done(int screen) override;
 
 private:
@@ -137,6 +140,14 @@ private:
     pica::gpu::Plan menu(const pica::gpu::Flat &flat);
     pica::gpu::Plan signs(const pica::gpu::Flat &flat);
     void asks(const pica::gpu::Flat &flat);
+    // After an answer the game may fade to black, load for half a second, and fade in again with a menu. Until all of that menu is there the
+    // scene stays as it was: `answered_` counts the top screen's pictures since the question, `held_` those that had nothing to show
+    static constexpr int SOON = 150, LONGEST = 60, NEVER = 1 << 20;
+    int answered_ = NEVER, held_ = 0, early_ = 0; // early_: of those, the menu's own
+    bool more_[2] = {}, dark_[2] = {}, deep_ = false; // this picture has something but the black that comes over all of it; that; and 3D, above
+    bool lit_ = false; // and what comes then doesn't fade in
+    int lit_left_ = 0;
+    bool holds(int screen);
     bool veiled_ = false; // there has been a shade over all of the bottom screen, which comes under a window
     pica::gpu::Plan results(const pica::gpu::Flat &flat);
     pica::gpu::Plan battle(const pica::gpu::Flat &flat);

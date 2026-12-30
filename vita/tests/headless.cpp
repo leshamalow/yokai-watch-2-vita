@@ -258,14 +258,62 @@ void compose_now() {
     if (!pictures_folder.empty()) write_png(pictures_folder + "/" + std::to_string(number++) + "-" + layout::SCENE_NAMES[director.scene()] + ".png", rows.data(), compose::WIDTH, compose::HEIGHT);
 }
 
+// FILM=<from>-<to>, in seconds: each picture the console would show then, as frontend_vita.cpp decides it, by how light its left and right
+// halves are, how much of it is plain black or white, and how long the one before it stayed
+void film(int screen) {
+    static double from = -1, to = -1;
+    static const bool wanted = [] { const char *f = std::getenv("FILM"); return f && std::sscanf(f, "%lf-%lf", &from, &to) == 2; }();
+    if (!wanted || screen) return;
+    static backend::Image *before = nullptr, *cards_before = nullptr;
+    static layout::View view_before;
+    static double last = 0;
+    static layout::Waiting waiting;
+    const double now = seconds();
+    if (now < from || now > to) return;
+    layout::View v;
+    layout::Scene scene;
+    {
+        std::lock_guard lk(director_lock);
+        v = director.view(), scene = director.scene();
+    }
+    const hud::Sight sight = tracker.sight();
+    const bool same = v.screen == view_before.screen && v.overlay == view_before.overlay;
+    if (same && latest_image[0] == before && cards_image == cards_before) return;
+    const bool layers[2] = {latest_image[0] && pica::gpu::is_layer(latest_image[0]), latest_image[1] && pica::gpu::is_layer(latest_image[1])};
+    if (waiting.wait(v, sight, layers, cards_image, latest_image[0], now)) return;
+    before = latest_image[0], cards_before = cards_image, view_before = v;
+    static backend::Image *sources[compose::SOURCES];
+    sources[0] = latest_image[0], sources[1] = latest_image[1], sources[2] = marks::picture(), sources[3] = cards_image;
+    for (int k = 0; k < pica::gpu::KEPT; k++) sources[compose::UNDER_TOP + k] = pica::gpu::kept(k);
+    if (!sources[0] || !sources[1]) return;
+    static hud::Arrangement a;
+    if (v.screen == layout::TOP || hud::is_menu(v.overlay)) hud::arrange(v.overlay, sight, v.player, &a, v.strength);
+    else a.piece_count = 1, a.spot_count = 0, a.pieces[0] = {}, a.pieces[0].source = compose::BOTTOM, a.pieces[0].from = {0, 0, 320, 240}, a.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
+    static std::vector<uint32_t> rows;
+    compose_pc(a, sources, &rows);
+    double light[2] = {};
+    int black = 0, white = 0, all = 0;
+    for (int y = 0; y < compose::HEIGHT; y += 4)
+        for (int x = 0; x < compose::WIDTH; x += 4) {
+            const uint32_t c = rows[size_t(y) * compose::WIDTH + x];
+            const int r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255;
+            light[x >= compose::WIDTH / 2] += (r + g + b) / 3.0, black += r + g + b < 24, white += r + g + b > 738, all++;
+        }
+    LOG("film: %.2f, %3.0f ms, %s scene, %s, signs %s: light %.0f and %.0f, %d%% black, %d%% white", now, (now - last) * 1000, layout::SCENE_NAMES[scene], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay],
+        light[0] * 2 / all, light[1] * 2 / all, black * 100 / all, white * 100 / all);
+    last = now;
+}
+
 void shown(int screen, backend::Image *image) {
     if (!screen && pica::gpu::is_layer(image)) {
         cards_image = image;
         if (compose_wanted > 0 && hud::is_menu(tracker.sight().menu) && tracker.sight().composed) compose_now();
+        film(screen);
         return;
     }
     latest_image[screen] = image;
     if (!screen && compose_wanted > 0) compose_now();
+    film(screen);
     // BLIND: hardly any looking at the pictures, which is faster. But now and then: until then Direct3D keeps all it has been given
     if (static const bool blind = std::getenv("BLIND"); blind && perf_vita::frames[screen]++ % 16) return;
     auto &p = from_gpu[screen];
