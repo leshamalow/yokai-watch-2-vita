@@ -84,7 +84,7 @@ struct Waiting {
         if (nothing) gone = top;
         if (early || out) {
             if (since == 0) since = now;
-            if (now - since < (!out ? 0.4 : sight.leads && !sight.scenery ? 0.6 : 1.5)) return true;
+            if (now - since < (out ? 1.5 : 0.4)) return true;
         } else since = 0;
         gone = top;
         return menu = hud::is_menu(view.overlay), false;

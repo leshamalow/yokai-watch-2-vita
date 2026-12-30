@@ -879,6 +879,12 @@ Ce qui change :
 Contrôlé sur PC en simulant 0,7 s par programme (`LATE_SHAPES=700`) : remplaçants au début, puis plus aucun, et les mêmes écarts avec
 le rendu de référence que la version d'avant (0,28 à 0,47 % dans la rue). **À mesurer sur console.**
 
+**Les textures font de la place entre deux images, plus au milieu.** À la fin du même journal il restait 0,5 Mo sur les 76 de la puce : les textures des lieux
+passés s'accumulent. Chaque nouvelle texture devait alors en effacer une au milieu d'une image (ce qui coupe le dessin en deux), et attendre que la puce ait tout fini, pour une
+texture vue plusieurs rues plus tôt. Maintenant, sous 3 Mo libres, les plus vieilles s'en vont d'un coup entre deux listes de commandes jusqu'à 8 Mo (`keep_room`), et
+l'attente n'a plus lieu quand la puce a noté qu'elle en a fini (`gxm::scene_done`). La taille des images peut aussi remonter quand il n'y a plus que de vieilles textures à enlever.
+Contrôlé sur PC avec une mémoire réduite (`POOL=30` à `44`) : mêmes écarts avec le rendu de référence, et la place revient.
+
 **Trace des images en retard.** Toutes les 5 s, le journal donne les images arrivées plus de 50 ms après la précédente, avec ce qui a pris
 ce temps : listes de commandes, programmes, textures, attente de la puce, lecture du dump (`late:` dans `perf_vita.cpp`).
 

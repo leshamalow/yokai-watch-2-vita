@@ -198,7 +198,7 @@ void report(uint64_t elapsed) {
         "%d fills of %d done; ms a second: checking textures %.0f, converting them %.0f, copies %.0f, waiting for the GPU %.0f",
         g.gpu_draws, g.shapes, g.foggy, g.stencils, g.scenes, g.cpu_draws, why.c_str(), g.left_out, g.loads, g.readbacks, g.copied, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
         double(g.copy_us) / 1000 / s, double(g.wait_us) / 1000 / s);
-    LOG("gpu: %d draws with earlier pictures' vertices, %d of them changed without notice; %d let nothing through, %d drawn in two steps, %d out of sight, %d by a stand-in", g.kept, g.stale_meshes, g.covering, g.twice, g.unseen, g.stand_ins);
+    LOG("gpu: %d draws with earlier pictures' vertices, %d of them changed without notice; %d let nothing through, %d drawn in two steps, %d out of sight, %d by a stand-in; %d textures dropped", g.kept, g.stale_meshes, g.covering, g.twice, g.unseen, g.stand_ins, g.dropped);
     report_late();
     if (int n = backend::take_failures()) LOG("gpu: %d draws REFUSED by sceGxm", n);
     if (int all = looks.exchange(0)) {

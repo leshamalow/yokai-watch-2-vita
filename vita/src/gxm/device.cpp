@@ -210,6 +210,8 @@ void end(Work work) {
     ok("sceGxmEndScene", sceGxmEndScene(ctx, nullptr, &note));
     ended = number;
 }
+uint32_t last_scene() { return ended; }
+bool scene_done(uint32_t number) { return int32_t(*sceGxmGetNotificationRegion() - number) >= 0; }
 Work busy_with() {
     uint32_t last = ended, done = *sceGxmGetNotificationRegion();
     return done == last ? WORKS : Work(works[(done + 1) % std::size(works)].load());

@@ -196,8 +196,19 @@ bool init() {
 }
 bool etc1() { return true; }
 
+// POOL=<MB>: as if there were only so much memory for images, as on the console
+static std::atomic<long long> used_in_all{0};
+static long long pool() {
+    static const long long all = std::getenv("POOL") ? std::atoll(std::getenv("POOL")) << 20 : 0;
+    return all;
+}
+static long long bytes_of(Kind kind, int w, int h) { return kind == Kind::Etc1 ? w * h / 2 : (kind == Kind::Target ? (w + 63) & ~63 : w) * h * 4; }
+
 Image *create(Kind kind, int w, int h) {
     std::lock_guard lk(gpu_lock);
+    const long long bytes = bytes_of(kind, w, h);
+    if (pool() && used_in_all + bytes > pool()) return nullptr;
+    used_in_all += bytes;
     auto *i = new Image{kind, w, h, {}};
     i->memory.resize(size_t(w) * h);
     D3D11_TEXTURE2D_DESC d{UINT(w), UINT(h), 1, 1, kind == Kind::Table ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
@@ -210,10 +221,11 @@ Image *create(Kind kind, int w, int h) {
 void destroy(Image *i) {
     std::lock_guard lk(gpu_lock);
     i->target->Release(), i->view->Release(), i->texture->Release();
+    used_in_all -= bytes_of(i->kind, i->width, i->height);
     delete i;
 }
 void is_of_screen(Image *, int) {}
-size_t room_left() { return 64 << 20; }
+size_t room_left() { return pool() ? size_t(std::max(pool() - used_in_all, 0ll)) : 64 << 20; }
 int width(const Image *i) { return i->width; }
 int height(const Image *i) { return i->height; }
 uint32_t *pixels(Image *i, int *stride) { return *stride = i->width, i->memory.data(); }

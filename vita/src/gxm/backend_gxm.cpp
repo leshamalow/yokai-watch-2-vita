@@ -128,8 +128,12 @@ bool depths_stay = false;   // this too
 // Scenes are only waited for when the processor needs an image they use. The GPU does them in order, so
 // one can draw from what the last one drew
 uint32_t scene = 1, finished = 0; // the one being put together; all up to `finished` are done
+uint32_t noted[256];              // the number the GPU notes when it is done with each of the last ones
+void scene_ended() { noted[scene % 256] = gxm::last_scene(), scene++; }
 void wait_for(uint32_t which) {
     if (which <= finished) return;
+    // Mostly it is long done with it: a texture that makes room for another was last seen streets ago. It is never 200 scenes behind
+    if (which < scene && (scene - which > 200 || gxm::scene_done(noted[which % 256]))) return;
     sceGxmFinish(gxm::context());
     finished = scene - 1, ring_at = drawing ? ring_at : 0;
 }
@@ -235,7 +239,7 @@ gxm::Work work_of(const Image *i) { // the game's screens are on their side unti
 void restart() {
     gxm::end(work_of(drawing));
     sceGxmFinish(gxm::context());
-    finished = scene++, ring_at = 0;
+    finished = scene, scene_ended(), ring_at = 0;
     drawing->scene = scene;
     if (drawing_depth) {
         drawing_depth->scene = scene;
@@ -596,7 +600,7 @@ void draw(Program *p, const Sampler samplers[SAMPLERS], const Uniforms &uniforms
 
 void end() {
     gxm::end(work_of(drawing));
-    scene++;
+    scene_ended();
     drawing = nullptr, drawing_depth = nullptr;
     gpu_lock.unlock();
 }
@@ -645,7 +649,7 @@ void show(const compose::Piece *pieces, int count, backend::Image *const picture
             draw_now(batches[i].whole && batches[i].fine && fine ? fine : batches[i].whole && whole_only ? whole_only : batches[i].flat && flat ? flat : program, s, u, to + batches[i].first, batches[i].count);
         }
         gxm::end_frame_scene();
-        scene++;
+        scene_ended();
     }
     gxm::show_frame();
 }

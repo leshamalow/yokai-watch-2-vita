@@ -64,6 +64,8 @@ enum Work { TOP, BOTTOM, SMALL, COPY, SCREEN, WORKS };
 extern const char *const WORK_NAMES[WORKS];
 void end(Work work = SCREEN);
 Work busy_with(); // now, or WORKS for nothing. Any thread
+uint32_t last_scene();          // the number of the one that has been ended last
+bool scene_done(uint32_t number); // whether the GPU is through with that one, without waiting
 
 // the same for the screen: end_frame() shows what was drawn since begin_frame()
 bool begin_frame();

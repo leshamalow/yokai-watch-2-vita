@@ -273,6 +273,31 @@ bool make_room() {
     return false;
 }
 
+// In good time, between two pictures: to make room in the middle of one takes it apart, and all that comes with a new place makes room
+// for itself, one after the other
+std::atomic<size_t> could_go{0}; // bytes of textures that haven't been used for some seconds
+void keep_room() {
+    constexpr uint32_t OLD = 300;
+    constexpr size_t LEAST = 3 << 20, ENOUGH = 8 << 20;
+    auto bytes = [](const Cached &c) { return size_t(backend::width(c.image)) * size_t(backend::height(c.image)) * (c.kind == backend::Kind::Etc1 ? 1 : 8) / 2; };
+    const bool full = backend::room_left() < LEAST;
+    if (!full && list % 64) return;
+    std::vector<std::pair<uint32_t, const std::array<uint32_t, 4> *>> old;
+    size_t all = 0;
+    for (auto &[key, c] : textures)
+        if (c.used + OLD < list) old.emplace_back(c.used, &key), all += bytes(c);
+    if (full) {
+        std::sort(old.begin(), old.end());
+        for (auto &[used, key] : old) {
+            if (backend::room_left() >= ENOUGH) break;
+            auto it = textures.find(*key);
+            all -= bytes(it->second);
+            backend::destroy(it->second.image), textures.erase(it), report.dropped++;
+        }
+    }
+    could_go = all;
+}
+
 Image *create(backend::Kind kind, uint32_t w, uint32_t h) {
     for (;;) {
         if (Image *i = backend::create(kind, int(w), int(h))) return i;
@@ -1000,7 +1025,7 @@ bool room_for(int screen, int which) {
         const Detail &d = screen ? BOTTOM_DETAILS[k] : TOP_DETAILS[k];
         return k ? size_t((d.rows + 63) & ~63) * size_t(d.columns) * 4 * 6 : size_t(0);
     };
-    return bytes(which) + (6 << 20) < backend::room_left() + bytes(wanted_detail[screen]);
+    return bytes(which) + (6 << 20) < backend::room_left() + could_go + bytes(wanted_detail[screen]);
 }
 
 // Pictures that are done with. The GPU, or the screen, may still have to do with them for a moment
@@ -1044,6 +1069,7 @@ void begin_list() {
     }
     list++, rechecked = 0;
     tidy_meshes();
+    keep_room();
 }
 
 void top_shows(uint32_t address) {
