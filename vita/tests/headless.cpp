@@ -803,7 +803,8 @@ Input input() {
         last = seen;
     }
     if (layout::View v = director.view(); other || v.screen != before.screen || v.overlay != before.overlay) {
-        LOG("layout: %.1f s, %s scene, %s screen, signs: %s", s, layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay]);
+        LOG("layout: %.1f s, %s scene, %s screen, signs: %s%s", s, layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay],
+            v.overlay == hud::ASKING ? (", " + std::to_string(tracker.sight().ask.count) + " answers").c_str() : "");
         before = v;
     }
     tracker.show(before.overlay);

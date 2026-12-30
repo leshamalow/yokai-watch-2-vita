@@ -404,7 +404,19 @@ La mémoire réservée aux images passe de 64 à 88 Mo, sur les 128 de la puce. 
 **Vérifié sur PC** : 254 changements de taille au hasard dans la rue et les menus, 256 sur le trajet de la loupe et dans un combat, sans plantage ni image vide. À chaque taille, l'image finale est bien orientée et cadrée (écart moyen de 1 à 8 sur 255 avec l'ancienne, 30 à 88 si on la retourne), et plus fine :
 20 à 40 % de contraste en plus d'un point au suivant. Le choix du palier a son propre test, contre une puce simulée (`detail_test.cpp`).
 
-**Après, sur console : à relever.** Le journal donne la taille toutes les cinq secondes (`picture: drawn at ...`) et la raison de chaque changement (`picture: rung ...`).
+**Après, sur console** (journal du 30 décembre, 0 h 37, version `b4a3044`). La console monte d'elle-même **au plus haut palier, 960 x 544 avec l'écran du bas en 640 x 480**, une
+dizaine de secondes après l'arrivée dans la rue, et y reste :
+
+| | Rue | Boutique | Menu d'achat |
+|---|---|---|---|
+| Images par seconde | 28,2 à 29,8 ; **22 à 25 pendant les 35 s où des programmes se compilaient** | 29,2 à 30 | 29,4 à 30 |
+| Puce occupée | 67 à 74 % (22 à 25 ms par image) | 43 à 67 % | 35 % |
+| Fil principal du jeu | 35 à 44 % d'un cœur | 30 à 41 % | 16 % |
+| Fil de la puce | 28 à 32 % | 25 à 34 % | 26 % |
+
+C'est 4,3 fois les points affichés la veille (400 x 240) pour le même temps de puce. La baisse à 22-25 venait des programmes compilés en pleine partie, corrigé depuis (voir
+« Programmes compilés en arrière-plan »). **Loupe et combat : pas encore mesurés à cette résolution.** Le journal donne la taille toutes les 30 s (`picture: drawn at ...`) et la raison de chaque
+changement (`picture: rung ...`).
 
 #### Étape 4 : l'écran d'accueil
 

@@ -155,6 +155,7 @@ std::string path_of(uint64_t hash) {
 struct Known {
     const char *name = "";
     bool vertex = false, listed = false; // listed: nobody has asked for it yet
+    bool counted = false;                // in listed_all, and not in listed_done yet
     enum : uint8_t { ASKED, HERE, FAILED } state = ASKED;
     std::string source;      // until it is here
     uint8_t *data = nullptr; // for good: the patcher keeps using it
@@ -167,9 +168,14 @@ std::mutex known_lock;
 std::condition_variable read_ready, compile_ready;
 std::atomic<int> listed_all{0}, listed_done{0}; // of those that had to be compiled
 
-// with known_lock: what has been found or made is kept, unless somebody was faster
+// both with known_lock
+void settled(Known &k) {
+    if (k.counted) k.counted = false, listed_done++;
+}
+// what has been found or made is kept, unless somebody was faster
 void arrived(uint64_t hash, uint8_t *data, uint32_t size) {
     Known &k = known[hash];
+    settled(k);
     if (k.state == Known::HERE) return std::free(data);
     k.data = data, k.size = size, k.state = data ? Known::HERE : Known::FAILED;
     std::string().swap(k.source);
@@ -246,7 +252,7 @@ void *read_ahead(void *) {
         Known &k = known[hash];
         if (data) arrived(hash, data, size);
         else if (k.state == Known::ASKED) {
-            if (k.listed) listed_all++, to_compile.push_back(hash);
+            if (k.listed) k.counted = true, listed_all++, to_compile.push_back(hash);
             else to_compile.push_front(hash);
             compile_ready.notify_one();
         }
@@ -261,7 +267,6 @@ void *compile_ahead(void *) {
         const uint64_t hash = to_compile.front();
         to_compile.pop_front();
         Known &k = known[hash]; // stays where it is
-        const bool listed = k.listed;
         if (k.state == Known::ASKED) {
             const std::string source = k.source;
             lk.unlock();
@@ -279,7 +284,6 @@ void *compile_ahead(void *) {
             lk.lock();
             arrived(hash, data, size);
         }
-        listed_done += listed && k.listed;
     }
 }
 
@@ -314,9 +318,10 @@ bool prepare(const char *name, const std::string &source, bool vertex) {
     if (!start_threads()) return true;
     if (!fresh && !k.listed) return false;
     // wanted now: before those that only may be
+    settled(k);
     if (fresh) k.name = name, k.vertex = vertex, k.source = source;
     else if (std::find(to_compile.begin(), to_compile.end(), hash) != to_compile.end()) {
-        k.listed = false, listed_done++;
+        k.listed = false;
         to_compile.push_front(hash), compile_ready.notify_one();
         return false;
     }
