@@ -36,7 +36,7 @@ static void compare(const std::string &path, size_t size, const char *what) {
 int main(int, char **argv) {
     std::string dir = argv[1];
     std::mt19937 rng(7);
-    data.resize(20 * 1000 * 1000 + 123);
+    data.resize(41 * 1000 * 1000 + 123);
     for (char &c : data) c = char(rng());
     const size_t PART = 1 << 20;
     write(dir + "/whole.3ds", 0, data.size());
@@ -48,8 +48,8 @@ int main(int, char **argv) {
         write(dir + "/cut.3ds" + ext, at, std::min(PART, data.size() - at));
     }
     shim_most = 0;
-    compare(dir + "/cut.3ds.000", data.size(), "20 parts");
-    expect(shim_most <= 12, "at most 12 files open");
+    compare(dir + "/cut.3ds.000", data.size(), "40 parts");
+    expect(shim_most <= 24, "at most 24 files open");
     write(dir + "/cut.3ds.007", 7 * PART, PART / 2); // cut short while copying
     compare(dir + "/cut.3ds.000", 7 * PART + PART / 2, "stops at an incomplete part");
     std::remove((dir + "/cut.3ds.007").c_str());

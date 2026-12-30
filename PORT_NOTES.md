@@ -507,6 +507,12 @@ Causes :
 
 Le chargement du jeu lui-même (environ 0,5 s) reste : c'est une image fixe, pas du noir.
 
+Sur la console il est plus long, à cause de la carte : ouvrir ce menu lit 1,4 à 2,2 Mo par petits morceaux pris dans tout le dump, en 345 à 572 ms
+(4 Mo/s, contre 15 pour une grande lecture). `big_file.cpp` garde donc **les 12 derniers mégaoctets lus** en mémoire, par blocs de 64 Ko, hors du tas
+du jeu (38 Mo étaient libres en jeu), et 24 morceaux du dump ouverts au lieu de 12. La première ouverture d'un menu lit encore la carte ; les suivantes
+non. Le journal dit ce qui a été retrouvé (`KB still there`). Contrôlé sur PC : 18 000 lectures au hasard, trois fils à la fois, aucune
+différence, avec et sans la mémoire. **Le gain sur console n'est pas mesuré.**
+
 #### Touches et zones tactiles
 
 Exploration :

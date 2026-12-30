@@ -181,7 +181,7 @@ void report(uint64_t elapsed) {
         double(frame - frames_before) / s, commands, (long long)(double(pica::vertex_count.exchange(0)) / s), vertices, ms(pica::time_raster),
         ms(pica::time_transfer));
     frames_before = frame;
-    if (int64_t bytes = big_file_bytes.exchange(0)) LOG("dump: %d KB read in %d ms", int(bytes >> 10), int(big_file_us.exchange(0) / 1000));
+    if (int64_t bytes = big_file_bytes.exchange(0), kept = big_file_kept.exchange(0); bytes || kept) LOG("dump: %d KB read in %d ms, %d KB still there", int(bytes >> 10), int(big_file_us.exchange(0) / 1000), int(kept >> 10));
     if (!pica::gpu::active()) return;
     pica::gpu::Report g = pica::gpu::take_report();
     std::string why;
