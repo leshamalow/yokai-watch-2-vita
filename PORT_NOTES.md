@@ -10,7 +10,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Exécution sur une vraie Vita | Le jeu démarre, charge une partie et se joue dans la rue (essai du joueur, 28 décembre, 23 h 19) |
 | Rendu par la puce de la Vita | Fait : 2D, 3D, éclairage, brouillard, sommets. Contrôle au lancement conforme, 100 sur 100 et 25 sur 25 |
 | Décors | Complets autour de la maison, confirmé sur console |
-| Vitesse dans la rue | **28 à 30 vraies images par seconde** (console, 29 décembre, 18 h 48), 26 à 29 à 21 h dans les endroits les plus chargés, puis **29,5 en moyenne après correction** (23 h 35). Résolution montée depuis, jusqu'à 960 x 544 selon la charge : voir « Optimisation et résolution » ; à mesurer sur console |
+| Vitesse dans la rue | **28 à 30 vraies images par seconde** (console, 29 décembre, 18 h 48), 26 à 29 à 21 h dans les endroits les plus chargés, puis **29,5 en moyenne après correction** (23 h 35). Résolution montée depuis, jusqu'à 960 x 544 selon la charge : voir « Optimisation et résolution »  |
 | Sauvegarde | Celle du jeu fini est en place et se charge, confirmé sur console |
 | Un seul écran | Image du haut sur toute la Vita, avec les signes utiles de l'écran du bas autour (exploration, combat, résultats) ; **SELECT** montre l'écran du bas entier. Exploration, combat et résultats vus sur console. **Nouvelle disposition du 29 décembre au soir** (ordres à gauche, mini-jeux découpés, carte compacte avec zoom) : vérifiée sur PC seulement |
 | Loupe Yo-kai | Marche sur console (29 décembre, 11 h 30) : stencil conforme, Yo-kai attrapé. **Fluide, 28,6 à 30 images par seconde** (journal de 17 h 28), contre 17 à 19 avant la correction : voir « Lenteur de la loupe » |
