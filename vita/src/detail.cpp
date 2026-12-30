@@ -19,6 +19,8 @@ void Governor::begin(int kind, bool menu, int first) { kinds_[kind].menu = menu,
 bool Governor::enter(int kind, double now) {
     if (kind == kind_) return false;
     const Rung before = wanted();
+    // a menu is lighter than any place it is opened from: the first time, too, there is no need for another size
+    if (Kind &k = kinds_[kind]; !k.seen) k.seen = true, k.at = k.menu ? std::max(k.at, kinds_[kind_].at) : k.at;
     kind_ = kind, easy_ = late_ = 0, changed_ = now;
     return before.top != wanted().top || before.bottom != wanted().bottom;
 }

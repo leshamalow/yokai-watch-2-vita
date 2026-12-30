@@ -416,6 +416,34 @@ puis mises en 256 couleurs par `indexed_png.py`. Le bas droite du fond est laiss
 - `CMakeLists.txt` embarque ces fichiers pour les jeux `yw2_*`. Le VPK a été relu : archive intacte, formats et sommes de contrôle des images, `param.sfo`, et chaque image citée par le modèle est présente.
 - L'image de lancement reste à l'écran jusqu'à la première image du jeu. Une barre jaune en bas de l'écran titre et des menus montre l'avancement des programmes de la puce que la console compile après une mise à jour.
 
+### Batterie
+
+Jusqu'ici la console tournait toujours au maximum (444 MHz, puce à 222, bus à 222), même dans un menu où le processeur le plus chargé
+travaille 26 % du temps et la puce 35 %. `power.h` choisit maintenant les fréquences une fois par seconde, d'après la charge mesurée :
+
+| Ce qui est montré | Processeur | Puce | Bus | Marge gardée |
+|---|---|---|---|---|
+| Menu, écran-titre, film | 222 MHz au plus bas | 111 | 166 | 40 % du processeur, 25 % de la puce |
+| Dialogue, question | 266 | 166 | 166 | 44 %, 35 % |
+| Exploration, loupe, combat | 444 ; 333 si le lieu est léger | 222 ; 166 si léger | 222 | 55 %, 40 % |
+| Chargement, changement de scène, bouton d'un menu | 444 tout de suite | 222 | 222 | |
+
+- **Le jeu passe avant la batterie.** Une image en retard, 0,12 s sans image ou un changement de scène remettent tout au maximum en 3 ms. Après un
+  retard, il y reste 4 s, puis 8, 16, jusqu'à 60 si cela se répète. En jeu, on ne descend que d'un cran à la fois.
+- La taille des images (`detail.h`) se règle toujours comme si la puce était à 222 MHz : baisser la fréquence n'enlève rien à la netteté.
+- `clocks=full` dans `ux0:data/clockwork/layouts.txt` garde tout au maximum, comme avant.
+
+**Attentes actives.** Aucune boucle ne tournait à vide : c'est l'affichage (vsync) et le jeu (30 images par seconde) qui donnent le rythme, par de vraies attentes.
+En revanche, la bibliothèque pthread de VitaSDK réveille chaque fil qui attend après 0,5 ms, 1, 2... puis toutes les 100 ms, pour voir s'il a été annulé, ce que
+personne ne fait ici. Une douzaine de fils étaient concernés. `pte_osSemaphoreCancellablePend` est remplacé à l'édition de liens par une attente simple. Le suivi de la puce
+regarde toutes les 3 ms au lieu de 2.
+
+**Carte mémoire.** Le journal écrivait deux à trois fois par seconde. Après la première minute, ses lignes sont regroupées et écrites toutes les 8 s ; le rapport vient toutes les
+30 s au lieu de 5 (`log=full` : toutes les 10 s). Les 12 Mo du dump gardés en mémoire évitent de relire les mêmes menus et les mêmes lieux.
+
+Le journal donne maintenant la fréquence moyenne, la charge de la batterie, sa capacité restante en mAh et sa température (`power:`). La règle est testée avec les
+charges relevées sur la console (`power_test.cpp`) ; **l'économie réelle reste à mesurer**, par la baisse des mAh sur dix minutes, avec et sans `clocks=full`.
+
 ### La puce dessine à côté du jeu
 
 Sur la 3DS, la puce graphique est un autre processeur : le jeu lui confie une liste et continue. Ici, le fil qui la confiait

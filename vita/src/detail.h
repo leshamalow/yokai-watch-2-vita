@@ -31,7 +31,7 @@ public:
 private:
     struct Kind {
         int at = 2;
-        bool menu = false;
+        bool menu = false, seen = false;
         int barred = RUNGS;     // this one and above were too much
         double until = 0, hold = 15;
     } kinds_[KINDS];

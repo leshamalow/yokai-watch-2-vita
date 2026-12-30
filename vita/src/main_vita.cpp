@@ -115,7 +115,7 @@ void *game_main(void *) {
 } // namespace
 
 int main() {
-    scePowerSetArmClockFrequency(444);
+    scePowerSetArmClockFrequency(444); // to start with: see power.h
     scePowerSetBusClockFrequency(222);
     scePowerSetGpuClockFrequency(222);
     scePowerSetGpuXbarClockFrequency(166);

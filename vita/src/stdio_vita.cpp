@@ -13,6 +13,9 @@
 #include <thread>
 #include <unistd.h>
 
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+
 namespace {
 std::mutex log_lock, files_lock;
 std::mutex write_lock; // the order of what is written; taken before log_lock
@@ -38,7 +41,8 @@ void write_waiting() {
 }
 
 // A write to the memory card takes from 1 to 200 ms, which the thread that logs would spend waiting,
-// at times with the kernel's lock. A crash loses the lines of the last write at most
+// at times with the kernel's lock. It also takes energy: after the first minute the lines are put together for some seconds.
+// A crash that isn't seen coming loses those; flush_log() is for the others
 void start_log_writer() {
     {
         std::lock_guard lk(log_lock);
@@ -50,6 +54,7 @@ void start_log_writer() {
                 std::unique_lock lk(log_lock);
                 log_ready.wait(lk, [] { return !waiting.empty(); });
             }
+            if (sceKernelGetProcessTimeWide() > 60000000) sceKernelDelayThread(8000000);
             write_waiting();
         }
     }).detach();

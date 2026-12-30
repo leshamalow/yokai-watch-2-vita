@@ -15,6 +15,7 @@
 #include "log.h"
 #include "perf_vita.h"
 #include "platform.h"
+#include "power.h"
 #include "presses.h"
 
 #include <algorithm>
@@ -91,8 +92,8 @@ void size_pictures(layout::Scene scene, uint32_t pictures) {
     }
     if (now - from.at >= 0.5) {
         const perf_vita::GpuTime t = perf_vita::gpu_time();
-        const float looks = float(std::max(t.looks - from.gpu.looks, 1u));
-        const detail::Load load{float(t.busy - from.gpu.busy) / looks, float(t.top - from.gpu.top) / looks, float(t.bottom - from.gpu.bottom) / looks, float(double(pictures - from.pictures) / (now - from.at))};
+        const double looks = std::max(t.looks - from.gpu.looks, 1.0);
+        const detail::Load load{float((t.busy - from.gpu.busy) / looks), float((t.top - from.gpu.top) / looks), float((t.bottom - from.gpu.bottom) / looks), float(double(pictures - from.pictures) / (now - from.at))};
         const detail::Rung next = governor.next();
         if (governor.measure(load, pica::gpu::room_for(0, next.top) && pica::gpu::room_for(1, next.bottom), now)) {
             other = true;
@@ -101,6 +102,16 @@ void size_pictures(layout::Scene scene, uint32_t pictures) {
         from = {now, t, pictures};
     }
     if (other) pica::gpu::set_detail(0, governor.wanted().top), pica::gpu::set_detail(1, governor.wanted().bottom);
+}
+
+// How much of the console that takes (power.h), and when more is about to be needed
+void save_power(layout::Scene scene, const hud::Sight &sight) {
+    using namespace layout;
+    const bool menu = scene == MENU || scene == BACKDROP || scene == DUAL, talk = scene == QUESTION || (scene == FIELD && (sight.talking || sight.ask.there));
+    const bool plain = (scene == CUTSCENE || scene == OTHER) && !sight.scenery; // a film, a title
+    perf_vita::now_showing(menu || plain ? power::STILL : talk ? power::TALK : power::PLAY);
+    static Scene before = SCENES;
+    if (scene != before) before = scene, perf_vita::hurry(1.5);
 }
 
 uint32_t *buffers[2];
@@ -213,6 +224,7 @@ void display_loop_gpu() {
         hud::Sight sight = tracker.sight();
         layout::View v = arrange(&sight);
         size_pictures(director.scene(), shown[0].count);
+        save_power(director.scene(), sight);
         double now = seconds();
         bool same = v.screen == shown_view.screen && v.overlay == shown_view.overlay, news[2] = {shown[0].count != shown_count[0], shown[1].count != shown_count[1]};
         // the bottom screen's signs go with the next picture of the top one, which is on its way: both come thirty times a second
@@ -352,6 +364,11 @@ Input input() {
     }
     static Presses presses;
     presses.keep(in, pica::pictures(), seconds());
+    // an answer or a page of a menu may have much to load, and has to come at once
+    constexpr uint32_t ANSWERS = BTN_A | BTN_B | BTN_X | BTN_Y | BTN_L | BTN_R | BTN_START;
+    static uint32_t held = 0;
+    if ((in.buttons & ~held & ANSWERS) || (in.touching && !(held >> 31))) perf_vita::hurry(0.7);
+    held = (in.buttons & ANSWERS) | uint32_t(in.touching) << 31;
     return in;
 }
 
@@ -424,6 +441,8 @@ void init() {
     if (std::ifstream in(platform::data_dir() / "layouts.txt"); in) { // the player's own wishes, if any
         std::string lines{std::istreambuf_iterator<char>(in), {}};
         director.choose(lines);
+        if (lines.find("clocks=full") != std::string::npos) perf_vita::keep_clocks();
+        if (lines.find("log=full") != std::string::npos) perf_vita::report_every = 10;
         if (auto at = lines.find("detail="); at != std::string::npos && lines[at + 7] >= '0' && lines[at + 7] <= '9') pica::gpu::set_detail(0, lines[at + 7] - '0'), detail_fixed = true;
     }
     if (game_code::linked() && gpu_mode() != pica::gpu::Mode::Off) {

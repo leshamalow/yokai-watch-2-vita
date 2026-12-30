@@ -70,6 +70,7 @@ add_executable(eboot
     # the Vita's own
     src/big_file.cpp
     src/detail.cpp
+    src/power.cpp
     src/frontend_vita.cpp
     src/game_code_vita.cpp
     src/hud.cpp
@@ -135,7 +136,7 @@ if(FUNCTION_ORDER)
 endif()
 # replaced by src/perf_vita.cpp and src/stdio_vita.cpp, which say why
 target_link_options(eboot PRIVATE -Wl,--wrap=pthread_create -Wl,--wrap=_ZNSt6thread20hardware_concurrencyEv
-    -Wl,--wrap=fopen -Wl,--wrap=fclose)
+    -Wl,--wrap=fopen -Wl,--wrap=fclose -Wl,--wrap=pte_osSemaphoreCancellablePend)
 # libstdc++ refers to pthread functions weakly, which doesn't pull them out of a static library: the
 # missing ones would be null pointers. Hence the whole library (checked by check_weak.cmake)
 target_link_libraries(eboot PRIVATE
