@@ -138,6 +138,8 @@ View Director::view() const {
 
 bool Director::all_act() const { return shown() == ACTS_ON[scene_] || scene_ == QUESTION || overlay() == hud::ASKING || (scene_ == BATTLE && overlay() != hud::NONE); }
 
+bool Director::opens(const frontend::Input &game) const { return scene_ == FIELD && !talking_ && !asked() && ((game.buttons & (frontend::BTN_X | frontend::BTN_START)) || game.touching); }
+
 void Director::pick(int by) {
     int count = sight_.zero ? hud::ORDERS : int(hud::ZERO);
     player_.pick = (std::min(player_.pick, count - 1) + by + count) % count;

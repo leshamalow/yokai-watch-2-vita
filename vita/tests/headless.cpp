@@ -820,6 +820,7 @@ Input input() {
     }
     uint32_t held = in.buttons;
     if (director.act(&in, finger, s)) LOG("layout: %.1f s, SELECT or a finger, %s screen", s, layout::SCREEN_NAMES[director.shown()]);
+    if (director.opens(in)) tracker.expect();
     static uint32_t kept_back = 0;
     if (uint32_t k = held & ~in.buttons & ~uint32_t(BTN_SELECT); k != kept_back)
         if (kept_back = k) LOG("layout: %.1f s, buttons %x are not for the game", s, k);

@@ -362,6 +362,7 @@ Input input() {
         std::lock_guard frame(frame_lock);
         fresh = true, frame_ready.notify_one();
     }
+    if (director.opens(in)) tracker.expect();
     static Presses presses;
     presses.keep(in, pica::pictures(), seconds());
     // an answer or a page of a menu may have much to load, and has to come at once

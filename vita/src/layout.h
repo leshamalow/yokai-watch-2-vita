@@ -104,6 +104,9 @@ public:
     // `now`: for the lens
     bool act(frontend::Input *in, Finger finger, double now = 0);
 
+    // whether that opens a menu from the street, soon: Yo-kai Watch 2 has the Yo-kai Pad on X, and more of them on the icons
+    bool opens(const frontend::Input &game) const;
+
     Scene scene() const { return scene_; }
     Screen shown() const { return chosen_[scene_] ? Screen(chosen_[scene_] - 1) : home(); }
     hud::Overlay overlay() const;

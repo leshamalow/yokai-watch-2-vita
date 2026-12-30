@@ -203,7 +203,10 @@ Plan Tracker::draw(const Flat &f) {
 void Tracker::asks(const Flat &f) {
     const float x0 = std::max(f.x0, 0.0f), y0 = std::max(f.y0, 0.0f), x1 = std::min(f.x1, 320.0f), y1 = std::min(f.y1, 240.0f), w = x1 - x0, h = y1 - y0;
     Ask &a = building_.ask;
-    if (f.vertices == 6 && f.x0 < 1 && f.y0 < 1 && f.x1 > 319 && f.y1 > 239) return veiled_ = true, void(a = {});
+    if (is_ == BLACK) return;
+    // the map can be larger than the screen: it is no shade, nor is its frame a window
+    if (f.vertices == 6 && near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(f.x1, 320) && near_to(f.y1, 240)) return veiled_ = true, void(a = {});
+    if (f.vertices == FRAME_VERTICES && w > 318 && h > 238) return veiled_ = false, void(a = {});
     if (!veiled_ || w <= 0 || h <= 0) return;
     auto join = [](compose::Box *to, float x0, float y0, float x1, float y1) {
         if (!to->w) return void(*to = {x0, y0, x1 - x0, y1 - y0});
@@ -283,6 +286,7 @@ bool Tracker::holds(int screen) {
     if (screen) return !is_menu(now_[1]) && (held_ || early_);
     deep_ = false;
     if (lit_ && (!dark || --lit_left_ < 0)) lit_ = false; // it has faded in
+    if (expected_.exchange(false) && answered_ >= SOON) answered_ = SOON - 75;
     if (answered_ >= SOON) return false;
     answered_++;
     auto over = [&](bool lit) { return answered_ = NEVER, held_ = early_ = 0, lit_ = lit, lit_left_ = 40, false; };

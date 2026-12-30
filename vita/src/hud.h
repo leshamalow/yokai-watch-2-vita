@@ -112,6 +112,7 @@ public:
         return p.layer = is_menu(now_[screen]), p.skip = p.layer && part_[screen] != CONTENT, p;
     }
     pica::gpu::Plan draw(const pica::gpu::Flat &flat) override;
+    void expect() { expected_ = true; } // the player opens a menu: what comes after a question does here, too. Any thread
     void deep(int screen) override { more_[screen] = true, deep_ |= !screen; }
     pica::gpu::Picture done(int screen) override;
 
@@ -143,6 +144,7 @@ private:
     // After an answer the game may fade to black, load for half a second, and fade in again with a menu. Until all of that menu is there the
     // scene stays as it was: `answered_` counts the top screen's pictures since the question, `held_` those that had nothing to show
     static constexpr int SOON = 150, LONGEST = 60, NEVER = 1 << 20;
+    std::atomic<bool> expected_{false};
     int answered_ = NEVER, held_ = 0, early_ = 0; // early_: of those, the menu's own
     bool more_[2] = {}, dark_[2] = {}, deep_ = false; // this picture has something but the black that comes over all of it; that; and 3D, above
     bool lit_ = false; // and what comes then doesn't fade in

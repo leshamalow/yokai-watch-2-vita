@@ -544,6 +544,15 @@ static void between() {
             blacks = 0, pair({black[0]}, {black[1]}, false), check(blacks == 2, "is black");
         }
     }
+    // the same for a menu the player opens, but for a shorter time
+    for (int i = 0; i < 200; i++) pair({dot}, {dot}, true);
+    tracker.expect(), pair({dot}, {dot}, true), blacks = 0;
+    for (int i = 0; i < 10; i++) pair({dot, black[0]}, {black[1]}, true);
+    check(!blacks && pair({black[0]}, {black[1]}, false), "a menu the player opens: no black either");
+    for (int i = 0; i < 200; i++) pair({dot}, {dot}, true);
+    tracker.expect();
+    for (int i = 0; i < 90; i++) pair({dot}, {dot}, true);
+    blacks = 0, pair({dot, black[0]}, {black[1]}, true), check(blacks == 2, "if it doesn't come, the street may turn black again");
     tracker.show(hud::NONE), pair({dot}, {dot}, true);
 }
 
@@ -602,6 +611,15 @@ static void questions(const std::string &folder) {
         shown.draw(hud::ASKING, screens, 3);
         return shown.sight.ask;
     };
+    { // the map alone, at its largest and as large as the screen, with all its signs and the black that comes over it
+        for (float by : {339.0f, 0.0f}) {
+            const Drawns street[2] = {top, {{6, -by, -by, by ? 685.0f : 320, by ? 612.0f : 240, PAPER}, {54, -8, -8, 8, 8, INK}, {42, -389, -427, -289, -393, INK}, {6, 149, 109, 171, 131, INK}, {54, 0, 0, 320, 240, PAPER, Drawn::PLAIN, 0xFEB6DB66}, {168, 57, 4, 262, 17, INK, Drawn::TEXT},
+                                            {18, 8, 198, 81, 240, PAPER}, {18, 90, 208, 144, 240, PAPER}, {18, 303, 66, 311, 162, PAPER}, {12, 288, -2, 320, 23, PAPER}, {3, 0, 0, 640, 480, INK}}};
+            Shown shown;
+            shown.draw(hud::EXPLORING, street, 3);
+            check(!shown.sight.ask.there, "the map asks nothing");
+        }
+    }
     check(!loose({{6, 0, 0, 120, 78, PAPER, Drawn::PLAIN, 5}}).there, "the face of someone who talks above is no window");
     check(loose({{72, 78, 71, 242, 112, YELLOW, Drawn::PLAIN, 5}}).there && loose({{54, 30, 50, 290, 170, PAPER, Drawn::PLAIN, 5}}).there, "a window of another shape is one, or answers without any");
 }

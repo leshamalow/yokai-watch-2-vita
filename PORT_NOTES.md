@@ -506,6 +506,8 @@ parlait, donc aussi pendant sa question. Il n'y avait pas d'autre chemin : `Dire
   avec le cadre des autres panneaux et les signes Rond et Croix. Rien d'autre de l'écran du bas n'est montré.
 - Tous les boutons, la croix et le stick vont au jeu. Un doigt sur une réponse touche cette réponse ; sur un message sans réponse, il vaut Rond.
 - La fenêtre s'ouvre dès sa première image, sans attendre que la scène soit reconnue.
+- La carte, plus grande que l'écran quand elle est agrandie, et son cadre ressemblent à un voile et à un bandeau : ils sont écartés par leurs dimensions exactes (trouvé en
+  sortant de la loupe, où une fausse fenêtre apparaissait).
 
 Contrôlé sur PC avec la vraie boutique (sauvegarde du joueur) : ouverture, croix, Rond, Croix, et un doigt sur la deuxième et la troisième
 réponse. Fenêtres inventées à deux, trois et cinq réponses, sans réponse et sans bandeau dans `hud_test`. Télémir, l'arrêt de
@@ -532,6 +534,9 @@ Causes :
 - **L'éclair blanc venait de nous** : le menu était assemblé avec des images d'un menu précédent, parce qu'il était dit « complet » avant d'avoir commencé.
   `layout::Waiting` vérifie que les images sont bien les siennes.
 - **L'écran du bas à la sortie** aussi : la scène restait « menu » jusqu'à ce que la suivante soit reconnue. L'écran du haut est montré dès que le menu n'y est plus.
+
+Un menu ouvert par le joueur (Triangle, Start, ou un doigt sur une icône) passe de la même façon : `Director::opens` l'annonce au suivi des dessins pour 2,5 s. Mesuré
+pour le Yo-kai Pad : 0,55 s de noir à l'ouverture et 1 s à la fermeture avant, aucune image noire maintenant. La loupe s'ouvre aussi sans noir.
 
 Le chargement du jeu lui-même (environ 0,5 s) reste : c'est une image fixe, pas du noir.
 
