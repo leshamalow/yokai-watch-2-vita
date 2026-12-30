@@ -505,7 +505,7 @@ static void menus(const std::string &folder) {
 // From an answer to the menu it opens: the black between isn't drawn, and what has nothing on it isn't shown
 static void between() {
     Flat ground{0, 1, 6, -32, 0, 432, 240}, below{1, 1, 18, 0, 0, 320, 240}, name{1, 1, 18, 0, 0, 320, 24}, thing{1, 1, 18, 23, 86, 297, 114}, black[2] = {{0, 0, 3, 0, 0, 800, 480}, {1, 0, 3, 0, 0, 640, 480}},
-        veil{1, 1, 6, 0, 0, 320, 240}, band{1, 1, 18, 0, 38, 320, 186}, answer{1, 1, 72, 78, 50, 242, 91}, dot{0, 1, 6, 10, 10, 30, 30};
+        veil{1, 1, 6, 0, 0, 320, 240}, band{1, 1, 18, 0, 38, 320, 186}, answer{1, 1, 72, 78, 50, 242, 91}, dot{0, 1, 6, 10, 10, 30, 30}, low{1, 1, 6, 10, 10, 30, 30};
     int blacks = 0;
     auto draw = [&](int screen, const std::vector<Flat> &flats, bool deep) {
         tracker.wants(screen);
@@ -520,14 +520,15 @@ static void between() {
     auto pair = [&](const std::vector<Flat> &top, const std::vector<Flat> &bottom, bool deep) { bool hold = draw(0, top, deep).hold; return draw(1, bottom, false).hold && hold; };
     for (int turn = 0; turn < 3; turn++) {
         tracker.show(hud::NONE);
-        for (int i = 0; i < 200; i++) check(!pair({dot}, {dot}, true), "the street is shown"); // whatever was before is over
+        for (int i = 0; i < 200; i++) check(!pair({dot}, {low}, true), "the street is shown"); // whatever was before is over
         blacks = 0, pair({dot, black[0]}, {black[1]}, true), check(blacks == 2, "a street that turns black does");
         pair({dot}, {veil, band, answer}, true), blacks = 0;
         check(tracker.sight().ask.there, "a question");
-        for (int i = 0; i < 10; i++) check(!pair({dot, black[0]}, {black[1]}, true), "after its answer the street is still shown");
+        for (int i = 0; i < 10; i++) check(!pair({dot, black[0]}, {low, black[1]}, true), "after its answer the street is still shown");
         check(!blacks, "and doesn't turn black");
         for (int i = 0; i < 8; i++) check(pair({black[0]}, {black[1]}, false), "nothing is there: the street stays");
-        check(!blacks && tracker.sight().nothing, "still no black");
+        check(tracker.sight().nothing, "which is known");
+        blacks = 0;
         if (turn == 0) { // a menu
             check(pair({ground, black[0]}, {below, name, thing, black[1]}, false), "nor is a menu's first picture shown whole");
             tracker.show(hud::SHEET);
@@ -535,25 +536,26 @@ static void between() {
             while (!tracker.sight().composed && pictures < 20) pair({ground, dot}, {below, name, thing}, false), pictures++;
             check(pictures <= 5, "which is there a few pictures later");
         } else if (turn == 1) { // another street
-            check(!pair({dot, black[0]}, {black[1]}, true) && !blacks, "another street is there at once");
-            pair({dot}, {dot}, true), pair({dot, black[0]}, {black[1]}, true), check(blacks == 2, "and may turn black later");
+            check(!pair({dot, black[0]}, {low, black[1]}, true) && !blacks, "another street is there at once");
+            pair({dot}, {low}, true), pair({dot, black[0]}, {black[1]}, true), check(blacks == 2, "and may turn black later");
         } else {
+            blacks = 0, check(!pair({black[0], dot}, {black[1]}, false) && blacks == 2, "something written on black has its black"), pair({dot}, {veil, band, answer}, true);
             int held = 0;
             while (held < 200 && pair({black[0]}, {black[1]}, false)) held++;
-            check(held < 60, "something that takes long");
+            check(held <= 60, "something that takes long");
             blacks = 0, pair({black[0]}, {black[1]}, false), check(blacks == 2, "is black");
         }
     }
     // the same for a menu the player opens, but for a shorter time
-    for (int i = 0; i < 200; i++) pair({dot}, {dot}, true);
-    tracker.expect(), pair({dot}, {dot}, true), blacks = 0;
-    for (int i = 0; i < 10; i++) pair({dot, black[0]}, {black[1]}, true);
+    for (int i = 0; i < 200; i++) pair({dot}, {low}, true);
+    tracker.expect(), pair({dot}, {low}, true), blacks = 0;
+    for (int i = 0; i < 10; i++) pair({dot, black[0]}, {low, black[1]}, true);
     check(!blacks && pair({black[0]}, {black[1]}, false), "a menu the player opens: no black either");
-    for (int i = 0; i < 200; i++) pair({dot}, {dot}, true);
+    for (int i = 0; i < 200; i++) pair({dot}, {low}, true);
     tracker.expect();
-    for (int i = 0; i < 90; i++) pair({dot}, {dot}, true);
+    for (int i = 0; i < 90; i++) pair({dot}, {low}, true);
     blacks = 0, pair({dot, black[0]}, {black[1]}, true), check(blacks == 2, "if it doesn't come, the street may turn black again");
-    tracker.show(hud::NONE), pair({dot}, {dot}, true);
+    tracker.show(hud::NONE), pair({dot}, {low}, true);
 }
 
 // Something to answer in the street: the places are those of a shop's question. Only its window is to be seen of the bottom screen

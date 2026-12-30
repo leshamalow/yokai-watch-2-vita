@@ -189,7 +189,8 @@ Plan Tracker::draw(const Flat &f) {
     if (is_ != BLACK) more_[f.screen] = true;
     else {
         dark_[f.screen] = true;
-        if ((answered_ < SOON || lit_) && !is_menu(now_[f.screen])) {
+        // only what is dimmed by it stays lit. Where there is nothing else it is the picture, and what may be written on it
+        if ((answered_ < SOON || lit_) && !is_menu(now_[f.screen]) && (f.screen ? more_[1] : deep_)) {
             Plan none;
             return none.skip = true, none;
         }

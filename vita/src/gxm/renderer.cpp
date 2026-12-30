@@ -1325,7 +1325,7 @@ void end_draw() {
             program = plainer_program(program, r, nullptr, false).usual;
         }
         backend::draw(program, cur.samplers, cur.uniforms, vertices.data(), uint32_t(vertices.size()), cur.test);
-    } else open_scene(); // there is a picture all the same, if with nothing on it
+    }
     if (plan.clear && !plan.first) clear_area(plan.area);
     vertices.clear();
 }
@@ -1481,7 +1481,7 @@ bool draw_shape(const ShapeDraw &d) {
         bool drawn = draw_shape_as_planned(d);
         cur.ax = times, cur.bx = up, cur.by = across;
         if (!drawn) return cur.output = output, cur.program = program, false; // the processor's vertices then: end_draw() asks again
-    } else open_scene();
+    }
     if (plan.clear && (!plan.first || plan.skip)) clear_area(plan.area);
     return true;
 }

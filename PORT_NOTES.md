@@ -540,7 +540,7 @@ sauvegarde, en mesurant chaque image que la console montrerait (`FILM=<de>-<à>`
 Causes :
 
 - **Le noir est dessiné par le jeu** : un triangle de trois sommets sur chaque écran, de plus en plus opaque, puis seul pendant qu'il
-  charge. Il n'est plus dessiné pendant les 5 s qui suivent une question ou un menu, et une image où il n'y a que lui n'est pas montrée
+  charge. Pendant les 5 s qui suivent une question ou un menu, il n'est plus dessiné par-dessus un décor, et une image où il n'y a que lui n'est pas montrée. Un texte écrit sur du noir garde son noir
   (`Tracker::holds`, `Picture::hold`). Au-delà de 60 images sans rien, c'est un vrai chargement : le noir revient. Les fondus des portes et des scènes
   ne changent pas.
 - **L'éclair blanc venait de nous** : le menu était assemblé avec des images d'un menu précédent, parce qu'il était dit « complet » avant d'avoir commencé.
