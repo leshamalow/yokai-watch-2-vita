@@ -109,7 +109,6 @@ void *game_main(void *) {
         LOG("gpu: %s", !good.flat ? "draws wrong here: the processor does it" : good.solid ? "draws everything" : "draws 2D, but 3D wrong: the processor does that");
         if (!good.solid) pica::gpu::leave_3d();
         pica::gpu::start(good.flat ? frontend_vita::gpu_mode() : pica::gpu::Mode::Off);
-        std::thread(gxm::prepare_todo).detach();
     }
     kernel::run(game);
 }
@@ -131,6 +130,7 @@ int main() {
 
     start_log_writer();
     frontend_vita::init();
+    if (pica::gpu::active()) gxm::prepare_listed();
     fatal_hook = on_fatal;
 
     if (!game_code::linked()) {

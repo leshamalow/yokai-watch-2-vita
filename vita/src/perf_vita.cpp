@@ -104,6 +104,44 @@ void check_stall() {
     }
 }
 
+// Pictures that come more than 50 ms after the one before, thirty a second being all there are, and where that time went
+struct Late {
+    double at, ms;
+    double spent[6];
+};
+constexpr const char *SPENT[6] = {"command lists", "programs", "textures", "checking them", "waiting for the GPU", "reading the dump"};
+constexpr int LATE_TOLD = 8;
+Late late[LATE_TOLD];
+int late_count = 0;
+std::mutex late_lock;
+void picture_done(const pica::gpu::Report &r) {
+    static double last = 0, before[6] = {};
+    const double now = double(sceKernelGetProcessTimeWide()) / 1000;
+    const double all[6] = {double(pica::time_commands) / 1e6, double(pica::gpu::costs.pipeline_ns) / 1e6, double(r.texture_us) / 1e3, double(r.hash_us) / 1e3, double(r.wait_us) / 1e3, double(big_file_us) / 1e3};
+    if (last > 0 && now - last > 50) {
+        std::lock_guard lk(late_lock);
+        if (late_count++ < LATE_TOLD) {
+            Late &l = late[late_count - 1];
+            l.at = now / 1000, l.ms = now - last;
+            for (int i = 0; i < 6; i++) l.spent[i] = all[i] >= before[i] ? all[i] - before[i] : all[i]; // report() starts them again
+        }
+    }
+    std::copy_n(all, 6, before), last = now;
+}
+void report_late() {
+    std::lock_guard lk(late_lock);
+    if (!late_count) return;
+    std::string line;
+    char one[64];
+    for (int i = 0; i < std::min(late_count, LATE_TOLD); i++) {
+        std::snprintf(one, sizeof one, "; at %.2f s %.0f ms", late[i].at, late[i].ms), line += one;
+        for (int k = 0; k < 6; k++)
+            if (late[i].spent[k] >= 3) std::snprintf(one, sizeof one, ", %s %.0f", SPENT[k], late[i].spent[k]), line += one;
+    }
+    LOG("late: %d pictures%s", late_count, line.c_str());
+    late_count = 0;
+}
+
 std::atomic<int> looks{0}, seen_at[gxm::WORKS]; // at what the GPU is doing, by watch_gpu()
 std::atomic<uint32_t> all_looks{0}, all_busy{0}, all_top{0}, all_bottom{0};
 
@@ -153,7 +191,8 @@ void report(uint64_t elapsed) {
         "%d fills of %d done; ms a second: checking textures %.0f, converting them %.0f, copies %.0f, waiting for the GPU %.0f",
         g.gpu_draws, g.shapes, g.foggy, g.stencils, g.scenes, g.cpu_draws, why.c_str(), g.left_out, g.loads, g.readbacks, g.copied, g.textures, g.checked_kb, g.unannounced, g.filled, g.fills, double(g.hash_us) / 1000 / s, double(g.texture_us) / 1000 / s,
         double(g.copy_us) / 1000 / s, double(g.wait_us) / 1000 / s);
-    LOG("gpu: %d draws with earlier pictures' vertices, %d of them changed without notice; %d let nothing through, %d drawn in two steps, %d out of sight", g.kept, g.stale_meshes, g.covering, g.twice, g.unseen);
+    LOG("gpu: %d draws with earlier pictures' vertices, %d of them changed without notice; %d let nothing through, %d drawn in two steps, %d out of sight, %d by a stand-in", g.kept, g.stale_meshes, g.covering, g.twice, g.unseen, g.stand_ins);
+    report_late();
     if (int n = backend::take_failures()) LOG("gpu: %d draws REFUSED by sceGxm", n);
     if (int all = looks.exchange(0)) {
         std::string line;
@@ -185,7 +224,7 @@ void watch_gpu() {
 GpuTime gpu_time() { return {all_looks, all_busy, all_top, all_bottom}; }
 
 void start() {
-    if (pica::gpu::active()) std::thread(watch_gpu).detach();
+    if (pica::gpu::active()) pica::gpu::top_done = picture_done, std::thread(watch_gpu).detach();
     std::thread([] {
         set_priority(96);
         uint64_t last = sceKernelGetProcessTimeWide();

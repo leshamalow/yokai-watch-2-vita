@@ -659,6 +659,7 @@ bool blend_supported(uint32_t f) {
     return (f & 7) <= 4 && (f >> 8 & 7) <= 4;
 }
 
+constexpr uint32_t TEST = 7u << 12; // on alpha, in Combiner::config
 using ProgramKey = std::tuple<Combiner, backend::Output, backend::Shape *, uint8_t>;
 struct HashOfProgram {
     size_t operator()(const ProgramKey &k) const {
@@ -670,27 +671,58 @@ struct HashOfProgram {
         return h;
     }
 };
-std::unordered_map<ProgramKey, backend::Program *, HashOfProgram> programs; // two or three times for each draw
+struct Made {
+    backend::Program *program = nullptr;
+    std::string source; // while it is being compiled
+    uint32_t asked = 0; // the list it was last asked for in
+};
+std::unordered_map<ProgramKey, Made, HashOfProgram> programs; // two or three times for each draw
 
-backend::Program *program_for(const Combiner &c, const backend::Output &o, backend::Shape *shape = nullptr, uint8_t style = WHOLE) {
-    auto [it, fresh] = programs.try_emplace({c, o, shape, style}, nullptr);
-    if (fresh) {
-        int64_t t = now_us();
-        while (!(it->second = backend::program(fragment_source(c, backend::HLSL, style), o, shape)) && !backend::HLSL && dialect + 1 < DIALECTS) {
-            dialect++;
-            LOG("gpu: the compiler doesn't take that; its programs are written another way from here on: %d", dialect);
+// Compiling a program takes 0.1 to 0.7 seconds, and entering a place or a menu asks for several at once. What needs one that isn't there
+// yet is drawn meanwhile by one of a few that always are: the first texture and the vertices' color, without light, fog or later stages
+Combiner plain_one(const Combiner &c) {
+    bool colored = false, lit = false;
+    for (uint32_t i = 0; i < 2 * std::min(c.config & 15, 6u); i++)
+        for (int k = 0; k < 3; k++) {
+            const uint32_t from = c.stage[i] >> (4 * k) & 15;
+            colored |= from == 0, lit |= from == 1 || from == 2;
         }
-        if (new_program) new_program(fragment_source(c, false, style), false);
-        costs.pipelines++, costs.pipeline_ns += (now_us() - t) * 1000;
-        if (!it->second) LOG("gpu: this program can't be made, its draws stay with the processor:\n%s", fragment_source(c, backend::HLSL).c_str());
+    Combiner plain;
+    const bool textured = c.config >> 17 & 1;
+    constexpr uint32_t TIMES = 1u << 24 | 3, TEXTURE = 3; // the texture's by the vertices'; the texture's; 0: the vertices'
+    plain.stage[0] = plain.stage[1] = !textured ? 0 : colored && !lit ? TIMES : TEXTURE;
+    plain.config = 1 | (c.config & TEST) | uint32_t(textured) << 17;
+    return plain;
+}
+
+backend::Program *program_for(const Combiner &c, const backend::Output &o, backend::Shape *shape = nullptr, uint8_t style = WHOLE, bool at_once = false) {
+    auto [it, fresh] = programs.try_emplace({c, o, shape, style});
+    Made &made = it->second; // stays where it is
+    if (made.program || (!fresh && made.source.empty())) return made.program;
+    int64_t t = now_us();
+    if (fresh && new_program) new_program(fragment_source(c, false, style), false);
+    if (!at_once && !checking) {
+        if (fresh) made.source = fragment_source(c, backend::HLSL, style);
+        if (fresh || made.asked != list) {
+            made.asked = list;
+            if (backend::program_ready(made.source)) made.source.clear();
+        }
+        if (!made.source.empty()) return report.stand_ins++, program_for(plain_one(c), o, shape, WHOLE, true);
     }
-    return it->second;
+    made.source.clear();
+    while (!(made.program = backend::program(fragment_source(c, backend::HLSL, style), o, shape)) && !backend::HLSL && dialect + 1 < DIALECTS) {
+        dialect++;
+        LOG("gpu: the compiler doesn't take that; its programs are written another way from here on: %d", dialect);
+    }
+    costs.pipelines++, costs.pipeline_ns += (now_us() - t) * 1000;
+    if (!made.program) LOG("gpu: this program can't be made, its draws stay with the processor:\n%s", fragment_source(c, backend::HLSL).c_str());
+    return made.program;
 }
 
 // The game leaves blending and the test on alpha on for all of its scenery, walls and roads too. This GPU works out what is behind such a
 // draw, and what is behind that: four to six times the picture in a street. When nothing can come through, it is drawn as what it is,
 // and only what is seen of it costs anything
-constexpr uint32_t BORDER = 1u << 20 | 1u << 23 | 1u << 28, TEST = 7u << 12; // of the first texture, in Combiner::config
+constexpr uint32_t BORDER = 1u << 20 | 1u << 23 | 1u << 28; // of the first texture, in Combiner::config
 bool may_be_plainer() { // else there is nothing to find out
     return cur.test.write && cur.test.compare != 1 && !cur.test.stencil.on && (cur.output.blend || (cur.combiner.config & TEST) != 1u << 12 || (cur.combiner.config & BORDER));
 }
@@ -941,6 +973,7 @@ bool start(Mode m) {
 }
 
 std::atomic<bool> checking{false};
+void (*top_done)(const Report &) = nullptr;
 std::atomic<float> eye[3];
 Report take_report(bool by_check) {
     if (checking && !by_check) return {};
@@ -1758,6 +1791,7 @@ bool display_transfer(uint32_t in, uint32_t out, uint32_t in_w, uint32_t in_h, u
     int w = int(from->resized() ? from->down : in_h / down), h = int(from->resized() ? from->across : in_w / across);
     Picture kind = observer && mode == Mode::On && (in_h == 320 || in_h == 400) ? observer->done(in_h == 320) : Picture{};
     if (in_h == 320 || in_h == 400) scenery[in_h == 320] = false;
+    if (in_h == 400 && top_done) top_done(report);
     bool layer = kind.layer;
     const int screen = in_h == 320;
     struct AtEnd { // whatever way this one goes

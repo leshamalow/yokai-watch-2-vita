@@ -173,10 +173,10 @@ std::string fragment_source(const Combiner &c, bool hlsl, uint8_t style) {
                 share += (share.empty() ? "" : " * ") + ("saturate(" + v + size) + " * saturate((1.0f - " + v + ")" + size;
             }
         if (outside.empty()) {
-            body += "    half4 t" + n + " = tex2D<half4>(tex" + n + ", " + at + ");\n";
+            body += "    half4 t" + n + " = tex2D(tex" + n + ", " + at + ");\n";
             continue;
         }
-        body += "    float2 uv" + n + " = " + at + ";\n    half4 t" + n + " = tex2D<half4>(tex" + n + ", uv" + n + "), edge" + n + " = border" + n + ";\n";
+        body += "    float2 uv" + n + " = " + at + ";\n    half4 t" + n + " = tex2D(tex" + n + ", uv" + n + "), edge" + n + " = border" + n + ";\n";
         uniform("border" + n);
         if (c.config >> (28 + u) & 1) body += "    half share" + n + " = " + share + ";\n    t" + n + " = lerp(edge" + n + ", t" + n + ", share" + n + ");\n", uniform("size" + n);
         else body += "    if (" + outside + ") t" + n + " = edge" + n + ";\n";
@@ -235,7 +235,7 @@ std::string fragment_source(const Combiner &c, bool hlsl, uint8_t style) {
     if (c.fog()) { // 128 steps of depth, each with a value and what to add on the way to the next, which is the next one's value
         uniform("fog");
         body += std::string("    float far = saturate(") + (c.config >> 27 & 1 ? "1.0f - " : "") + "depth.x / depth.y);\n    half3 mist = fog.rgb;\n";
-        if (c.filters_tables()) body += "    half haze = tex2D<half4>(luts, float2(far * 0.5f + 0.001953125f, fog.w)).r;\n";
+        if (c.filters_tables()) body += "    half haze = tex2D(luts, float2(far * 0.5f + 0.001953125f, fog.w)).r;\n";
         else body += "    far = far * 128.0f;\n    float nearer = clamp(floor(far), 0.0f, 127.0f);\n    float2 steps = tex2D(luts, float2((nearer + 0.5f) / 256.0f, fog.w)).rg;\n"
                      "    half haze = saturate(steps.x + steps.y * (far - nearer));\n";
         body += "    previous.rgb = lerp(mist, previous.rgb, haze);\n";
@@ -252,8 +252,7 @@ std::string fragment_source(const Combiner &c, bool hlsl, uint8_t style) {
                       (c.tables() ? ", float4 quat : TEXCOORD4, float3 view : TEXCOORD5, float2 depth : TEXCOORD6" : "") + (c.lights[0] ? ", float3 normal : TEXCOORD7" : "") +
                       parameters + ") : " + (hlsl ? "SV_Target" : "COLOR") + " {\n" + body +
                       (style & ONLY_TEST ? "    return previous.aaaa;\n}\n" : style & COVERS ? "    return half4(previous.rgb, 1.0h);\n}\n" : "    return previous;\n}\n"); // the compiler leaves out what that doesn't need
-    if (hlsl || dialect > 0) all = replaced(all, "tex2D<half4>", "tex2D");
-    if (!hlsl && dialect > 1) all = with_suffix(replaced(all, "half", "float"), 'h', 'f');
+    if (!hlsl && dialect > 0) all = with_suffix(replaced(all, "half", "float"), 'h', 'f');
     return all;
 }
 

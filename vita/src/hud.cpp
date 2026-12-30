@@ -206,9 +206,9 @@ void Tracker::asks(const Flat &f) {
     }
     if (f.vertices == 72 && near_to(w, 164, 5) && near_to(h, 41, 4) && a.count < Ask::MOST) a.answers[a.count++] = {x0, y0, w, h};
     a.loose = !a.window.w;
-    if (a.loose || y0 >= a.window.y - 2 && y1 <= a.window.y + a.window.h + 2) join(&a.content, x0, y0, x1, y1);
+    if (a.loose || (y0 >= a.window.y - 2 && y1 <= a.window.y + a.window.h + 2)) join(&a.content, x0, y0, x1, y1);
     // without a band it can be the face of someone who talks on the top screen, 120 wide at most: that is no window
-    a.there = a.loose ? a.count || a.content.w > 180 && a.content.h > 40 : a.window.h > 40 && a.content.w > 0;
+    a.there = a.loose ? a.count || (a.content.w > 180 && a.content.h > 40) : a.window.h > 40 && a.content.w > 0;
 }
 
 Plan Tracker::signs(const Flat &f) {

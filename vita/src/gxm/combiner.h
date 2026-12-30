@@ -27,10 +27,10 @@ void latch_uniforms(const Combiner &c, backend::Uniforms *u, float (*row_of)(int
 // `style`: for the test on alpha alone, no color; its alpha is known to be 1
 enum Style : uint8_t { WHOLE = 0, ONLY_TEST = 1, COVERS = 2 };
 std::string fragment_source(const Combiner &c, bool hlsl, uint8_t style = WHOLE);
-// How the console's compiler is to be spoken to: colors in 16 bits and read so from textures; without the latter; all in 32 bits. It goes on
-// to the next one, for all programs, when one isn't understood
+// How the console's compiler is to be spoken to: colors in 16 bits, or all in 32 bits. It goes on to the latter, for all programs, when one
+// isn't understood. It doesn't know tex2D<half4>, which would tell it to read textures in 16 bits too
 extern int dialect;
-constexpr int DIALECTS = 3;
+constexpr int DIALECTS = 2;
 // the least alpha that can come out of it, if it is at least `primary` for the vertices and `textures` for what is read from each unit
 float least_alpha(const Combiner &c, const backend::Uniforms &u, float primary, const float textures[3]);
 

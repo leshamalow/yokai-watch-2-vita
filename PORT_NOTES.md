@@ -792,7 +792,32 @@ au processeur.
 
 Un nouvel objet demandait jusqu'à 1,3 s d'arrêt pour compiler son programme de sommets. Un fil à part s'en charge, et le processeur
 calcule ces sommets en attendant (`gxm::prepare`, `backend::shape_ready`). Contrôlé sur PC avec `LATE_SHAPES=1300`, qui simule ce
-retard : mêmes écarts entre les rendus avec et sans. Les programmes de couleurs (0,2 à 0,45 s) sont encore compilés sur place.
+retard : mêmes écarts entre les rendus avec et sans.
+
+**Les programmes de couleurs étaient encore compilés sur place : c'était la première cause des blocages et des écrans noirs.** Le journal de
+la console du 30 décembre, 0 h 37, en compte 101 pendant la partie, de 0,1 à 0,7 s d'arrêt chacun, souvent plusieurs de suite à l'entrée d'un
+lieu ou d'un menu. Pourquoi autant :
+
+- Les programmes étaient d'abord écrits avec `tex2D<half4>`, que le compilateur de la console refuse. Il passait alors à une autre
+  écriture, dont aucun programme n'était préparé.
+- La liste envoyée la veille (`shaders/todo`, 149 sources) avait la première écriture : 137 échecs à chaque lancement, soit 80 % d'un
+  cœur pendant les 80 premières secondes, pour rien.
+
+Ce qui change :
+
+- **Une seule écriture**, celle que la console accepte (`half` avec `tex2D` simple). Les programmes déjà gardés sur la carte restent bons.
+- **Jamais de compilation pendant une image.** Un programme qui manque est lu ou compilé par un fil à part ; l'objet est dessiné en attendant par
+  un remplaçant simple (sa première texture et la couleur des sommets, `plain_one` dans `renderer.cpp`), qui ne reste que quelques images.
+- **La liste est dans le VPK** (`programs.bin`, option CMake `CLOCKWORK_PROGRAMS`, faite par `vita/tools/pack_programs.py` depuis les dossiers
+  `sources=` de `headless.exe`) : 152 programmes, dont 60 étaient déjà sur la carte. Les 92 autres se compilent une seule fois, à part, au premier
+  lancement (la barre jaune des menus les compte). `shaders/todo` n'est plus lu et peut être effacé.
+- **Plus aucune lecture de la carte pendant une image** : tous les programmes gardés sont lus en mémoire au démarrage (608 fichiers, 0,7 Mo).
+
+Contrôlé sur PC en simulant 0,7 s par programme (`LATE_SHAPES=700`) : remplaçants au début, puis plus aucun, et les mêmes écarts avec
+le rendu de référence que la version d'avant (0,28 à 0,47 % dans la rue). **À mesurer sur console.**
+
+**Trace des images en retard.** Toutes les 5 s, le journal donne les images arrivées plus de 50 ms après la précédente, avec ce qui a pris
+ce temps : listes de commandes, programmes, textures, attente de la puce, lecture du dump (`late:` dans `perf_vita.cpp`).
 
 ### Démarrage et mémoire des programmes
 

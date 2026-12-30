@@ -35,9 +35,9 @@ Program program(const char *name, const char *source, bool vertex);
 // The same, but for leaving the compiling, which can take more than a second, to a thread of its own. False:
 // not yet; true: program() won't take long. To be asked again now and then
 bool prepare(const char *name, const std::string &source, bool vertex);
-// Prepares what is listed in ux0:data/clockwork/shaders/todo, one source in each file: .vp for vertices, .fp for
-// colors. headless.exe writes them on a PC (sources=<folder>). Returns at once
-void prepare_todo();
+// Prepares what is listed in app0:programs.bin: what the game has been seen to use. headless.exe writes the sources on a PC
+// (sources=<folder>), tools/pack_programs.py puts them together, and CLOCKWORK_PROGRAMS has them packed. Returns at once
+void prepare_listed();
 int programs_waiting(int *all); // how many of those there still are, of how many it had to do; 0 when it is through
 SceGxmVertexProgram *vertex_program(const Program &p, const SceGxmVertexAttribute *attributes, int count, uint16_t stride);
 SceGxmVertexProgram *vertex_program(const Program &p, const SceGxmVertexAttribute *attributes, int count, const SceGxmVertexStream *streams, int stream_count);

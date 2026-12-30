@@ -4,7 +4,7 @@
 // gpu: draw with vita/src/gxm on Direct3D, or with both renderers and compare
 // (compare: from second s on); check: random draws first.
 // <second>:w<degrees>,<length> holds the stick that way (0: right, 90: up). compare=fog, compare=stencil, slowfog=<n>: from the
-// first fog on. scenes: lists what layout.h goes by. sources=<folder>: see gxm::prepare_todo.
+// first fog on. scenes: lists what layout.h goes by. sources=<folder>: see gxm::prepare_listed.
 // boot: from the title into the first game by itself. detail=2: the top screen at twice the size. giveup=<n>: seconds for each goal; reach=<n>: how near is there; +<second>:draws: as draws=. roam=<second>: walks around by itself from then on, its way depending on seed=<n>, first
 // to each goal=<x>,<z> given
 // search: after the last goal, A here and around it until the game shows something else than the map; +<second>:...
@@ -381,7 +381,7 @@ void report_cpu(double seconds, uint64_t frames) {
     raster = r, vertices = v, count = c;
     if (gpu_mode == pica::gpu::Mode::Off) return;
     pica::gpu::Report g = pica::gpu::take_report();
-    if (g.gpu_draws) LOG("  gpu: %.1f draws a picture, %.1f let nothing through, %.1f in two steps, %.1f out of sight", g.gpu_draws / f, g.covering / f, g.twice / f, g.unseen / f);
+    if (g.gpu_draws) LOG("  gpu: %.1f draws a picture, %.1f let nothing through, %.1f in two steps, %.1f out of sight, %d by a stand-in", g.gpu_draws / f, g.covering / f, g.twice / f, g.unseen / f, g.stand_ins);
     if ((g.stencils || g.reasons & 4) && !stencil_seen.exchange(true)) {
         LOG("STENCIL from about %.1f s on", ::seconds());
         if (!halt) found = ::seconds(); // else it is when the player came to a halt

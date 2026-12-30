@@ -74,6 +74,7 @@ struct Report { // since the last call
     int unseen = 0;                      // draws that lie outside of the picture altogether
     int twice = 0;                       // leaves, fences: first where they are, then what is seen of them
     int left_out = 0;                    // draws for the right eye
+    int stand_ins = 0;                   // draws by a plain program, while theirs is being compiled
     long long hash_us = 0, texture_us = 0, copy_us = 0, wait_us = 0;
     uint32_t reasons = 0; // why draws were left to the software rasterizer (bits, see renderer.cpp)
     long long compared = 0, different = 0, patches = 0; // pixels, in Verify; `patches`: different like all around them
@@ -81,6 +82,7 @@ struct Report { // since the last call
 };
 Report take_report(bool by_check = false); // empty while self_check() counts, but for itself
 extern std::atomic<bool> checking;
+extern void (*top_done)(const Report &so_far); // at the end of each of the top screen's pictures, by the thread that draws
 // Where the camera was at the last draw with fog. Yo-kai Watch 2 keeps it in the vertex programs' constant 7
 extern std::atomic<float> eye[3];
 const char *reason_name(int bit);

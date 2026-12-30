@@ -12,10 +12,11 @@
 #include <condition_variable>
 #include <deque>
 #include <initializer_list>
-#include <map>
 #include <mutex>
 #include <pthread.h>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
@@ -149,151 +150,226 @@ std::string path_of(uint64_t hash) {
 
 // ---- in advance ----
 
-struct Ahead {
-    std::string name, source;
-    std::string file; // of the todo folder, unless it is wanted now
-    bool vertex = false, done = false;
-    uint8_t *data = nullptr; // for program() to take
+// Every program there has been a use for, or is listed as one there may be. Reading one from the card takes some milliseconds, compiling
+// one 0.1 to 2 seconds: both are left to threads of their own, and what is drawn meanwhile does without (renderer.cpp)
+struct Known {
+    const char *name = "";
+    bool vertex = false, listed = false; // listed: nobody has asked for it yet
+    enum : uint8_t { ASKED, HERE, FAILED } state = ASKED;
+    std::string source;      // until it is here
+    uint8_t *data = nullptr; // for good: the patcher keeps using it
     uint32_t size = 0;
+    Program program;         // once it has been used
 };
-std::map<uint64_t, Ahead> ahead;
-std::deque<uint64_t> queue;
-std::mutex ahead_lock;
-std::condition_variable ahead_ready;
-std::atomic<int> listed_all{0}, listed_done{0};
+std::unordered_map<uint64_t, Known> known;
+std::deque<uint64_t> to_read, to_compile;
+std::mutex known_lock;
+std::condition_variable read_ready, compile_ready;
+std::atomic<int> listed_all{0}, listed_done{0}; // of those that had to be compiled
 
-void *compile_ahead(void *) {
-    sceKernelChangeThreadPriority(sceKernelGetThreadId(), 170); // after the game, the sound and the pictures
-    std::unique_lock lk(ahead_lock);
-    for (;;) {
-        ahead_ready.wait(lk, [] { return !queue.empty(); });
-        uint64_t hash = queue.front();
-        queue.pop_front();
-        auto it = ahead.find(hash);
-        if (it == ahead.end() || it->second.done) continue;
-        Ahead &a = it->second; // stays where it is
-        bool listed = !a.file.empty();
-        lk.unlock();
-        SceIoStat stat;
-        if (listed && sceIoGetstat(path_of(hash).c_str(), &stat) >= 0) { // somebody couldn't wait
-            listed_done++;
+// with known_lock: what has been found or made is kept, unless somebody was faster
+void arrived(uint64_t hash, uint8_t *data, uint32_t size) {
+    Known &k = known[hash];
+    if (k.state == Known::HERE) return std::free(data);
+    k.data = data, k.size = size, k.state = data ? Known::HERE : Known::FAILED;
+    std::string().swap(k.source);
+}
+
+// app0:programs.bin: for each a letter, V or F, the length of its source, and that
+void read_list() {
+    SceUID f = sceIoOpen("app0:programs.bin", SCE_O_RDONLY, 0);
+    if (f < 0) return;
+    std::string all(size_t(std::max<SceOff>(sceIoLseek(f, 0, SCE_SEEK_END), 0)), '\0');
+    sceIoLseek(f, 0, SCE_SEEK_SET);
+    const bool good = sceIoRead(f, all.data(), SceSize(all.size())) == int(all.size());
+    sceIoClose(f);
+    int found = 0;
+    for (size_t at = 0; good && at + 5 <= all.size();) {
+        const bool vertex = all[at] == 'V';
+        uint32_t length;
+        std::memcpy(&length, &all[at + 1], 4);
+        if (length > all.size() - at - 5) break;
+        std::string source = all.substr(at + 5, length);
+        at += 5 + length, found++;
+        const uint64_t hash = hash_of(source.c_str(), vertex);
+        std::lock_guard lk(known_lock);
+        auto [it, fresh] = known.try_emplace(hash);
+        if (!fresh) continue;
+        it->second.name = vertex ? "shape" : "combiner", it->second.vertex = vertex, it->second.listed = true, it->second.source = std::move(source);
+        to_read.push_back(hash);
+    }
+    LOG("gxm: %d programs listed in advance", found);
+}
+
+// those on the card that aren't listed: some place the player has been to needs them
+std::vector<uint64_t> on_the_card() {
+    std::vector<uint64_t> all;
+    SceUID d = sceIoDopen(FOLDER);
+    if (d < 0) return all;
+    for (SceIoDirent e{}; sceIoDread(d, &e) > 0; e = {}) {
+        unsigned long long hash;
+        int length = 0;
+        if (std::sscanf(e.d_name, "%16llx.gxp%n", &hash, &length) == 1 && length == 20 && !e.d_name[20]) all.push_back(hash);
+    }
+    sceIoDclose(d);
+    return all;
+}
+
+void *read_ahead(void *) {
+    sceKernelChangeThreadPriority(sceKernelGetThreadId(), 165);
+    read_list();
+    std::vector<uint64_t> others = on_the_card(); // later on, a few at a time
+    uint32_t kept = 0;
+    std::unique_lock lk(known_lock);
+    for (bool told = false;;) {
+        if (to_read.empty() && !told) told = true, LOG("gxm: read, %d of them are to be compiled", listed_all.load());
+        if (to_read.empty() && !others.empty()) {
+            const uint64_t hash = others.back();
+            others.pop_back();
+            if (others.empty()) LOG("gxm: and %u KB of others the card has", unsigned(kept >> 10));
+            if (known.count(hash) || kept > 2 * 1024 * 1024) continue;
+            lk.unlock();
+            uint32_t size = 0;
+            uint8_t *data = read_cached(path_of(hash).c_str(), &size);
             lk.lock();
-            a.done = true;
+            if (data) kept += size, arrived(hash, data, size);
             continue;
         }
-        uint64_t start = sceKernelGetProcessTimeWide();
+        read_ready.wait(lk, [] { return !to_read.empty(); });
+        const uint64_t hash = to_read.front();
+        to_read.pop_front();
+        if (known[hash].state != Known::ASKED) continue;
+        lk.unlock();
         uint32_t size = 0;
-        uint8_t *data;
-        {
-            std::lock_guard one(compiler_lock);
-            data = compile_here(a.name.c_str(), a.source.c_str(), a.vertex, &size);
-        }
-        if (data) {
-            LOG("gxm: %s compiled in %.1f ms meanwhile, %u bytes", a.name.c_str(), double(sceKernelGetProcessTimeWide() - start) / 1000, unsigned(size));
-            write_cached(path_of(hash).c_str(), data, size);
-            if (listed) std::free(data), data = nullptr; // it may be long before it is needed
-        }
-        listed_done += listed;
+        uint8_t *data = read_cached(path_of(hash).c_str(), &size);
         lk.lock();
-        a.data = data, a.size = size, a.done = true;
+        Known &k = known[hash];
+        if (data) arrived(hash, data, size);
+        else if (k.state == Known::ASKED) {
+            if (k.listed) listed_all++, to_compile.push_back(hash);
+            else to_compile.push_front(hash);
+            compile_ready.notify_one();
+        }
     }
 }
 
-bool start_thread() { // with ahead_lock
-    static int started = 0; // 1: the thread is there, -1: it can't be
+void *compile_ahead(void *) {
+    sceKernelChangeThreadPriority(sceKernelGetThreadId(), 170); // after the game, the sound and the pictures
+    std::unique_lock lk(known_lock);
+    for (;;) {
+        compile_ready.wait(lk, [] { return !to_compile.empty(); });
+        const uint64_t hash = to_compile.front();
+        to_compile.pop_front();
+        Known &k = known[hash]; // stays where it is
+        const bool listed = k.listed;
+        if (k.state == Known::ASKED) {
+            const std::string source = k.source;
+            lk.unlock();
+            uint64_t start = sceKernelGetProcessTimeWide();
+            uint32_t size = 0;
+            uint8_t *data;
+            {
+                std::lock_guard one(compiler_lock);
+                data = compile_here(k.name, source.c_str(), k.vertex, &size);
+            }
+            if (data) {
+                LOG("gxm: %s compiled in %.1f ms meanwhile, %u bytes", k.name, double(sceKernelGetProcessTimeWide() - start) / 1000, unsigned(size));
+                write_cached(path_of(hash).c_str(), data, size);
+            }
+            lk.lock();
+            arrived(hash, data, size);
+        }
+        listed_done += listed && k.listed;
+    }
+}
+
+bool start_threads() { // with known_lock
+    static int started = 0; // 1: they are there, -1: they can't be
     if (!started) {
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setstacksize(&attr, 1024 * 1024);
         pthread_t thread;
         started = pthread_create(&thread, &attr, compile_ahead, nullptr) == 0 ? 1 : -1;
+        pthread_attr_setstacksize(&attr, 128 * 1024);
+        if (started > 0 && pthread_create(&thread, &attr, read_ahead, nullptr) != 0) started = -1;
     }
     return started > 0;
 }
 } // namespace
 
-void prepare_todo() {
-    std::string folder = std::string(FOLDER) + "/todo";
-    SceUID d = sceIoDopen(folder.c_str());
-    if (d < 0) return;
-    int found = 0, missing = 0;
-    for (SceIoDirent e{}; sceIoDread(d, &e) > 0; e = {}) {
-        std::string file = folder + "/" + e.d_name;
-        bool vertex = file.size() > 3 && !file.compare(file.size() - 3, 3, ".vp");
-        if (!vertex && (file.size() < 4 || file.compare(file.size() - 3, 3, ".fp"))) continue;
-        std::string source(size_t(e.d_stat.st_size), '\0');
-        SceUID f = sceIoOpen(file.c_str(), SCE_O_RDONLY, 0);
-        if (f < 0) continue;
-        bool good = sceIoRead(f, source.data(), SceSize(source.size())) == int(source.size());
-        sceIoClose(f);
-        if (!good || source.empty()) continue;
-        found++;
-        uint64_t hash = hash_of(source.c_str(), vertex);
-        SceIoStat stat;
-        if (sceIoGetstat(path_of(hash).c_str(), &stat) >= 0) continue;
-        std::lock_guard lk(ahead_lock);
-        if (ahead.count(hash) || !start_thread()) continue;
-        missing++, listed_all++;
-        ahead[hash] = {vertex ? "shape" : "combiner", std::move(source), file, vertex, false, nullptr, 0};
-        queue.push_back(hash);
-        ahead_ready.notify_one();
-    }
-    sceIoDclose(d);
-    LOG("gxm: %d programs listed in advance, %d to compile", found, missing);
+void prepare_listed() {
+    std::lock_guard lk(known_lock);
+    start_threads();
 }
 
 int programs_waiting(int *all) { return *all = listed_all, std::max(listed_all - listed_done, 0); }
 
 bool prepare(const char *name, const std::string &source, bool vertex) {
-    uint64_t hash = hash_of(source.c_str(), vertex);
-    std::lock_guard lk(ahead_lock);
-    if (auto it = ahead.find(hash); it != ahead.end()) {
-        if (!it->second.done && !it->second.file.empty()) { // wanted now: before the others
-            it->second.file.clear(), listed_done++; // no longer one of the list
-            queue.push_front(hash);
-        }
-        return it->second.done;
+    const uint64_t hash = hash_of(source.c_str(), vertex);
+    std::lock_guard lk(known_lock);
+    auto [it, fresh] = known.try_emplace(hash);
+    Known &k = it->second;
+    if (!fresh && k.state != Known::ASKED) return true;
+    if (!start_threads()) return true;
+    if (!fresh && !k.listed) return false;
+    // wanted now: before those that only may be
+    if (fresh) k.name = name, k.vertex = vertex, k.source = source;
+    else if (std::find(to_compile.begin(), to_compile.end(), hash) != to_compile.end()) {
+        k.listed = false, listed_done++;
+        to_compile.push_front(hash), compile_ready.notify_one();
+        return false;
     }
-    SceIoStat stat;
-    if (sceIoGetstat(path_of(hash).c_str(), &stat) >= 0) return true;
-    if (!start_thread()) return true;
-    ahead[hash] = {name, source, "", vertex, false, nullptr, 0};
-    queue.push_front(hash);
-    ahead_ready.notify_one();
+    k.listed = false;
+    to_read.push_front(hash), read_ready.notify_one();
     return false;
 }
 
 Program program(const char *name, const char *source, bool vertex) {
-    uint64_t hash = hash_of(source, vertex);
+    const uint64_t hash = hash_of(source, vertex);
     std::string file = path_of(hash);
-    const char *path = file.c_str();
-    Program p;
     uint32_t size = 0;
     uint8_t *data = nullptr;
-    auto find = [&] {
-        std::lock_guard lk(ahead_lock);
-        if (auto it = ahead.find(hash); it != ahead.end() && it->second.data) data = it->second.data, size = it->second.size, it->second.data = nullptr;
-        return data || (data = read_cached(path, &size));
+    auto find = [&] { // true: there is no more to find out
+        std::lock_guard lk(known_lock);
+        auto it = known.find(hash);
+        if (it == known.end() || it->second.state == Known::ASKED) return false;
+        data = it->second.data;
+        return true;
     };
     if (!find()) {
-        { std::lock_guard one(compiler_lock); } // what is being compiled meanwhile may be this one
+        uint8_t *here = read_cached(file.c_str(), &size);
+        if (!here) {
+            { std::lock_guard one(compiler_lock); } // what is being compiled meanwhile may be this one
+            if (!find()) {
+                uint64_t start = sceKernelGetProcessTimeWide();
+                if ((here = compile(name, source, vertex, &size))) {
+                    LOG("gxm: %s compiled in %.1f ms, %u bytes", name, double(sceKernelGetProcessTimeWide() - start) / 1000, unsigned(size));
+                    write_cached(file.c_str(), here, size);
+                }
+            }
+        }
+        if (here || !data) {
+            std::lock_guard lk(known_lock);
+            arrived(hash, here, size);
+        }
         find();
     }
-    if (!data) {
-        uint64_t start = sceKernelGetProcessTimeWide();
-        data = compile(name, source, vertex, &size);
-        if (!data) return p;
-        LOG("gxm: %s compiled in %.1f ms, %u bytes", name, double(sceKernelGetProcessTimeWide() - start) / 1000, unsigned(size));
-        write_cached(path, data, size);
+    if (!data) return {};
+    Known *k;
+    {
+        std::lock_guard lk(known_lock);
+        k = &known[hash];
     }
-    p.code = reinterpret_cast<const SceGxmProgram *>(data); // the patcher keeps using it
+    if (k->program) return k->program; // only the one who draws comes here
+    Program p;
+    p.code = reinterpret_cast<const SceGxmProgram *>(data);
     if (int r = sceGxmProgramCheck(p.code); r < 0) {
         LOG("gxm: %s: not a valid program (%#x)", name, unsigned(r));
-        std::free(data);
         return {};
     }
-    if (!register_program(&p)) std::free(data), p = {};
-    return p;
+    if (!register_program(&p)) return {};
+    return k->program = p;
 }
 
 } // namespace gxm
