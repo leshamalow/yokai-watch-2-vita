@@ -549,6 +549,7 @@ avec un pilote qui se bat tout seul (`BATTLER=<ordres>` : `0` Âmultime, `2` pur
 Rejoué dans la rue, au doigt : la première réponse reprend la partie ; la seconde ouvre **une autre fenêtre** (« est-ce sûr ? »), encore dessinée autrement (ombre et cadre en 60 sommets, papier en
 864), qui restait invisible elle aussi. Toute ombre de cette texture, quel que soit son nombre de sommets, annonce donc une fenêtre maintenant, et ce qui la suit est relevé en entier. Cette fenêtre-là
 (`Ask::dialog`) a deux boutons à elle, « Non » allumé d'office : Croix gauche / droite, Rond, Croix, et un doigt y touche exactement ce qu'il montre.
+Rejoué au doigt jusqu'à l'écran titre.
 
 `Director::home()` ne rend donc plus jamais l'écran du bas en combat, sauf avec SELECT ou `battle=bottom`. `Sight::busy` dit s'il y a quelque chose à montrer dans le panneau.
 
