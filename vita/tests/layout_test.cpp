@@ -363,6 +363,23 @@ int main() {
     sight.charging = sight.begun = sight.task = false, sight.orders = true, see(0.2);
     check(h.overlay() == hud::FIGHTING, "then the orders again");
 
+    { // walking into an enemy: the stick is still held down as the battle begins, and may go on so until FIGHT! is there
+        Director w;
+        hud::Sight s;
+        s.map = true;
+        auto go = [&](double seconds, int stick_up, uint32_t held = 0) {
+            Input in;
+            for (double end = now + seconds; now < end; now += 1.0 / 60) w.see(s, now), in = {}, in.circle_y = int16_t(stick_up), in.buttons = held, w.act(&in, {}, now);
+            return in;
+        };
+        go(0.1, -150), explore(w, 1), go(0.1, -150);
+        play(w, 41, 17, 57, 7, 1), s = {}, s.orders = true, go(0.5, -150);
+        s.message = true, go(0.5, -150);
+        check(w.scene() == BATTLE && w.view().player.pick == hud::SOULTIMATE, "a stick that has been held since before picks nothing");
+        s.bars = 7, go(0.3, 0), go(0.1, -150), check(w.view().player.pick == hud::TARGET, "let go and pushed again it does"), go(0.1, 0);
+        s.bars = 0, s.ready = true, go(0.1, 0);
+        check(w.view().player.pick == hud::SOULTIMATE && go(0.05, 0, BTN_A).buttons == BTN_A, "but once FIGHT! comes it is what CIRCLE is for"), go(0.1, 0);
+    }
     // a large one's gauge along the left edge: the orders go to the right, and stay there until the battle is over
     check(!h.view().player.right, "the orders are on the left");
     sight.boss = true, see(0.05), check(!h.view().player.right, "for one picture nothing moves"), see(0.3);

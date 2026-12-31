@@ -84,6 +84,7 @@ bool Director::follow(const pica::SceneInfo &scene, double now) {
 constexpr float ZOOMS[3] = {0.78f, 1.3f, 2.1f}; // all of the bottom screen's map; around the player; near them
 
 void Director::see(const hud::Sight &sight, double now) {
+    if (sight.ready && !sight_.ready) player_.pick = hud::SOULTIMATE; // FIGHT! has come: nothing else is asked for
     sight_ = sight, seen_once_ = true;
     auto next = sight.orders ? ORDERS : sight.aiming || (sight.poking && below_ <= 8) ? AIMING : sight.choosing || sight.charging ? TOUCHING : TASK;
     if (next == battle_ || next != battle_next_) orders_since_ = now, battle_next_ = next;
@@ -233,9 +234,11 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
     // corners and the middle of its own screen, so an order is given by touching it there. L and R turn the wheel meanwhile; a
     // finger that is down comes first
     bool orders = scene_ == BATTLE && battle_ == ORDERS && sight_.orders;
+    // the stick that has led into a battle is still held as it begins: it only picks once it has been let go
+    const float up = in->circle_y;
+    const bool tilts = std::fabs(up) > (tilted_ ? 50 : 100) && std::fabs(up) > std::fabs(float(in->circle_x));
+    if (!orders || overlay() != hud::FIGHTING) tilted_ = tilts;
     if (orders && overlay() == hud::FIGHTING) {
-        float up = in->circle_y;
-        bool tilts = std::fabs(up) > (tilted_ ? 50 : 100) && std::fabs(up) > std::fabs(float(in->circle_x));
         if (pressed & BTN_UP || (tilts && !tilted_ && up > 0)) pick(-1);
         if (pressed & BTN_DOWN || (tilts && !tilted_ && up < 0)) pick(1);
         tilted_ = tilts;
