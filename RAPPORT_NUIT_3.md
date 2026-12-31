@@ -41,12 +41,17 @@ J'ai lu sur ta console le journal de ta partie d'hier soir : 17 retours de l'éc
 
 | Ce que tu voyais | Pourquoi | Maintenant |
 |---|---|---|
-| L'écran du bas revient en fin de charge de l'Âmultime | Le jeu affiche le résultat pendant 3 secondes par-dessus la roue. Je ne reconnaissais plus le mini-jeu | Le cadran reste jusqu'au bout. **Vu dans le vrai jeu**, deux Âmultimes complets |
+| L'écran du bas revient en fin de charge de l'Âmultime | Le jeu affiche le résultat pendant 3 secondes par-dessus la roue. Je ne reconnaissais plus le mini-jeu | Le cadran reste jusqu'au bout. **Vu dans le vrai jeu**, plusieurs Âmultimes complets |
 | Purifier bascule sur l'écran du bas | Le mini-jeu arrive par-dessus la roue, et je le prenais pour un menu inconnu | Même cadran que l'Âmultime. **Pas revu dans le vrai jeu** : aucun allié n'a été envoûté pendant les combats du pilote, et Purifier reste alors grisé. Si son mini-jeu était dessiné autrement, il s'ouvrirait dans le panneau, jamais en plein écran |
 | L'écran du bas entier pour les objets | C'était prévu ainsi | Un panneau posé sur le combat, tout y est tactile |
 | L'écran du bas quand un combat est perdu ou gagné | La roue sans ses ordres passait pour un écran inconnu | Le combat seul |
 | Pause en combat, pause dans la rue | Le jeu dessine cette fenêtre autrement que les autres questions | Au milieu : trois réponses en combat, deux dans la rue. Croix directionnelle, Rond, Croix et doigt. **Rejoué dans le vrai jeu**, au doigt |
 | « Retour à l'écran titre » ne semblait rien faire | Le jeu demande une confirmation dans une autre fenêtre, invisible elle aussi | La confirmation s'affiche. « Non » est choisi d'office, comme sur la 3DS. **Rejoué au doigt jusqu'à l'écran titre** |
+
+**Trois défauts que tu n'avais pas signalés**, trouvés en laissant les pilotes jouer plus d'une heure :
+- **Un combat qui ne démarrait pas** : quand on touche un ennemi en marchant, le stick est encore penché à l'ouverture du combat. Le curseur glissait sur « Cible », et Rond ne lançait plus « En avant ! ». Corrigé.
+- **Des questions invisibles après un combat** (donner un surnom à un nouvel ami) : corrigé, **revu dans le vrai jeu**.
+- Un éclair du panneau d'objets en fin de combat : corrigé.
 
 **Le panneau d'actions.** Il était déjà à gauche, et la barre des boss est elle aussi à gauche, en vertical : c'est pour cela qu'il la couvrait. J'ai donc choisi :
 - à gauche en combat normal, comme tu l'as demandé ;
@@ -75,7 +80,7 @@ Pour garder toujours le même côté : `orders=left` ou `orders=right` dans `ux0
 
 Le dépôt à publier est dans **`C:\Users\malo\yokai-watch-2-vita`**, branche `main`, avec tout l'historique.
 
-Contrôle légal, sur les 253 fichiers et tout l'historique : aucune ROM, aucun morceau du jeu, aucune sauvegarde, aucune adresse e-mail à toi. `.gitignore` bloque tous ces types de fichiers.
+Contrôle légal, sur les 254 fichiers et tout l'historique : aucune ROM, aucun morceau du jeu, aucune sauvegarde, aucune adresse e-mail à toi. `.gitignore` bloque tous ces types de fichiers.
 Les commits sont signés « malo ». Les automatismes GitHub de la version PC, qui publiaient à chaque envoi, sont coupés.
 
 **À exécuter, une commande à la fois** (la deuxième ouvre ton navigateur pour te connecter ; rouvre PowerShell après la première) :
@@ -97,14 +102,14 @@ Le dépôt sera **privé** et la Release en brouillon. Rien n'est public tant qu
 
 **Pourquoi le VPK n'y est pas.** Il contient tout le code de *Yo-kai Watch 2*, traduit, et l'image de LEVEL-5. Le joindre à une bêta que tu veux ouvrir, ce serait distribuer le jeu : le
 contraire de ta consigne « aucun élément protégé », et la meilleure façon de faire fermer le dépôt. Clockwork procède de la même manière. À la place, chaque testeur fabrique le sien
-avec sa cartouche, en une commande (`vita\build_game.ps1`). Vérifié cette nuit : un VPK complet a été fabriqué à partir du dépôt seul, sans rien d'autre que ton dump.
+avec sa cartouche, en une commande (`vita\build_game.ps1`). Vérifié cette nuit : un VPK complet a été fabriqué à partir du dépôt et de ton dump. J'y ai ajouté trois fichiers facultatifs que les testeurs n'auront pas : tes visuels, la liste des programmes graphiques et l'ordre des fonctions. Sans eux le jeu marche, mais les premières parties peuvent être moins fluides.
 
 ## 5. Ce que ta console a mesuré hier soir
 
 La version d'hier (celle de 3 h) a tourné 20 minutes :
 
 - 28 à 30 images par seconde dans la rue, 30 dans les menus et les résultats, 24 à 30 en combat. Les plus gros combats descendent à 640 x 368.
-- Les blocages : 157 programmes graphiques préparés d'avance, plus aucune compilation en pleine partie. Il reste des images à 60-70 ms en combat, et 0,3 à 0,9 s de chargement au démarrage.
+- Les blocages : 126 programmes graphiques compilés à part, aucun n'a arrêté le jeu. Il reste des images à 60-70 ms en combat, et 0,3 à 0,9 s de chargement au démarrage.
 - Processeur demandé : 265 MHz en moyenne dans les menus et à l'arrêt, 444 en jeu. Un plugin de ta console affiche 500 MHz quoi que le jeu demande : si c'est voulu, c'est lui qui
   décide de la batterie. La console était branchée, donc la consommation n'est pas mesurable.
 
@@ -127,8 +132,15 @@ La version d'hier (celle de 3 h) a tourné 20 minutes :
 | `05179de` | Plus d'éclair du panneau en fin de combat |
 | `f5d28b8` | Notes |
 | `1791c63` | Modèle LiveArea identique sur tous les PC |
+| `4259dad` | Rapport, première version |
+| `1cc7153` | Écran du bas relevé dans toutes les scènes |
+| `b106f7b` | Début de combat stick penché |
+| `fca7e87` | Notes |
+| `74aa86a` | Questions après un combat |
+| `a2ed1a4` | La fenêtre se retire après la réponse |
+| `0961db3` | Notes |
 
-Plus celui de ce rapport.
+Plus la version finale de ce rapport.
 
 ## Ce qui n'est pas fait ou pas vérifié
 
