@@ -407,6 +407,11 @@ int main() {
         }
         sight.orders = false, sight.task = sight.busy = true, check(pictures(hud::PANEL) >= 9, "nobody has given an order: what comes there may be gone again at once");
         sight = orders, see(0.3);
+        sight.orders = false, sight.task = sight.busy = true, sight.cover = 42, see(0.55), check(h.view().overlay == hud::FIGHTING, "a frame before one aims: no panel for a moment");
+        sight.task = sight.busy = false, sight.aiming = true, see(0.15), check(h.view().overlay == hud::AIMING, "then the ring");
+        sight = orders, see(0.3);
+        sight.orders = false, sight.task = sight.busy = true, sight.cover = 42, see(0.9), check(h.view().overlay == hud::PANEL, "unless it stays");
+        sight = orders, see(0.3);
     }
     // a large one's gauge along the left edge: the orders go to the right, and stay there until the battle is over
     check(!h.view().player.right, "the orders are on the left");

@@ -90,7 +90,8 @@ void Director::see(const hud::Sight &sight, double now) {
     if (next == battle_ || next != battle_next_) orders_since_ = now, battle_next_ = next;
     // Not for what comes between two of them, nor for a won battle's last moments. But what follows an order at once is its own, whatever it looks like:
     // whom it is for, a game for the finger, a list. The player waits for that
-    else if (now - orders_since_ > (given_ >= 0 && (next != TASK || sight.busy) ? 0.02 : next != TASK ? 0.1 : sight.begun ? (sight.bare ? 1.0 : 0.6) : sight.task ? 0.3 : 2.5)) {
+    // The frame of 42 vertices also comes over the wheel for half a second before the ring to aim with
+    else if (now - orders_since_ > (given_ >= 0 && (next != TASK || sight.busy) ? 0.02 : next != TASK ? 0.1 : sight.begun ? (sight.bare ? 1.0 : 0.6) : sight.task ? (sight.cover == 42 ? 0.7 : 0.3) : 2.5)) {
         battle_ = next, waited_ = now - orders_since_;
         if (battle_ == ORDERS) given_ = -1; // it is done
         // an order that needs the bottom screen whole: it opens, even if the player preferred to watch the last time
