@@ -1,0 +1,4 @@
+# read by the console, or by a shell: the same on every PC
+*.xml text eol=lf
+*.sh text eol=lf
+*.png binary
