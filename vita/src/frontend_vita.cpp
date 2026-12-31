@@ -11,6 +11,7 @@
 #include "gxm/renderer.h"
 #include "gxm/screen.h"
 #include "detail.h"
+#include "languages.h"
 #include "layout.h"
 #include "log.h"
 #include "perf_vita.h"
@@ -297,19 +298,42 @@ void audio_loop() {
     }
 }
 
-int system_language() { // the 3DS's code for the console's language
+int system_language() { // as the Vita has it
     SceAppUtilInitParam init{};
     SceAppUtilBootParam boot{};
     sceAppUtilInit(&init, &boot);
     int l = 0;
     sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &l);
-    switch (l) {
-    case SCE_SYSTEM_PARAM_LANG_FRENCH: return 2;
-    case SCE_SYSTEM_PARAM_LANG_GERMAN: return 3;
-    case SCE_SYSTEM_PARAM_LANG_ITALIAN: return 4;
-    case SCE_SYSTEM_PARAM_LANG_SPANISH: return 5;
-    default: return 1;
+    return l;
+}
+
+// Before anything else is drawn: the player's language, by the pad or a finger, for lang.txt. SELECT may still be held from before
+int ask_language(int first) {
+    languages::Picker picker;
+    picker.at = first;
+    SceCtrlData pad{};
+    sceCtrlPeekBufferPositive(0, &pad, 1);
+    uint32_t before = pad.buttons;
+    int lit = -1, side = 0;
+    std::vector<uint32_t> px(size_t(WIDTH) * HEIGHT); // what is on the screen is slow to read
+    while (!picker.done) {
+        if (picker.at != lit) {
+            lit = picker.at, side = !side;
+            picker.draw(px.data(), WIDTH);
+            std::memcpy(buffers[side], px.data(), px.size() * 4);
+            show(side);
+        }
+        sceDisplayWaitVblankStart();
+        sceCtrlPeekBufferPositive(0, &pad, 1);
+        auto stick = [](const SceCtrlData &p) { return (p.ly < 60 ? uint32_t(SCE_CTRL_UP) : 0u) | (p.ly > 195 ? uint32_t(SCE_CTRL_DOWN) : 0u); };
+        const uint32_t held = pad.buttons | stick(pad), pressed = held & ~before;
+        before = held;
+        picker.press(pressed & SCE_CTRL_UP, pressed & SCE_CTRL_DOWN, pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_CROSS | SCE_CTRL_START));
+        SceTouchData touch{};
+        sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
+        picker.finger(touch.reportNum > 0, float(touch.report[0].x) / 2, float(touch.report[0].y) / 2); // the panel reports 1920x1088
     }
+    return picker.at;
 }
 } // namespace
 
@@ -322,12 +346,23 @@ Settings &settings() {
 void Settings::reset_controls() {
     for (int i = 0; i < CONTROL_COUNT; i++) keys[i] = 0, pad[i] = PAD_NONE; // fixed controls: see input()
 }
-// settings.ini: "language=1..5" (English, French, German, Italian, Spanish) and "gpu=off" (see gpu_mode)
+// lang.txt has the game's language (languages.h). Without it, or with SELECT held as the game starts, the player is asked
 void Settings::load() {
-    language = system_language();
-    std::ifstream in(platform::data_dir() / "settings.ini");
-    for (std::string line; std::getline(in, line);)
-        if (line.rfind("language=", 0) == 0) language = std::clamp(std::atoi(line.c_str() + 9), 1, 5);
+    const auto path = platform::data_dir() / "lang.txt";
+    const int system = system_language();
+    std::ifstream in(path);
+    int chosen = languages::from_file({std::istreambuf_iterator<char>(in), {}}, system);
+    in.close();
+    SceCtrlData pad{};
+    for (int i = 0; i < 3; i++) sceCtrlReadBufferPositive(0, &pad, 1); // the first ones may be from before the pad was on
+    const bool again = pad.buttons & SCE_CTRL_SELECT;
+    if (!game_code::linked()) chosen = std::max(chosen, 0); // the self-test
+    else if (chosen < 0 || again) {
+        chosen = ask_language(chosen < 0 ? languages::from_system(system) : chosen);
+        std::ofstream(path) << languages::to_file(chosen);
+    }
+    language = languages::ALL[chosen].ctr;
+    LOG("language: %s (the console's is %d)%s", languages::ALL[chosen].code, system, again ? ", chosen again" : "");
 }
 
 Input input() {

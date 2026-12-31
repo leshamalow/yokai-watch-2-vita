@@ -30,6 +30,8 @@ uint8_t european_country(uint8_t language) {
     case 3: return 78;  // Germany
     case 4: return 83;  // Italy
     case 5: return 105; // Spain
+    case 8: return 94;  // Netherlands
+    case 10: return 100; // Russia
     default: return 110; // United Kingdom
     }
 }
@@ -128,7 +130,7 @@ const ConsoleIdentity &console_identity() {
         case frontend::Region::KOR: return ConsoleIdentity{REGION_KOR, COUNTRY_KOREA, LANGUAGE_KOREAN};
         case frontend::Region::EUR: {
             int l = frontend::settings().language;
-            uint8_t language = l >= 1 && l <= 5 ? uint8_t(l) : LANGUAGE_ENGLISH;
+            uint8_t language = (l >= 1 && l <= 5) || l == 8 || l == 10 ? uint8_t(l) : LANGUAGE_ENGLISH; // and Dutch and Russian
             return ConsoleIdentity{REGION_EUR, european_country(language), language};
         }
         default: { // a USA console's languages: English, French and Spanish (its Portuguese is unused here)
