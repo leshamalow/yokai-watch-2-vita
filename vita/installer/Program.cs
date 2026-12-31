@@ -45,7 +45,7 @@ static class Program {
             using (var w = new Window(arguments[1])) w.ByItself(arguments[2], arguments[3], arguments.Length > 4 ? double.Parse(arguments[4]) : 0);
             return 0;
         }
-        Application.Run(new Window());
+        for (var w = new Window(); w != null; w = w.Again ? new Window().After(w) : null) Application.Run(w);
         return 0;
     }
 
@@ -94,7 +94,7 @@ static class Job {
         var ids = new List<string> {version.Id};
         if (also != null) {
             var other = w.Read(also, "game2");
-            if (other.Binary != version.Binary || other.Id == version.Id) throw new Told(L.T("Ces deux copies n'ont pas le même code : faites-les l'une après l'autre.", "These two copies don't share their code: do one after the other."));
+            if (other.Binary != version.Binary || other.Id == version.Id) throw new Told(L.T("Ces deux copies n'ont pas le même code : faites-les l'une après l'autre.", "These two copies don't share the same code: do them one at a time."));
             folders.Add("game2");
             ids.Add(other.Id);
         }
@@ -128,7 +128,9 @@ class Window : Form {
     readonly RadioButton wifi = new RadioButton(), cable = new RadioButton(), self = new RadioButton();
     readonly Button choose = new Button(), start = new Button(), open = new Button();
     readonly Label found = new Label(), cableState = new Label(), codeText = new Label(), sendText = new Label(), result = new Label(), codeName = new Label(), sendName = new Label();
-    readonly LinkLabel other = new LinkLabel();
+    readonly LinkLabel other = new LinkLabel(), language = new LinkLabel();
+    public bool Again; // in the other language
+    string typed; // the address: a closed window forgets it
     readonly ProgressBar codeBar = new ProgressBar(), sendBar = new ProgressBar();
     readonly System.Windows.Forms.Timer look = new System.Windows.Forms.Timer { Interval = 2000 };
     readonly Work work;
@@ -143,7 +145,7 @@ class Window : Form {
     public Window(string root = null) {
         work = new Work(root ?? Work.DefaultRoot());
         work.Log = Program.Logger(work.Root);
-        Text = L.T("Yo-kai Watch 2 sur PS Vita : installation", "Yo-kai Watch 2 on the PS Vita: installer");
+        Text = L.T("Yo-kai Watch 2 sur PS Vita : installation", "Yo-kai Watch 2 on PS Vita: installer");
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
         Font = new Font("Segoe UI", 10);
@@ -160,14 +162,17 @@ class Window : Form {
         Put(found, 226, 52, 350, 40, L.T("N'importe quelle version de Yo-kai Watch 2, copiée de votre cartouche avec GodMode9 et déchiffrée.", "Any version of Yo-kai Watch 2, copied from your cartridge with GodMode9 and decrypted."));
         found.ForeColor = NOTE;
         Put(other, 226, 94, 350, 20, "");
+        Put(language, 476, 22, 100, 20, L.French ? "English" : "Français");
+        language.TextAlign = ContentAlignment.TopRight;
+        language.BringToFront();
         other.Visible = false;
 
         Head(2, L.T("Votre PS Vita", "Your PS Vita"), 128);
-        Put(wifi, 24, 162, 180, 26, L.T("Par Wi-Fi, à l'adresse", "Over Wi-Fi, at"));
+        Put(wifi, 24, 162, 180, 26, L.T("Par Wi-Fi, à l'adresse", "Over Wi-Fi, at address"));
         Put(address, 210, 161, 190, 28, "192.168.1.");
-        Note(L.T("Dans VitaShell, SELECT affiche l'adresse (sinon : START, « Bouton SELECT » sur FTP).\r\nLaissez cet écran ouvert, une heure ou un peu plus.", "In VitaShell, SELECT shows the address (if not: START, \"SELECT button\" on FTP).\r\nLeave it so, for an hour or a little more."), 44, 190);
+        Note(L.T("Dans VitaShell, SELECT affiche l'adresse (sinon : START, « Bouton SELECT » sur FTP).\r\nLaissez cet écran ouvert, une heure ou un peu plus.", "In VitaShell, SELECT shows the address (if not: START, then set \"SELECT button\" to FTP).\r\nKeep that screen open, for an hour or a bit more."), 44, 190);
         Put(cable, 24, 232, 400, 26, L.T("Par câble USB, bien plus rapide", "Over a USB cable, much faster"));
-        Note(L.T("Dans VitaShell : START, puis « Bouton SELECT » sur USB. Branchez, et appuyez sur SELECT.", "In VitaShell: START, then \"SELECT button\" on USB. Plug it in, and press SELECT."), 44, 258);
+        Note(L.T("Dans VitaShell : START, puis « Bouton SELECT » sur USB. Branchez, et appuyez sur SELECT.", "In VitaShell: START, then set \"SELECT button\" to USB. Plug the cable in, and press SELECT."), 44, 258);
         Put(cableState, 44, 278, 530, 20, "");
         Put(self, 24, 302, 540, 26, L.T("Je copierai les fichiers moi-même", "I'll copy the files myself"));
         wifi.Checked = true;
@@ -179,7 +184,7 @@ class Window : Form {
         Put(codeName, 24, 402, 552, 20, L.T("Le code du jeu, fabriqué sur ce PC (une demi-heure, une seule fois)", "The game's code, made on this PC (half an hour, once)"));
         Put(codeBar, 24, 424, 552, 14, "");
         Put(codeText, 24, 440, 552, 20, "");
-        Put(sendName, 24, 466, 552, 20, L.T("L'envoi sur la Vita", "What goes to the Vita"));
+        Put(sendName, 24, 466, 552, 20, L.T("L'envoi sur la Vita", "Sending to the Vita"));
         Put(sendBar, 24, 488, 552, 14, "");
         Put(sendText, 24, 504, 552, 20, "");
         codeText.ForeColor = sendText.ForeColor = NOTE;
@@ -189,11 +194,17 @@ class Window : Form {
         open.Visible = false;
         Bars(false);
         result.Text = L.T("Il faut une Vita avec HENkaku ou Ensō, VitaShell, et le compilateur graphique de Sony, que l'application ShaRKBR33D installe. Rien du jeu n'est envoyé ailleurs que sur votre Vita.",
-            "You need a Vita with HENkaku or Ensō, VitaShell, and Sony's shader compiler, which the ShaRKBR33D homebrew installs. Nothing of the game goes anywhere but to your Vita.");
+            "You need a Vita with HENkaku or Ensō, VitaShell, and Sony's shader compiler, which the ShaRKBR33D homebrew installs. Nothing from the game is sent anywhere but to your Vita.");
         result.ForeColor = NOTE;
 
         choose.Click += delegate { Choose(false); };
         other.LinkClicked += delegate { Choose(true); };
+        language.LinkClicked += delegate {
+            L.French = !L.French;
+            Again = true;
+            typed = address.Text;
+            Close();
+        };
         start.Click += delegate { if (working) Halt(); else Begin_(); };
         open.Click += delegate { Process.Start("explorer.exe", "\"" + Path.Combine(work.Root, "result") + "\""); };
         address.GotFocus += delegate { wifi.Checked = true; };
@@ -202,9 +213,18 @@ class Window : Form {
         Look();
         FormClosing += (o, e) => {
             if (!working) return;
-            if (MessageBox.Show(this, L.T("L'installation n'est pas finie. Ce qui est fait sera repris la prochaine fois. Quitter ?", "It isn't done. What there is will be used the next time. Quit?"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.No) e.Cancel = true;
+            if (MessageBox.Show(this, L.T("L'installation n'est pas finie. Ce qui est fait sera repris la prochaine fois. Quitter ?", "The installation isn't finished. What is done will be kept for next time. Quit?"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.No) e.Cancel = true;
             else stop.Cancel();
         };
+    }
+
+    public Window After(Window before) { // the same, in the other language
+        address.Text = before.typed;
+        wifi.Checked = before.wifi.Checked;
+        cable.Checked = before.cable.Checked;
+        self.Checked = before.self.Checked;
+        if (before.dump != null) Shown += delegate { Chosen(before.dump, false); };
+        return this;
     }
 
     public void Pictures(string folder) {
@@ -250,7 +270,7 @@ class Window : Form {
     }
     void Head(int number, string text, int y) {
         var l = new Label { Font = new Font(Font.FontFamily, 12.5f, FontStyle.Bold) };
-        Put(l, 20, y, 556, 28, number + ".  " + text);
+        Put(l, 20, y, 440, 28, number + ".  " + text);
     }
     void Note(string text, int x, int y) {
         var l = new Label { ForeColor = NOTE, Font = new Font(Font.FontFamily, 9) };
@@ -264,7 +284,7 @@ class Window : Form {
     void Look() {
         if (working) return;
         drive = Card.Find();
-        cableState.Text = drive != null ? L.T("Carte de la Vita trouvée : ", "The Vita's card is there: ") + drive : L.T("Pas de Vita branchée pour l'instant.", "No Vita plugged in so far.");
+        cableState.Text = drive != null ? L.T("Carte de la Vita trouvée : ", "Vita card found: ") + drive : L.T("Pas de Vita branchée pour l'instant.", "No Vita plugged in yet.");
         cableState.ForeColor = drive != null ? GOOD : NOTE;
     }
 
@@ -351,13 +371,13 @@ class Window : Form {
         try {
             if (wifi.Checked) to = new Ftp(address.Text);
             if (cable.Checked) {
-                if (drive == null) throw new Told(L.T("La carte de la Vita n'apparaît pas encore. Dans VitaShell, vérifiez que SELECT est réglé sur USB.", "The Vita's card isn't there yet. In VitaShell, see that SELECT is set to USB."));
+                if (drive == null) throw new Told(L.T("La carte de la Vita n'apparaît pas encore. Dans VitaShell, vérifiez que SELECT est réglé sur USB.", "The Vita's card hasn't shown up yet. In VitaShell, check that SELECT is set to USB."));
                 long needs = Dumps.Useful(dump) + (64 << 20), free = new DriveInfo(drive).AvailableFreeSpace;
-                if (free < needs && new Card(drive).SizeOf(Target.ROM + "/" + version.Binary + Path.GetExtension(dump).ToLowerInvariant() + ".000") < 0) throw new Told(L.T("Il manque de la place sur la carte : il faut ", "The card is too full: it takes ") + (needs >> 20) + L.T(" Mo, il y en a ", " MB, there are ") + (free >> 20) + ".");
+                if (free < needs && new Card(drive).SizeOf(Target.ROM + "/" + version.Binary + Path.GetExtension(dump).ToLowerInvariant() + ".000") < 0) throw new Told(L.T("Il manque de la place sur la carte : il faut ", "Not enough room on the card: it needs ") + (needs >> 20) + L.T(" Mo, il y en a ", " MB, and has ") + (free >> 20) + ".");
                 to = new Card(drive);
             }
             long here = new DriveInfo(Path.GetPathRoot(work.Root)).AvailableFreeSpace >> 20;
-            if (here < 1200) throw new Told(L.T("Il faut 1,2 Go libres sur ce PC, il reste ", "This PC needs 1.2 GB free, there are ") + here + L.T(" Mo.", " MB."));
+            if (here < 1200) throw new Told(L.T("Il faut 1,2 Go libres sur ce PC, il reste ", "This PC needs 1.2 GB free, and has ") + here + L.T(" Mo.", " MB."));
         } catch (Told e) {
             Say(e.Message, BAD);
             return;
@@ -382,7 +402,7 @@ class Window : Form {
             }
             Here(() => {
                 Working(false);
-                if (halted) Say(L.T("Arrêté. Ce qui est fait sera repris si vous recommencez.", "Stopped. What there is will be used when you start again."), INK);
+                if (halted) Say(L.T("Arrêté. Ce qui est fait sera repris si vous recommencez.", "Stopped. What is done will be picked up when you start again."), INK);
                 else if (wrong != null) Say(wrong, BAD);
                 else Done(to, compiler);
             });
@@ -397,7 +417,7 @@ class Window : Form {
             open.Visible = true;
             open.BringToFront();
             if (ShowInTaskbar) open.PerformClick();
-        } else Say((compiler == false ? L.T("Il manque le compilateur graphique de Sony : installez et lancez ShaRKBR33D sur la Vita. Ensuite : ", "Sony's shader compiler is missing: install and run ShaRKBR33D on the Vita. Then: ") : L.T("Tout est sur la Vita. Dernière étape : ", "It is all on the Vita. Last step: ")) +
+        } else Say((compiler == false ? L.T("Il manque le compilateur graphique de Sony : installez et lancez ShaRKBR33D sur la Vita. Ensuite : ", "Sony's shader compiler is missing: install and run ShaRKBR33D on the Vita. Then: ") : L.T("Tout est sur la Vita. Dernière étape : ", "Everything is on the Vita. Last step: ")) +
             L.T("dans VitaShell, ouvrez ux0:, choisissez yokai-watch-2-vita.vpk, installez-le, et lancez le jeu.", "in VitaShell, open ux0:, pick yokai-watch-2-vita.vpk, install it, and start the game."), compiler == false ? BAD : GOOD);
     }
     void Halt() {
@@ -407,7 +427,7 @@ class Window : Form {
     void Working(bool on) {
         working = on;
         SetThreadExecutionState(on ? 0x80000001 : 0x80000000); // the PC stays awake meanwhile
-        foreach (Control c in new Control[] {choose, other, wifi, cable, self, address}) c.Enabled = !on;
+        foreach (Control c in new Control[] {choose, other, language, wifi, cable, self, address}) c.Enabled = !on;
         start.Enabled = true;
         start.Text = on ? L.T("Arrêter", "Stop") : L.T("Installer", "Install");
         open.Visible = false;

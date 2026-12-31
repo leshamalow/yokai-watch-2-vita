@@ -32,7 +32,7 @@ class Ftp : Target {
     readonly int port;
     public Ftp(string address) {
         var m = Regex.Match(address.Trim(), @"^(?:ftp://)?([0-9A-Za-z.\-]+)(?::(\d+))?/?$");
-        if (!m.Success) throw new Told(L.T("Cette adresse n'est pas de la forme 192.168.1.20:1337.", "This address isn't like 192.168.1.20:1337."));
+        if (!m.Success) throw new Told(L.T("Cette adresse n'est pas de la forme 192.168.1.20:1337.", "The address should look like 192.168.1.20:1337."));
         host = m.Groups[1].Value;
         port = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 1337;
     }
@@ -67,7 +67,7 @@ class Ftp : Target {
             for (;;) {
                 var line = new StringBuilder();
                 for (int b; (b = stream.ReadByte()) != '\n';) {
-                    if (b < 0) throw new IOException(L.T("la Vita a coupé", "the Vita has hung up"));
+                    if (b < 0) throw new IOException(L.T("la Vita a coupé", "the Vita closed the connection"));
                     if (b != '\r') line.Append((char)b);
                 }
                 string s = line.ToString();
@@ -136,7 +136,7 @@ class Ftp : Target {
             }
             s.Reply();
         }
-        if (SizeOf(item.To) != item.Size) throw new IOException(L.T("le fichier est arrivé incomplet : la carte est-elle pleine ?", "the file has arrived cut short: is the card full?"));
+        if (SizeOf(item.To) != item.Size) throw new IOException(L.T("le fichier est arrivé incomplet : la carte est-elle pleine ?", "the file arrived incomplete: is the card full?"));
         // and a sample of it, read back
         int length = (int)Math.Min(item.Size, 128 << 10);
         long at = (long)(new Random().NextDouble() * (item.Size - length));
@@ -152,7 +152,7 @@ class Ftp : Target {
                 from.ReadTimeout = 30000;
                 for (int done = 0; done < length;) {
                     int n = from.Read(there, done, length - done);
-                    if (n <= 0) throw new IOException(L.T("la relecture s'est arrêtée", "reading it back has stopped"));
+                    if (n <= 0) throw new IOException(L.T("la relecture s'est arrêtée", "reading it back stopped"));
                     done += n;
                 }
             }

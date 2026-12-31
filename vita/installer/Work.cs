@@ -64,7 +64,7 @@ class Version_ { // as runtime/src/frontend/games.h has them
 }
 
 static class L {
-    public static bool French = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "fr";
+    public static bool French = false; // the window has a link for the other one
     public static string T(string fr, string en) { return French ? fr : en; }
 }
 
@@ -168,7 +168,7 @@ class Work {
         if (Run("tools/ctrx.exe", "--code-only " + Quoted(dump) + " " + folder, out said) != 0) {
             bool locked = said.IndexOf("crypt", StringComparison.OrdinalIgnoreCase) >= 0;
             throw new Told(locked ? L.T("Cette copie est chiffrée. Déchiffrez-la avec GodMode9 (« Decrypt file »), puis recommencez.", "This copy is encrypted. Decrypt it with GodMode9 (\"Decrypt file\"), then try again.")
-                                  : L.T("Ce fichier n'est pas une copie de cartouche lisible (.3ds, .cci, .cxi ou .cia), ou il est incomplet.", "This file isn't a cartridge's copy that can be read (.3ds, .cci, .cxi or .cia), or it is cut short.") + "\r\n" + said.Split('\n')[0]);
+                                  : L.T("Ce fichier n'est pas une copie de cartouche lisible (.3ds, .cci, .cxi ou .cia), ou il est incomplet.", "This file isn't a readable cartridge dump (.3ds, .cci, .cxi or .cia), or it is incomplete.") + "\r\n" + said.Split('\n')[0]);
         }
         var m = Regex.Match(File.ReadAllText(At(folder + "/info.txt")), @"^program id:\s+([0-9A-Fa-f]{16})", RegexOptions.Multiline);
         var v = Version_.All.FirstOrDefault(x => m.Success && x.Id == m.Groups[1].Value.ToUpperInvariant());
@@ -192,7 +192,7 @@ class Work {
             }
             if (Sha256(archive) != SDK_SHA256) {
                 File.Delete(archive);
-                if (attempt >= 2) throw new Told(L.T("Le compilateur téléchargé n'est pas celui attendu : rien n'a été lancé.", "The compiler that came isn't the one expected: nothing of it was run."));
+                if (attempt >= 2) throw new Told(L.T("Le compilateur téléchargé n'est pas celui attendu : rien n'a été lancé.", "The downloaded compiler isn't the expected one: nothing of it was run."));
             }
         }
         if (Sha256(archive) != SDK_SHA256) throw new Told("SHA-256");
@@ -269,7 +269,7 @@ class Work {
                 string name = Path.GetFileNameWithoutExtension(sources[i].Name), o = "o/" + name + ".o";
                 try {
                     if (!File.Exists(At(o))) {
-                        Must("sdk/bin/arm-vita-eabi-gcc.exe", C + "-Ic -DRECOMP_PAGE_FIXED -O2 -ffp-contract=off -fwrapv -w -c c/" + name + ".c -o o/" + name + ".part", L.T("Le compilateur s'est arrêté sur ", "The compiler has stopped at ") + name + ".");
+                        Must("sdk/bin/arm-vita-eabi-gcc.exe", C + "-Ic -DRECOMP_PAGE_FIXED -O2 -ffp-contract=off -fwrapv -w -c c/" + name + ".c -o o/" + name + ".part", L.T("Le compilateur s'est arrêté sur ", "The compiler stopped at ") + name + ".");
                         File.Move(At("o/" + name + ".part"), At(o));
                     } else Interlocked.Add(ref atStart, sources[i].Length);
                 } catch (Exception e) {
@@ -289,8 +289,8 @@ class Work {
         if (wrong != null) throw wrong;
         Stop.ThrowIfCancellationRequested();
 
-        progress(0.97, L.T("Assemblage", "Putting it together"));
-        string cannot = L.T("Le code n'a pas pu être assemblé.", "The code couldn't be put together.");
+        progress(0.97, L.T("Assemblage", "Linking"));
+        string cannot = L.T("Le code n'a pas pu être assemblé.", "The code couldn't be linked.");
         Must("sdk/bin/arm-vita-eabi-gcc.exe", C + "-O2 -DGAME_BINARY=\\\"" + version.Binary + "\\\" -DGAME_PROGRAMS=" + string.Join(",", ids.Select(i => "0x" + i + "ULL")) + " -c module/module.c -o o/module.obj", cannot);
         Must("sdk/bin/arm-vita-eabi-gcc.exe", C + "-O2 -c module/arm_ops.c -o o/arm_ops.obj", cannot);
         File.WriteAllLines(At("o/all.rsp"), sources.Select(f => "o/" + Path.GetFileNameWithoutExtension(f.Name) + ".o").Concat(new[] {"o/module.obj", "o/arm_ops.obj"}).ToArray());
@@ -348,8 +348,8 @@ class Work {
                     moved = before;
                     fresh = before2;
                     Log(item.To + ": " + e.Message);
-                    if (attempt == 30) throw new Told(L.T("L'envoi ne passe pas : ", "It can't be sent: ") + e.Message);
-                    progress((double)moved / all, L.T("La Vita ne répond pas, nouvel essai… Le FTP de VitaShell est-il ouvert ?", "The Vita doesn't answer, trying again... Is VitaShell's FTP open?"));
+                    if (attempt == 30) throw new Told(L.T("L'envoi ne passe pas : ", "Sending failed: ") + e.Message);
+                    progress((double)moved / all, L.T("La Vita ne répond pas, nouvel essai… Le FTP de VitaShell est-il ouvert ?", "The Vita isn't answering, trying again... Is VitaShell's FTP open?"));
                     if (Stop.WaitHandle.WaitOne(5000)) Stop.ThrowIfCancellationRequested();
                 }
             }
@@ -359,7 +359,7 @@ class Work {
                 to.MakeFolders();
                 break;
             } catch (Exception e) {
-                if (!(e is IOException || e is System.Net.Sockets.SocketException) || attempt == 3) throw new Told(L.T("La Vita ne répond pas à cette adresse. Le FTP de VitaShell est-il ouvert, et le PC sur le même Wi-Fi ?", "The Vita doesn't answer there. Is VitaShell's FTP open, and the PC on the same Wi-Fi?") + "\r\n" + e.Message);
+                if (!(e is IOException || e is System.Net.Sockets.SocketException) || attempt == 3) throw new Told(L.T("La Vita ne répond pas à cette adresse. Le FTP de VitaShell est-il ouvert, et le PC sur le même Wi-Fi ?", "The Vita isn't answering at this address. Is VitaShell's FTP open, and is the PC on the same Wi-Fi?") + "\r\n" + e.Message);
                 if (Stop.WaitHandle.WaitOne(2000)) Stop.ThrowIfCancellationRequested();
             }
         string app = Application();
