@@ -10,6 +10,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | La copie de la cartouche | `ux0:data/ykw2/rom/yw2_eur.3ds`, entière ou en morceaux (`.000`, `.001`...) ; le nom est libre |
 | Le code du jeu, fait sur PC par `vita\build_game.ps1` | `ux0:data/ykw2/rom/yw2_eur.suprx` ; un nom par version |
 | L'application | `yokai-watch-2-vita.vpk`, une seule pour toutes les versions de Yo-kai Watch 2 |
+| Tout installer | `Installer-Yokai-Watch-2-Vita.exe`, fait par `vita\installer\build.ps1` |
 | Changer de langue | **SELECT** sur l'écran titre, ou le bouton « Langue » ; gardée dans `ux0:data/ykw2/config.txt` |
 | Purification | s'affiche en 30 à 50 ms, au lieu de 1 000 ms |
 
@@ -25,7 +26,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Combats | **Confirmé sur console** : combats lancés par la loupe, gagnés, résultats, retour dans la rue. 28 à 30 images par seconde (journal de 14 h 35) |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Fichiers du jeu | **Aucun dans le VPK** (1,2 Mo). Le dump et le code traduit sont dans `ux0:data/ykw2/rom/` : voir « Fichiers du jeu, hors du VPK » |
-| Langue | Celle de la console, ou choisie sur l'écran titre (**SELECT**), sept langues ; vérifiée sur PC |
+| Langue | Celle de la console, ou choisie sur l'écran titre (**SELECT**), sept langues ; confirmée sur console |
 | Multijoueur | Non porté |
 
 ## 1. Audit des projets existants
@@ -957,6 +958,8 @@ ait resservi pour qu'il se voie.
 **Reproduit sur PC** : `DETAIL_DANCE=4 FORGETS=1 headless.exe ...` change la taille des images toutes les 4 s, comme avant la correction. Le journal dit `pictures: 28.63 s, the cards DESTROYED while they may be shown`. Sans `FORGETS`,
 plus une seule fois.
 
+**Un second piège au même endroit** : après SELECT, l'écran du bas des résultats gardait A pour lui, et seul le doigt sur OK continuait. A continue maintenant des deux côtés.
+
 **Corrections.** Le rendu demande avant de détruire une image si quelqu'un peut encore la montrer (`still_shown`, `needed` dans `renderer.cpp`), et attend 12 listes de plus après. Et les résultats commencent sans cartes, pas avec celles
 d'un menu (`not_its_own`, `frontend_vita.cpp`). **La correction n'a pas encore tourné sur la console.**
 
@@ -1018,7 +1021,25 @@ est tenue à jour par `mem::share_pages`, pour que le code du jeu lise la mémoi
 - **Il faut toujours un PC pour faire `yw2_eur.suprx`** : la Vita n'a pas de compilateur C. L'application, elle, se compile sans dump (`-ApplicationOnly`).
 - Vérifié sur PC : `vita/tests/run_home_test.bat` (dossiers, anciens et nouveaux, fichiers manquants, écrans en images) ; le vrai jeu avec son code dans une bibliothèque séparée, faite des mêmes sources
   (`run_module.bat`, puis `GAME_FILE=game.dll`) ; le fichier de la Vita relu comme le fait son noyau (250 282 adresses à corriger, toutes dans le module) ;
-  le VPK comparé au code du jeu, traduit et d'origine, par morceaux de 32 octets : aucun des 376 000 essayés ne s'y trouve ; `build_game.ps1` en entier, depuis un clone neuf, sur un programme d'essai sans rien du jeu (`make_demo.py`). **Le chargement sur la console n'a pas encore été vu.**
+  le VPK comparé au code du jeu, traduit et d'origine, par morceaux de 32 octets : aucun des 376 000 essayés ne s'y trouve ; `build_game.ps1` en entier, depuis un clone neuf, sur un programme d'essai sans rien du jeu (`make_demo.py`). **Confirmé sur console** (journal du 31 décembre, 12 h 35) : module chargé en 1,1 s, version reconnue, rue à 29,3 images par seconde.
+
+### L'installateur Windows
+
+Installer demandait VitaSDK, Rust, les Build Tools de Visual Studio, CMake, Ninja, Python et cinq commandes. `vita/installer` fait tout en une fenêtre : la copie du jeu, comment joindre la Vita, « Installer ». Un seul
+`.exe` de 2,3 Mo, sans rien du jeu dedans.
+
+- **Écrit en C# 5** pour le compilateur et les bibliothèques qui sont dans tout Windows 10 et 11 (`build.ps1`). Il contient l'application, `ctrx` et `recomp` (sans dépendance à Visual C++) et les quatre sources du module.
+- **Le compilateur** : la seule partie utile de VitaSDK, 61 Mo pris chez ses auteurs, à une version fixée et contrôlée par son SHA-256 avant de servir. `Xz.cs` l'ouvre : le `tar` de Windows 10 ne sait pas.
+  105 Mo sur 500 sont gardés.
+- **Mêmes options que CMake** (`Work.cs`), un compilateur par cœur moins un, en priorité basse, selon la mémoire libre. Arrêté, ou tué, il reprend ce qui est déjà compilé, et ses compilateurs s'arrêtent avec lui (`Leash`). Rien n'est refait si rien n'a changé.
+- **L'envoi se fait en même temps** (`Send.cs`) : par le FTP de VitaShell, en morceaux de 64 Mo avec relecture d'un extrait, ou par câble sur la carte, en morceaux de 1 Go. Ce qui est déjà sur la carte n'est pas renvoyé, ancien
+  dossier compris. Il dit s'il manque `libshacccg.suprx`.
+- Un nom d'utilisateur accentué gênerait le compilateur : le travail se fait alors dans `C:\Users\Public`.
+- **Vérifié sur PC** : `Installer.exe test ...` (sans fenêtre) avec un faux VitaShell (`tests/fake_vitashell.py`) qui casse trois transferts, une deuxième fois, sur une carte, Vita éteinte, copies chiffrée, d'un autre jeu, ou qui ne
+  vont pas ensemble ; la vraie copie européenne en entier, dans un environnement vide : 28 minutes avec six compilateurs, pendant d'autres essais sur le PC. Le code obtenu a les mêmes 250 284 adresses à corriger que celui de CMake, à 104 octets près
+  sur 17,5 Mo (l'ordre des fonctions). Tué en pleine compilation, il garde ce qui était fini et reprend.
+- **Vérifié avec la vraie Vita** (31 décembre, 13 h 14) : la copie déjà sur la carte est reconnue, l'application et le code sont envoyés et relus, en 17 secondes. **Pas encore vus** : l'envoi d'une copie entière à une vraie Vita, le câble,
+  un autre PC, et une partie avec le code fait par cet outil.
 
 ### Une application pour toutes les versions
 
@@ -1046,7 +1067,7 @@ Le jeu lit la langue une seule fois, au démarrage, dans les réglages de la 3DS
 - `languages.cpp` : la liste, celles de la copie, le menu et son dessin. Le menu est une image faite par le processeur seulement quand elle change, posée par la puce par-dessus la dernière image du jeu (`compose::OWN`).
 - Les lettres viennent de DejaVu Sans, en deux tailles (`font.inc`, fait par `tools/font.ps1`) : le port n'avait pas de police.
 - Vérifié sur PC : `run_languages_test.bat` (touches, doigt, ce qui va au jeu ou non, `config.txt`, images), et le bouton et le menu sur le vrai écran titre. Les sept langues donnent sept textes différents (`LANGUAGE=<n>`).
-  **Le redémarrage par la console n'a pas encore été vu.**
+  **Confirmé sur console** (31 décembre, 12 h 35) : langue changée sur le titre, redémarrage, partie en français.
 
 ### Démarrage et mémoire des programmes
 

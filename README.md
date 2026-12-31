@@ -67,59 +67,27 @@ Tout ce qui est affiché peut aussi être touché.
 
 ## Installer
 
-**Il faut** : une PS Vita avec HENkaku ou Ensō, VitaShell et le compilateur graphique de Sony (`libshacccg.suprx`, que l'application ShaRKBR33D installe
-depuis votre console) ; 4 Go libres sur la carte ; votre cartouche, copiée avec GodMode9 et **déchiffrée** (`.3ds`) ; un PC sous Windows avec
-[VitaSDK](https://vitasdk.org), [Rust](https://rustup.rs) (qui demande les Build Tools de Visual Studio), CMake 3.24 ou plus et Ninja.
+**Il vous faut**
+- une PS Vita avec HENkaku ou Ensō, et VitaShell ;
+- l'application **ShaRKBR33D**, installée et lancée une fois sur la Vita : elle met en place le compilateur graphique de Sony ;
+- votre cartouche, copiée avec GodMode9 et **déchiffrée** (`.3ds`), et 4 Go libres sur la carte ;
+- un PC sous Windows 10 ou 11. Rien d'autre à y installer.
 
-Sur la console, tout ce qui vient de vous va dans un seul dossier :
+**Trois étapes**
+1. **Sur le PC**, téléchargez [`Installer-Yokai-Watch-2-Vita.exe`](../../releases) et double-cliquez dessus.
+2. **Choisissez votre copie du jeu**, dites comment joindre la Vita (Wi-Fi ou câble), puis **Installer**. L'outil fait tout le reste : une demi-heure pour préparer le jeu, une heure environ pour
+   l'envoyer par Wi-Fi, les deux en même temps. S'il est interrompu, il reprend où il en était.
+3. **Sur la Vita**, dans VitaShell, ouvrez `ux0:`, installez `yokai-watch-2-vita.vpk`, et lancez le jeu.
 
-```
-ux0:data/ykw2/
-    rom/
-        yw2_eur.3ds      la copie de votre cartouche, entière ou en morceaux (.000, .001...) ; le nom est libre
-        yw2_eur.suprx    le code de cette version, fait sur votre PC à partir de cette copie
-        programs.bin     facultatif : les programmes graphiques à préparer d'avance
-    config.txt           vos réglages, dont la langue
-    games/               vos sauvegardes
-    log.txt              le journal de la dernière partie
-```
+<img src="docs/installateur.png" width="420" alt="L'installateur : votre copie du jeu, votre PS Vita, Installer">
 
-1. **Installer l'application** (`yokai-watch-2-vita.vpk`, 1,2 Mo) avec VitaShell. C'est la même pour toutes les versions du jeu. Pour la fabriquer vous-même, sans dump, en deux minutes :
+Windows peut dire qu'il a « protégé votre ordinateur », parce que l'outil n'est pas signé : *Informations complémentaires*, puis *Exécuter quand même*. Son code est dans [`vita/installer`](vita/installer).
+Rien du jeu n'est envoyé ailleurs que sur votre Vita.
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -ApplicationOnly -VitaSdk "C:\vitasdk"
-   ```
-2. **Fabriquer le code du jeu** (20 à 30 minutes, une seule fois). La Vita n'a pas de compilateur : cette étape se fait sur PC.
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "D:\dumps\yw2.3ds" -VitaSdk "C:\vitasdk"
-   ```
-
-   Le script reconnaît la version, lit le dump sans le modifier et n'envoie rien. Il écrit `ykw2\rom\yw2_eur.suprx` (ou un autre nom, selon la version) dans
-   `clockwork-build`, dans votre dossier personnel, et refait aussi l'application.
-3. **Copier les deux fichiers** dans `ux0:data/ykw2/rom/`. Par Wi-Fi, avec le FTP de VitaShell ouvert ; l'envoi du dump se fait en morceaux et reprend s'il est coupé :
-
-   ```powershell
-   python vita\tools\send_dump.py <IP de la Vita> "D:\dumps\yw2.3ds" yw2_eur.3ds
-   ```
-   ```powershell
-   python vita\tools\send_dump.py <IP de la Vita> "$HOME\clockwork-build\ykw2\rom\yw2_eur.suprx" yw2_eur.suprx
-   ```
-4. **Lancer le jeu.** Il reconnaît votre version et charge son code. S'il manque un fichier, ou si le dump est chiffré, l'écran dit lequel et où il va.
-
-| Version | Fichier de code |
-|---|---|
-| Spectres Psychiques : Europe, États-Unis, Japon, Corée | `yw2_eur`, `yw2`, `yw2_jpn`, `yw2_kor` |
-| Esprits farceurs et Fantômes bouffis : Europe, États-Unis, Japon, Corée | `yw2bf_eur`, `yw2bf`, `yw2bf_jpn`, `yw2bf_kor` |
-
-Esprits farceurs et Fantômes bouffis d'une même région ont presque le même code. Si vous avez les deux, donnez-les ensemble pour un seul fichier :
-`-Dump "farceurs.3ds" -Also "bouffis.3ds"`. Avec plusieurs copies sur la carte, le jeu prend la première qui a son code, ou celle que nomme la ligne `copy=` de `config.txt`.
-
-**Vous aviez déjà une version** qui rangeait tout dans `ux0:data/clockwork` : le dump et les sauvegardes y sont trouvés, ne déplacez rien. Il ne manque que
-`yw2_eur.suprx`, dans `ux0:data/ykw2/rom/`.
-
-**Reprendre une sauvegarde de 3DS** (Checkpoint, JKSM) : jeu fermé, copier `head.yw`, `game1.yw`, `game2.yw` et `game3.yw` dans
-`ux0:data/ykw2/games/00040000001b2900/save/`. Gardez toujours une copie.
+- **N'importe quelle version de Yo-kai Watch 2** convient : l'outil la reconnaît. Si vous avez Esprits farceurs **et** Fantômes bouffis, il propose de faire les deux d'un coup.
+- **Reprendre une sauvegarde de 3DS** (Checkpoint, JKSM) : jeu fermé, copiez `head.yw`, `game1.yw`, `game2.yw` et `game3.yw` dans `ux0:data/ykw2/games/00040000001b2900/save/`. Gardez toujours une copie.
+- **Vous aviez déjà une version** qui rangeait tout dans `ux0:data/clockwork` : ne déplacez rien, le jeu et l'outil y trouvent votre copie et vos sauvegardes.
+- **Sans l'outil**, ou sous un autre système : [tout faire à la main](docs/INSTALLER_A_LA_MAIN.md).
 
 ## Langue du jeu
 
@@ -185,24 +153,14 @@ on a Vita: the application takes every version of Yo-kai Watch 2, but nobody has
 | Battle: Model Zero (M0), x2 speed, turn the wheel | **Square**, **Triangle**, **L** and **R** |
 | Mini-games | a finger on the round at the side |
 
-**Install**: a Vita with HENkaku or Ensō, VitaShell and Sony's shader compiler (`libshacccg.suprx`, which the ShaRKBR33D homebrew installs from your own
-console); 4 GB free; your own decrypted dump; a Windows PC with VitaSDK, Rust (with Visual Studio's Build Tools), CMake 3.24+ and Ninja. Then:
+**Install**: you need a Vita with HENkaku or Ensō and VitaShell, the **ShaRKBR33D** homebrew run once on it (it sets up Sony's shader compiler), 4 GB free, your cartridge copied with GodMode9
+and decrypted, and a PC with Windows 10 or 11, with nothing else to install.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "D:\dumps\yw2.3ds" -VitaSdk "C:\vitasdk"
-```
+1. On the PC, download [`Installer-Yokai-Watch-2-Vita.exe`](../../releases) and double-click it. Windows may say that it protected your PC, since the tool isn't signed: *More info*, *Run anyway*. Its code is in [`vita/installer`](vita/installer).
+2. Choose your copy of the game, say how to reach the Vita (Wi-Fi or a cable), and press **Install**. It takes half an hour to make the game's code and about an hour to send it all over Wi-Fi, both at once. If it is stopped, it goes on from there.
+3. On the Vita, in VitaShell, open `ux0:`, install `yokai-watch-2-vita.vpk`, and start the game.
 
-It makes `yokai-watch-2-vita.vpk`, the application, the same for every version of the game, to install with VitaShell (with `-ApplicationOnly` instead of `-Dump`, that alone, in two minutes and without a dump), and
-`ykw2\rom\yw2_eur.suprx`, the code of your version (20 to 30 minutes, once; `yw2` in the USA, `yw2bf_eur` for Bony Spirits and Fleshy Souls, and so on).
-Bony Spirits and Fleshy Souls of one region nearly share their code: with both, `-Dump "bony.3ds" -Also "fleshy.3ds"` makes one file for the two. Then copy both of your files to the console (`vita\tools\send_dump.py` sends them over Wi-Fi):
-
-```
-ux0:data/ykw2/rom/yw2_eur.3ds      your dump, whole or in parts (.000, .001...), under any name
-ux0:data/ykw2/rom/yw2_eur.suprx    the code of your version
-```
-
-The application tells your version by itself. If a file is missing, or the dump is encrypted, the first screen says which and where it goes. What an earlier version kept in `ux0:data/clockwork`, saves and dump, is
-used where it is. Saves of a 3DS go in `ux0:data/ykw2/games/00040000001b2900/save/`.
+Any version of Yo-kai Watch 2 will do. Nothing of the game is sent anywhere but to your Vita. Saves of a 3DS go in `ux0:data/ykw2/games/00040000001b2900/save/`. Without the tool: [by hand](docs/INSTALLER_A_LA_MAIN.md) (in French).
 
 **Language**: the console's own. To choose another, press **SELECT** on the title screen, or its button: the game starts again with it, and keeps it. Or write
 `language=fr` in `ux0:data/ykw2/config.txt`: `en fr de es it nl ru auto`. Only the languages that are in your copy are offered. Your save stays as it is.

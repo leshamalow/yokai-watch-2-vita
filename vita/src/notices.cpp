@@ -51,8 +51,8 @@ void missing(const Canvas &c, const home::Files &f, bool french) {
     if (f.state == F::OTHER) how = f.about + (french ? ". Il faut une version de Yo-kai Watch 2." : ". This needs a version of Yo-kai Watch 2.");
     y = file(c, y, f.has_dump, (french ? "La copie de votre cartouche" : "The copy of your cartridge") + (f.version ? (french ? " : " : ": ") + name_of(*f.version, french) : std::string()),
              f.has_dump ? f.dump.generic_string() : f.dump.generic_string() + (french ? "jeu.3ds   (ou en morceaux : .000, .001...)" : "game.3ds   (or in parts: .000, .001...)"), how, f.state == F::UNREADABLE || f.state == F::OTHER);
-    how = french ? "Fait sur votre PC, depuis cette copie, par vita\\build_game.ps1 (voir le README)." : "Made on your PC, from that copy, by vita\\build_game.ps1 (see the README).";
-    if (!f.version) how = french ? "Fait sur votre PC, depuis cette copie, par vita\\build_game.ps1, qui lui donne son nom." : "Made on your PC, from that copy, by vita\\build_game.ps1, which gives it its name.";
+    how = french ? "Fait sur votre PC, depuis cette copie, par l'installateur (voir le README)." : "Made on your PC, from that copy, by the installer (see the README).";
+    if (!f.version) how = french ? "Fait sur votre PC, depuis cette copie, par l'installateur, qui envoie les deux (voir le README)." : "Made on your PC, from that copy, by the installer, which sends both (see the README).";
     if (f.state == F::BAD_CODE) how = (french ? "Il ne se charge pas : copie incomplète, ou fichier fait pour une autre version. Refaites-le. (" : "It doesn't load: cut short, or made for another version. Make it again. (") + f.about + ")";
     const bool nameless = !f.version && !f.has_code;
     file(c, y, f.has_code && f.state != F::BAD_CODE, french ? "Le code de cette version du jeu" : "The code of that version of the game", f.code.generic_string() + (nameless ? "yw2....suprx" : ""), how, f.state == F::BAD_CODE);
