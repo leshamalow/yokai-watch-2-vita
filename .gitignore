@@ -29,10 +29,16 @@ save_secure_value_*.bin
 /saves/
 log.txt
 gpu_check.txt
+threads.txt
+config.txt
 lang.txt
 layouts.txt
 
-# made from a game's code: the C, the programs, the order of its functions
+# what goes in ux0:data/ykw2 on the console
+/ykw2/
+/clockwork/
+
+# made from a game's code: the C, the compiled code, the programs, the order of its functions
 /generated*/
 programs*.bin
 ordre-*.ld

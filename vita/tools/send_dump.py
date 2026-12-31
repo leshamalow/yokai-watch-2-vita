@@ -1,15 +1,20 @@
-"""Copies your game dump to the Vita over VitaShell's FTP server, in parts Clockwork reads as one
-file (vita/src/big_file.h). VitaShell deletes a file whose transfer is cut, so only the part being
+"""Copies your files of the game to the Vita over VitaShell's FTP server, to ux0:data/ykw2/rom: the dump, in parts Clockwork reads as one
+file (vita/src/big_file.h), or the game's code (.suprx), whole. VitaShell deletes a file whose transfer is cut, so only the part being
 sent is lost: run this again to go on. The padding at the end of a cartridge dump isn't sent.
 
-usage: send_dump.py <vita ip> <dump.3ds> <name on the Vita, like yw2_eur.3ds> [parts at once]
+usage: send_dump.py <vita ip> <dump.3ds or game.suprx> <name on the Vita, like yw2_eur.3ds> [parts at once]
 """
 import ftplib, os, queue, random, socket, struct, sys, threading, time
 
-FOLDER, PART = "/ux0:/data/clockwork/dump", 64 << 20
+FOLDER, PART = "/ux0:/data/ykw2/rom", 64 << 20
 ip, dump, name = sys.argv[1:4]
+whole = name.lower().endswith((".suprx", ".bin"))
 workers = int(sys.argv[4]) if len(sys.argv) > 4 else 1  # more was slower over the Vita's Wi-Fi
 lock, moved, problems = threading.Lock(), [0], []
+
+
+def path_of(i):
+    return f"{FOLDER}/{name}" if whole else f"{FOLDER}/{name}.{i:03d}"
 
 
 def connect():
@@ -78,7 +83,7 @@ def work(todo):
             i, start, size = todo.get_nowait()
         except queue.Empty:
             return
-        path = f"{FOLDER}/{name}.{i:03d}"
+        path = path_of(i)
         for attempt in range(40):
             try:
                 f = f or connect()
@@ -105,11 +110,14 @@ def work(todo):
 total = useful_size()
 parts = [(i, at, min(PART, total - at)) for i, at in enumerate(range(0, total, PART))]
 f = connect()
-try:
-    f.mkd(FOLDER)
-except ftplib.all_errors:
-    pass
-there = sum(size for i, _, size in parts if size_of(f, f"{FOLDER}/{name}.{i:03d}") == size)
+for folder in FOLDER.rsplit("/", 1)[0], FOLDER:
+    try:
+        f.mkd(folder)
+    except ftplib.all_errors:
+        pass
+if whole and size_of(f, path_of(0)):  # another version of it may be as large
+    f.sendcmd(f"DELE {path_of(0)}")
+there = sum(size for i, _, size in parts if size_of(f, path_of(i)) == size)
 f.close()
 print(f"{len(parts)} parts, {total / 1e6:.0f} MB; already there: {there / 1e6:.0f} MB", flush=True)
 todo = queue.Queue()

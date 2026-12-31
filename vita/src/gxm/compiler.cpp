@@ -2,6 +2,7 @@
 // memory card. The library is the player's own copy: it is loaded from where homebrew expects it.
 #include "device.h"
 
+#include "home.h"
 #include "log.h"
 
 #include <algorithm>
@@ -30,7 +31,10 @@ namespace gxm {
 bool register_program(Program *p); // device.cpp
 
 namespace {
-constexpr const char *FOLDER = "ux0:data/clockwork/shaders";
+const char *folder() {
+    static const std::string there = home::place("shaders").string();
+    return there.c_str();
+}
 constexpr uint32_t VERSION = 1; // to change when the same source should be compiled anew
 
 SceShaccCgSourceFile source_file;
@@ -71,8 +75,7 @@ uint8_t *read_cached(const char *path, uint32_t *size) {
 }
 
 void write_cached(const char *path, const uint8_t *data, uint32_t size) {
-    sceIoMkdir("ux0:data/clockwork", 0777);
-    sceIoMkdir(FOLDER, 0777);
+    sceIoMkdir(folder(), 0777);
     SceUID f = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
     if (f < 0) return;
     bool good = sceIoWrite(f, data, size) == int(size);
@@ -144,7 +147,7 @@ uint64_t hash_of(const char *source, bool vertex) {
 }
 std::string path_of(uint64_t hash) {
     char path[96];
-    std::snprintf(path, sizeof path, "%s/%016llx.gxp", FOLDER, static_cast<unsigned long long>(hash));
+    std::snprintf(path, sizeof path, "%s/%016llx.gxp", folder(), static_cast<unsigned long long>(hash));
     return path;
 }
 
@@ -181,9 +184,9 @@ void arrived(uint64_t hash, uint8_t *data, uint32_t size) {
     std::string().swap(k.source);
 }
 
-// app0:programs.bin: for each a letter, V or F, the length of its source, and that
+std::string list; // where programs.bin is: for each a letter, V or F, the length of its source, and that
 void read_list() {
-    SceUID f = sceIoOpen("app0:programs.bin", SCE_O_RDONLY, 0);
+    SceUID f = list.empty() ? -1 : sceIoOpen(list.c_str(), SCE_O_RDONLY, 0);
     if (f < 0) return;
     std::string all(size_t(std::max<SceOff>(sceIoLseek(f, 0, SCE_SEEK_END), 0)), '\0');
     sceIoLseek(f, 0, SCE_SEEK_SET);
@@ -210,7 +213,7 @@ void read_list() {
 // those on the card that aren't listed: some place the player has been to needs them
 std::vector<uint64_t> on_the_card() {
     std::vector<uint64_t> all;
-    SceUID d = sceIoDopen(FOLDER);
+    SceUID d = sceIoDopen(folder());
     if (d < 0) return all;
     for (SceIoDirent e{}; sceIoDread(d, &e) > 0; e = {}) {
         char *end;
@@ -302,7 +305,8 @@ bool start_threads() { // with known_lock
 }
 } // namespace
 
-void prepare_listed() {
+void prepare_listed(const std::string &file) {
+    list = file;
     std::lock_guard lk(known_lock);
     start_threads();
 }

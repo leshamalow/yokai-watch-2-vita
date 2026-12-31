@@ -1,0 +1,9 @@
+# The game's file (module.c). The runtime calls nothing by name: module_start gives it all
+clockwork_game:
+  attributes: 0
+  version:
+    major: 1
+    minor: 0
+  main:
+    start: module_start
+    stop: module_stop

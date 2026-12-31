@@ -8,6 +8,7 @@
 // Unlike the 4 GiB version, a stray access inside an arena to a page the game hasn't committed
 // doesn't fault; one outside every arena does.
 #include "memory.h"
+#include "memory_paged.h"
 
 #include "log.h"
 #include "recomp.h"
@@ -27,6 +28,7 @@ uintptr_t recomp_page[1u << (32 - RECOMP_PAGE_SHIFT)];
 
 namespace mem {
 namespace {
+uintptr_t *shared = nullptr; // the same table again, in the game's own file
 constexpr uint64_t SPACE = uint64_t(1) << 32;
 constexpr uint32_t MIB = 1u << RECOMP_PAGE_SHIFT;
 
@@ -83,6 +85,7 @@ void add_arena(uint32_t addr, uint32_t size) {
     // beside it have its entry too (RECOMP_HOST_BY), but for the first one, where null pointers go
     for (uint32_t beside : {(start >> RECOMP_PAGE_SHIFT) - 1, uint32_t(end >> RECOMP_PAGE_SHIFT)})
         if (beside && beside < SPACE / MIB && !recomp_page[beside]) recomp_page[beside] = uintptr_t(a.host) - start;
+    if (shared) std::memcpy(shared, recomp_page, sizeof recomp_page);
     arenas.push_back(a);
     LOG("guest memory %08x+%08x at %p", a.start, a.size, static_cast<void *>(a.host));
 }
@@ -92,6 +95,8 @@ void check_range(uint32_t addr, uint32_t size) {
         fatal("bad memory range %08x+%08x", addr, size);
 }
 } // namespace
+
+void share_pages(uintptr_t *table) { std::memcpy(shared = table, recomp_page, sizeof recomp_page); }
 
 void init() {
     committed = std::make_unique<std::bitset<SPACE / PAGE>>();

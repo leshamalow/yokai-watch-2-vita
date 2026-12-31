@@ -16,6 +16,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Loupe Yo-kai | Marche sur console (29 décembre, 11 h 30) : stencil conforme, Yo-kai attrapé. **Fluide, 28,6 à 30 images par seconde** (journal de 17 h 28), contre 17 à 19 avant la correction : voir « Lenteur de la loupe » |
 | Combats | **Confirmé sur console** : combats lancés par la loupe, gagnés, résultats, retour dans la rue. 28 à 30 images par seconde (journal de 14 h 35) |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
+| Fichiers du jeu | **Aucun dans le VPK** (1,2 Mo). Le dump et le code traduit sont dans `ux0:data/ykw2/rom/` : voir « Fichiers du jeu, hors du VPK » |
 | Langue | Choisie par le joueur au premier lancement, sept langues ; vérifiée sur PC |
 | Multijoueur | Non porté |
 
@@ -55,8 +56,9 @@ pour la Vita sans aucune modification.
 | Tas du jeu + tas linéaire (2 x 64, le jeu choisit la répartition) | 128 |
 | Mémoire partagée, VRAM, pile, pages système | 16 |
 | Code et données du jeu dans la mémoire 3DS, `.bss` compris | 9 |
-| Code recompilé (eboot, mesuré) | 26 |
-| **Total** | **275**, plus les piles des threads |
+| Code recompilé (`yw2_eur.suprx`, mesuré) | 17,5 |
+| L'application elle-même | 2 |
+| **Total** | **269**, plus les piles des threads |
 
 Mesuré sur `yw2_eur` : 6,0 Mio de code 3DS donnent 25 Mio de code Vita (facteur 4,2). Le programme de
 test, trop petit, laissait croire à 2,8.
@@ -91,12 +93,14 @@ dans le rendu logiciel (`raster.cpp`).
 |---|---|---|
 | `memory_paged.cpp` | `memory.cpp` | Blocs contigus et table `recomp_page` |
 | `frontend_vita.cpp` | `frontend/` | `sceDisplay`, `sceCtrl`, `sceTouch`, `sceAudioOut` (32 728 vers 48 000 Hz) |
-| `main_vita.cpp` | `main.cpp`, lanceur | Horloges, journal, choix du dump, auto-test sans jeu |
+| `main_vita.cpp` | `main.cpp`, lanceur | Horloges, journal, démarrage ; auto-test si aucun jeu n'est choisi à la compilation |
+| `home.*`, `notices.*` | - | Où sont les fichiers du joueur ; ce qui manque, dit à l'écran |
+| `canvas.*`, `font.inc`, `config.h` | - | Les écrans de l'application : dessin et texte par le processeur ; `config.txt` |
 | `hud.*`, `layout.*` | - | Signes de l'écran du bas autour de l'image, choix de l'écran, tri des entrées |
 | `gxm/observer.h`, `gxm/compose.*`, `gxm/marks.*` | - | Suivi des dessins plats, montage de l'image, signes des touches |
 | `presses.h` | - | Garde un appui bref jusqu'à ce que le jeu l'ait vu, quand il est lent |
-| `platform_vita.cpp` | `platform.cpp` | Données dans `ux0:data/clockwork` |
-| `game_code_vita.cpp` | `game_code.cpp` | Code du jeu lié dans l'eboot |
+| `platform_vita.cpp` | `platform.cpp` | Données dans `ux0:data/ykw2`, ou là où sont déjà les sauvegardes |
+| `game_code_vita.cpp`, `game_module.h`, `../module/` | `game_code.cpp` | Charge le code du jeu, un fichier à part |
 | `gxm/renderer.*` | `video/gpu/gpu.cpp` | Rendu par la puce : surfaces, profondeur, textures, copies vers les écrans |
 | `gxm/combiner.*` | `gpu/shaders/pica.frag` | Un programme par réglage de couleurs du jeu |
 | `gxm/lights.*` | `video/lighting.cpp` | Éclairage par pixel, dans ces mêmes programmes |
@@ -108,7 +112,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `perf_vita.cpp` | (rien) | Nombre de cœurs annoncé au moteur, relevé de vitesse dans le journal toutes les 5 s |
 | `net_stub.cpp` | `net/air.cpp`, `net/online.cpp` | Pas de multijoueur |
 | `gxm/device.*` | - | Démarrage de la puce graphique, mémoire, cibles de dessin, affichage. Vérifié sur console avec la mire |
-| `gxm/compiler.cpp` | - | Compile les programmes graphiques (Cg) sur la console avec `libshacccg.suprx`, puis les garde dans `ux0:data/clockwork/shaders` |
+| `gxm/compiler.cpp` | - | Compile les programmes graphiques (Cg) sur la console avec `libshacccg.suprx`, puis les garde dans `shaders/` |
 | `big_file.*` | - | Flux de lecture 64 bits, dump entier ou découpé |
 | `selftest.*` | - | Vérifications sans jeu |
 
@@ -123,17 +127,19 @@ contrairement à la version PC.
 VitaSDK utilisé : `sdk-snapshot-20261226.1046.1` (GCC 15.2). Il faut aussi CMake 3.24+, Ninja et Rust.
 
 ```powershell
-# VPK d'auto-test, sans jeu
+# l'auto-test
 cmake -S vita -B C:\cwv -G Ninja; ninja -C C:\cwv
-# un jeu, depuis votre propre dump déchiffré
+# l'application, sans dump : le VPK que l'on peut donner
+powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -ApplicationOnly -VitaSdk "<VitaSDK>"
+# la même et le code du jeu, depuis votre propre dump déchiffré
 powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "<dump.3ds>" -VitaSdk "<VitaSDK>"
 ```
 
 Sur un PC à 8 threads avec 6 compilations en parallèle, le jeu entier a pris 28 minutes (260 Mo de C,
 moins de 300 Mo de RAM par compilation).
 
-Sur la console : installer le VPK avec VitaShell et copier le dump dans `ux0:data/clockwork/dump/`.
-Le journal est `ux0:data/clockwork/log.txt`. Un écran rouge foncé signale une erreur fatale. Pour le
+Sur la console : installer le VPK avec VitaShell, puis copier le dump et `yw2_eur.suprx` dans `ux0:data/ykw2/rom/`.
+Le journal est `ux0:data/ykw2/log.txt`. Une erreur fatale est écrite à l'écran. Pour le
 VPK d'auto-test, chaque barre verte est un test réussi.
 
 Tests sur PC (`vita/tests`), avec les Build Tools de Visual Studio :
@@ -153,7 +159,7 @@ Le programme de test utilise donc celle d'armcc (`table.S`), le compilateur des 
 ### Rendu 2D par la puce
 
 Ce que la puce ne prend pas va au rendu logiciel, et les deux se passent l'image par la mémoire du jeu. Pour revenir au rendu logiciel : maintenir **L** au lancement, ou
-`gpu=off` dans `ux0:data/clockwork/settings.ini`. Au lancement, des dessins au hasard sont comparés au rendu
+`gpu=off` dans `ux0:data/ykw2/config.txt`. Au lancement, des dessins au hasard sont comparés au rendu
 logiciel ; au-delà d'un sur cinq de faux, la puce est abandonnée d'elle-même.
 
 Vérifié sur PC, avec Direct3D (WARP) à la place de `sceGxm` (`headless.exe ... gpu=verify check=200`) : 198 dessins au hasard
@@ -397,7 +403,7 @@ La scène était dessinée en 480 x 400, réduite à 400 x 240 par une copie, pu
 - **Monter** d'un palier si le suivant tiendrait dans 84 % du temps, trois mesures de suite, et s'il reste de la mémoire vidéo.
 - **Descendre** dès qu'elle ne se repose plus (plus de 95 %) et que le jeu passe sous 28,7 images par seconde. Ce palier est alors interdit 15 secondes, puis 30, 60... jusqu'à 4 minutes : pas de va-et-vient.
 - **Chaque sorte de scène a le sien** : rue, loupe, combat, menu. Au premier passage, la rue et le combat commencent à 720 x 408, la loupe à 640 x 368, les menus à 720 x 408 avec l'écran du bas en 640 x 480, car c'est là qu'est leur texte. Une question ou un passage au noir ne changent rien.
-- Pour imposer une taille : `detail=0` à `detail=4` dans `ux0:data/clockwork/layouts.txt` (400 x 240, 640 x 368, 720 x 408, 848 x 480, 960 x 544).
+- Pour imposer une taille : `detail=0` à `detail=4` dans `ux0:data/ykw2/config.txt` (400 x 240, 640 x 368, 720 x 408, 848 x 480, 960 x 544).
 
 **Les touches, les signes et les bandeaux du portage** sont dessinés à 960 x 544 quel que soit le palier. Ceux qui viennent du jeu (carte, ordres, texte) ont la taille de l'écran du bas : nets en 640 x 480 dans les menus, et ailleurs quand la puce le permet.
 La mémoire réservée aux images passe de 64 à 88 Mo, sur les 128 de la puce. Une taille qui n'y tient pas est abandonnée pour celle du jeu.
@@ -446,7 +452,7 @@ travaille 26 % du temps et la puce 35 %. `power.h` choisit maintenant les fréqu
 - **Le jeu passe avant la batterie.** Une image en retard, 0,12 s sans image ou un changement de scène remettent tout au maximum en 3 ms. Après un
   retard, il y reste 4 s, puis 8, 16, jusqu'à 60 si cela se répète. En jeu, on ne descend que d'un cran à la fois.
 - La taille des images (`detail.h`) se règle toujours comme si la puce était à 222 MHz : baisser la fréquence n'enlève rien à la netteté.
-- `clocks=full` dans `ux0:data/clockwork/layouts.txt` garde tout au maximum, comme avant.
+- `clocks=full` dans `ux0:data/ykw2/config.txt` garde tout au maximum, comme avant.
 
 **Attentes actives.** Aucune boucle ne tournait à vide : c'est l'affichage (vsync) et le jeu (30 images par seconde) qui donnent le rythme, par de vraies attentes.
 En revanche, la bibliothèque pthread de VitaSDK réveille chaque fil qui attend après 0,5 ms, 1, 2... puis toutes les 100 ms, pour voir s'il a été annulé, ce que
@@ -477,7 +483,7 @@ autre cœur. Désactivé d'origine sur PC.
   interruption qui arrive pendant qu'il calcule attend donc son prochain appel système (`kernel::when_guest_stops`). **Sur PC aussi.**
 
 **En cas de blocage ou d'image abîmée sur console** : garder R enfoncé au lancement, ou écrire `gpu_thread=off` dans
-`ux0:data/clockwork/settings.ini`. Le journal dit quel mode sert (`gpu: its commands ...`).
+`ux0:data/ykw2/config.txt`. Le journal dit quel mode sert (`gpu: its commands ...`).
 
 ### Affichage sur un seul écran
 
@@ -786,7 +792,7 @@ sombre. En combat, la liste d'objets s'ouvre toujours sur l'écran du bas entier
   par image** pour tout le HUD, sans allocation. `gxm/marks.*` trace les signes des touches une fois, au démarrage.
 - `layout.{h,cpp}` choisit l'écran et trie boutons, stick et doigt. Un doigt garde ce sur quoi il s'est posé jusqu'à ce qu'il se lève.
 
-Dans `ux0:data/clockwork/layouts.txt` : `hud=off` pour revenir aux écrans entiers, `battle=bottom` pour garder la roue en combat,
+Dans `ux0:data/ykw2/config.txt` : `hud=off` pour revenir aux écrans entiers, `battle=bottom` pour garder la roue en combat,
 `detail=2` pour calculer l'image du haut en 800 x 480 (coût non mesuré).
 
 **Confirmé sur console** : exploration (13 h 27), puis combat complet, bouton Zéro, Unité et résultats (vidéo de 17 h 33, 26 à 29 images par seconde). La disposition décrite ici, avec les ordres
@@ -821,7 +827,7 @@ d'images par combat, et tout passait par le processeur : relecture, copie, trois
 ### Sauvegarde
 
 Les fichiers d'une vraie 3DS servent tels quels, **sans conversion** : `head.yw`, `game1.yw`, `game2.yw`, `game3.yw` dans
-`ux0:data/clockwork/games/<title id>/save/` (`00040000001b2900` pour Psychic Specters Europe).
+`ux0:data/ykw2/games/<title id>/save/` (`00040000001b2900` pour Psychic Specters Europe).
 
 `save_secure_value_4096.bin`, à côté du dossier `save`, est la valeur anti-retour en arrière de la 3DS. Elle appartient à une partie :
 la retirer en changeant de sauvegarde, le jeu en écrit une autre. Sur PC, la partie se charge avec ou sans l'ancienne.
@@ -950,7 +956,7 @@ Ce qui change :
 - **Une seule écriture**, celle que la console accepte (`half` avec `tex2D` simple). Les programmes déjà gardés sur la carte restent bons.
 - **Jamais de compilation pendant une image.** Un programme qui manque est lu ou compilé par un fil à part ; l'objet est dessiné en attendant par
   un remplaçant simple (sa première texture et la couleur des sommets, `plain_one` dans `renderer.cpp`), qui ne reste que quelques images.
-- **La liste est dans le VPK** (`programs.bin`, option CMake `CLOCKWORK_PROGRAMS`, faite par `vita/tools/pack_programs.py` depuis les dossiers
+- **La liste est à côté du dump** (`ux0:data/ykw2/rom/programs.bin`, dans le VPK jusqu'au 31 décembre ; faite par `vita/tools/pack_programs.py` depuis les dossiers
   `sources=` de `headless.exe`) : 152 programmes, dont 60 étaient déjà sur la carte. Les 92 autres se compilent une seule fois, à part, au premier
   lancement (la barre jaune des menus les compte). `shaders/todo` n'est plus lu et peut être effacé.
 - **Plus aucune lecture de la carte pendant une image** : tous les programmes gardés sont lus en mémoire au démarrage (608 fichiers, 0,7 Mo).
@@ -966,6 +972,28 @@ Contrôlé sur PC avec une mémoire réduite (`POOL=30` à `44`) : mêmes écart
 
 **Trace des images en retard.** Toutes les 5 s, le journal donne les images arrivées plus de 50 ms après la précédente, avec ce qui a pris
 ce temps : listes de commandes, programmes, textures, attente de la puce, lecture du dump (`late:` dans `perf_vita.cpp`).
+
+### Fichiers du jeu, hors du VPK
+
+**La ROM n'a jamais été dans le VPK**, mais trois choses y venaient du jeu : son code, traduit et compilé (10 des 11,6 Mo), la liste de ses programmes graphiques et, sur la version du
+joueur, une illustration de LEVEL-5 en icône. Ouvert le 31 décembre :
+
+| | Avant | Maintenant |
+|---|---|---|
+| `yw2_eur.vpk` | 11 629 756 octets | **1,24 Mo** |
+| Dedans | `eboot.bin` avec tout le code du jeu, `programs.bin`, images | `eboot.bin` (le moteur seul), `param.sfo`, quatre images dessinées par `livearea.ps1`, `template.xml` |
+| Dans `ux0:data/ykw2/rom/` | - | `yw2_eur.3ds` (ou `.000`, `.001`...), **`yw2_eur.suprx`** (10 Mo), `programs.bin` (facultatif) |
+
+Comme sur PC, où Clockwork charge le code d'un jeu depuis une bibliothèque : `vita/module/module.c` et le C généré donnent un module de la Vita qui n'importe rien et n'appelle le moteur
+que par quatre fonctions (`game_module.h`). `sceKernelLoadStartModule` le charge au démarrage, avant tout le reste ; il reçoit ces fonctions et rend sa table. Sa propre copie de `recomp_page`
+est tenue à jour par `mem::share_pages`, pour que le code du jeu lise la mémoire comme avant. Les appels par adresse sont résolus dans le module, sans passer par le moteur.
+
+- **Chemins** (`home.cpp`) : `ux0:data/ykw2/rom/`, puis `ux0:data/ykw2/`. Le dossier d'avant, `ux0:data/clockwork`, est encore lu : rien n'y est déplacé, et les sauvegardes qui s'y trouvent
+  servent sur place. `config.txt` et `log.txt` sont toujours dans `ux0:data/ykw2`.
+- **S'il manque quelque chose**, un écran dit quoi, où le mettre, et pourquoi le fichier trouvé ne va pas : dump chiffré ou incomplet, autre version du jeu, code fait pour une autre version de l'application (`GAME_MODULE_VERSION`).
+- **Il faut toujours un PC pour faire `yw2_eur.suprx`** : la Vita n'a pas de compilateur C. L'application, elle, se compile sans dump (`-ApplicationOnly`).
+- Vérifié sur PC : `vita/tests/run_home_test.bat` (dossiers, anciens et nouveaux, fichiers manquants, écrans en images) ; le vrai jeu avec son code dans une bibliothèque séparée, faite des mêmes sources
+  (`run_module.bat`, puis `GAME_FILE=game.dll`) ; le fichier de la Vita relu comme le fait son noyau (250 282 adresses à corriger, toutes dans le module). **Le chargement sur la console n'a pas encore été vu.**
 
 ### Langue du jeu
 
@@ -999,7 +1027,7 @@ sur PC et sur la carte (7 sur 7). La liste envoyée en compte 46. **Durée du d�
 et le dessin logiciel de la Vita, sans fenêtre. Puis `headless.exe <dump> <dossier de données> <secondes>
 [slow=<n>] [<seconde>:<boutons>]`. `slow` ralentit le seul code du jeu, pour retrouver les délais d'un
 processeur lent. Quand le jeu ne dessine plus, l'outil liste ce que ses threads attendent. Sur console, le
-même relevé va dans `ux0:data/clockwork/threads.txt` après 10 à 15 s sans image.
+même relevé va dans `ux0:data/ykw2/threads.txt` après 10 à 15 s sans image.
 
 À vitesse normale, le jeu passe ses logos, crée sa sauvegarde et anime l'écran suivant, avec du son.
 
@@ -1079,8 +1107,8 @@ son s'arrêtent pendant les chargements.
 Le journal contient toutes les 5 secondes une ligne `perf at` (images affichées, mémoire, occupation de chaque
 thread), une ligne `game:` (images du jeu, sommets, dessin logiciel) et une ligne `gpu:` (travail de la puce).
 
-Le C généré, le VPK et le dossier `extracted` dérivent du jeu : ne pas les ajouter au dépôt ni les
-distribuer.
+Le C généré, `yw2_eur.suprx`, `programs.bin` et le dossier `extracted` dérivent du jeu : ne pas les ajouter au dépôt ni les
+distribuer. Le VPK, lui, n'en contient rien.
 
 ## 6. Suite, dans l'ordre
 

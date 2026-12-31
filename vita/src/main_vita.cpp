@@ -1,6 +1,6 @@
-// The Vita's entry point: replaces runtime/src/main.cpp and the launcher. With a game's recompiled
-// code linked in, it plays the first dump of that game in ux0:data/clockwork/dump; without one, it
-// runs the self-tests. The log is ux0:data/clockwork/log.txt.
+// The Vita's entry point: replaces runtime/src/main.cpp and the launcher. It plays the player's copy of the game it was built for, with the code the
+// player has made from it, both in ux0:data/ykw2/rom (home.h); without them it says what is missing. Built for no game, it runs the self-tests.
+// The log is ux0:data/ykw2/log.txt.
 #include "frontend_vita.h"
 #include "gxm/device.h"
 #include "gxm/renderer.h"
@@ -10,7 +10,8 @@
 
 #include "dump.h"
 #include "frontend/games.h"
-#include "game_code.h"
+#include "game_code_vita.h"
+#include "home.h"
 #include "kernel/kernel.h"
 #include "loader.h"
 #include "log.h"
@@ -43,23 +44,12 @@ extern const char *const clockwork_binary;
 namespace {
 constexpr size_t GAME_STACK = 4 * 1024 * 1024; // recompiled code nests as deeply as the guest's calls
 
-void on_fatal(const char *) {
-    flush_log();
-    frontend_vita::status_screen(0x000060, nullptr, 0); // dark red; the reason is in the log
-    frontend_vita::wait_button();
-}
+home::Files files; // the player's
 
-std::string find_game() {
-    std::error_code ec;
-    for (auto &e : std::filesystem::directory_iterator(platform::data_dir() / "dump", ec)) {
-        std::string ext = e.path().extension().string(); // of a dump cut in parts, only the first counts
-        if (ext.size() == 4 && ext.find_first_not_of("0123456789", 1) == std::string::npos && ext != ".000") continue;
-        auto id = peek_program_id(e.path());
-        const frontend::KnownDump *d = id ? frontend::find_dump(*id) : nullptr;
-        LOG("dump: %s: %s", e.path().c_str(), d ? d->binary : "not a game Clockwork knows");
-        if (d && std::strcmp(d->binary, clockwork_binary) == 0) return e.path().string();
-    }
-    return {};
+void on_fatal(const char *why) {
+    flush_log();
+    frontend_vita::stopped_screen(why);
+    frontend_vita::wait_button();
 }
 
 // The GPU's self-check is made once for each version that is installed: gpu_check.txt has when, and what
@@ -93,9 +83,7 @@ pica::gpu::Check checked_gpu() {
 
 void *game_main(void *) {
     perf_vita::join_game_core();
-    std::string path = find_game();
-    if (path.empty()) fatal("no dump for %s in ux0:data/clockwork/dump", clockwork_binary);
-    open_dump(path);
+    open_dump(files.dump);
     const frontend::KnownDump *known = frontend::find_dump(dump().program_id());
     mods::apply(dump(), known->game, dump().program_id());
     mem::init();
@@ -120,20 +108,31 @@ int main() {
     scePowerSetGpuClockFrequency(222);
     scePowerSetGpuXbarClockFrequency(166);
 
-    std::error_code ec;
-    std::filesystem::create_directories(platform::data_dir() / "dump", ec);
-    std::freopen("ux0:data/clockwork/log.txt", "w", stderr);
+    for (const auto &folder : {home::now, home::now / "rom"}) sceIoMkdir(folder.string().c_str(), 0777); // for the player to find
+    std::freopen((home::now / "log.txt").string().c_str(), "w", stderr);
     std::setvbuf(stderr, nullptr, _IOLBF, 1024);
     setenv("YW2_NO_RECENT", "1", 1); // the in-memory log takes 32 MiB
     log_cfg::init();
-    LOG("Clockwork for PS Vita: %s, %u functions", clockwork_binary, unsigned(game_code::function_count()));
+    LOG("Clockwork for PS Vita: %s", clockwork_binary);
 
+    const bool testing = std::strcmp(clockwork_binary, "clockwork") == 0;
+    if (!testing) {
+        files = home::find(clockwork_binary);
+        std::string why; // before all else: it takes 18 MB in one piece
+        if (files.state == home::Files::GOOD && !(game_code::is_at(files.code), game_code::load_module(clockwork_binary, &why))) files.state = home::Files::BAD_CODE, files.about = why;
+    }
     start_log_writer();
     frontend_vita::init();
-    if (pica::gpu::active()) gxm::prepare_listed();
+    if (pica::gpu::active()) gxm::prepare_listed(files.programs.string());
     fatal_hook = on_fatal;
 
-    if (!game_code::linked()) {
+    if (!testing && !game_code::linked()) {
+        frontend_vita::missing_screen(files);
+        frontend_vita::wait_button();
+        flush_log();
+        sceKernelExitProcess(0);
+    }
+    if (testing) {
         bool ok[SELFTEST_MAX];
         int n = selftest(ok);
         frontend_vita::status_screen(0x402010, ok, n);

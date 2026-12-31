@@ -6,8 +6,8 @@
 traduit en C par [Clockwork](https://github.com/watchmakerers/clockwork), puis compilé pour la Vita, avec un affichage, des commandes et un moteur
 graphique refaits pour un seul écran.
 
-> **Aucun fichier du jeu n'est fourni ici, et aucun ne le sera.** Ni ROM, ni image, ni son, ni sauvegarde, ni VPK prêt à installer : un VPK
-> contient tout le code du jeu, traduit. Vous fabriquez le vôtre, sur votre PC, avec **votre** cartouche. Ne partagez ni votre dump ni votre VPK.
+> **Aucun fichier du jeu n'est fourni ici, et aucun ne le sera.** L'application (`.vpk`) ne contient rien du jeu : ni ROM, ni image, ni son, ni son code.
+> Chacun ajoute deux fichiers faits avec **sa** cartouche : sa copie, et le code du jeu, que votre PC fabrique à partir d'elle. **Ne partagez ni l'un ni l'autre.**
 > Projet de fans, sans lien avec LEVEL-5 ni Nintendo.
 
 ## Ce qui fonctionne
@@ -32,7 +32,7 @@ graphique refaits pour un seul écran.
 - Seule la version **européenne de Spectres Psychiques** a été essayée sur Vita. Les autres se compilent, sans garantie. PS TV : pas essayée.
 - Tous les écrans du jeu n'ont pas encore été vus. S'il y en a un d'inconnu, **SELECT** montre l'écran du bas entier.
 
-Pour signaler un problème : ce que vous faisiez, une photo, et `ux0:data/clockwork/log.txt` (il ne contient rien de personnel).
+Pour signaler un problème : ce que vous faisiez, une photo, et `ux0:data/ykw2/log.txt` (il ne contient rien de personnel).
 
 ## Touches
 
@@ -69,30 +69,53 @@ Tout ce qui est affiché peut aussi être touché.
 depuis votre console) ; 4 Go libres sur la carte ; votre cartouche, copiée avec GodMode9 et **déchiffrée** (`.3ds`) ; un PC sous Windows avec
 [VitaSDK](https://vitasdk.org), [Rust](https://rustup.rs) (qui demande les Build Tools de Visual Studio), CMake 3.24 ou plus et Ninja.
 
-1. **Fabriquer le VPK** (20 à 30 minutes) :
+Sur la console, tout ce qui vient de vous va dans un seul dossier :
+
+```
+ux0:data/ykw2/
+    rom/
+        yw2_eur.3ds      la copie de votre cartouche, entière ou en morceaux (.000, .001...)
+        yw2_eur.suprx    le code du jeu, fait sur votre PC à partir de cette copie
+        programs.bin     facultatif : les programmes graphiques à préparer d'avance
+    config.txt           vos réglages, dont la langue
+    games/               vos sauvegardes
+    log.txt              le journal de la dernière partie
+```
+
+1. **Installer l'application** (`yw2_eur.vpk`, 1,2 Mo) avec VitaShell. Pour la fabriquer vous-même, sans dump, en deux minutes :
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -ApplicationOnly -VitaSdk "C:\vitasdk"
+   ```
+2. **Fabriquer le code du jeu** (20 à 30 minutes, une seule fois). La Vita n'a pas de compilateur : cette étape se fait sur PC.
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "D:\dumps\yw2.3ds" -VitaSdk "C:\vitasdk"
    ```
 
-   Le script lit le dump sans le modifier, n'envoie rien, et écrit `yw2_eur.vpk` dans `clockwork-build`, dans votre dossier personnel.
-2. **L'installer** avec VitaShell.
-3. **Copier le dump** dans `ux0:data/clockwork/dump/`. Par Wi-Fi, avec le FTP de VitaShell ouvert, ce script l'envoie en morceaux et reprend s'il est coupé :
+   Le script lit le dump sans le modifier et n'envoie rien. Il écrit `ykw2\rom\yw2_eur.suprx` dans `clockwork-build`, dans votre dossier personnel, et refait aussi l'application.
+3. **Copier les deux fichiers** dans `ux0:data/ykw2/rom/`. Par Wi-Fi, avec le FTP de VitaShell ouvert ; l'envoi du dump se fait en morceaux et reprend s'il est coupé :
 
    ```powershell
    python vita\tools\send_dump.py <IP de la Vita> "D:\dumps\yw2.3ds" yw2_eur.3ds
    ```
-4. **Lancer le jeu**, et choisir sa langue.
+   ```powershell
+   python vita\tools\send_dump.py <IP de la Vita> "$HOME\clockwork-build\ykw2\rom\yw2_eur.suprx" yw2_eur.suprx
+   ```
+4. **Lancer le jeu.** S'il manque un fichier, ou si le dump est chiffré, l'écran dit lequel et où il va.
+
+**Vous aviez déjà une version** qui rangeait tout dans `ux0:data/clockwork` : le dump et les sauvegardes y sont trouvés, ne déplacez rien. Il ne manque que
+`yw2_eur.suprx`, dans `ux0:data/ykw2/rom/`.
 
 **Reprendre une sauvegarde de 3DS** (Checkpoint, JKSM) : jeu fermé, copier `head.yw`, `game1.yw`, `game2.yw` et `game3.yw` dans
-`ux0:data/clockwork/games/00040000001b2900/save/`. Gardez toujours une copie.
+`ux0:data/ykw2/games/00040000001b2900/save/`. Gardez toujours une copie.
 
 ## Langue du jeu
 
 Au premier lancement, un écran demande la langue ; celle de la console est déjà choisie. Haut / bas puis Rond, ou le doigt.
 
 - **Pour changer** : maintenez **SELECT** pendant le lancement, l'écran revient. Votre partie n'est pas touchée.
-- **Par fichier** : `ux0:data/clockwork/lang.txt` contient un seul mot :
+- **Par fichier** : `ux0:data/ykw2/lang.txt` contient un seul mot :
 
 | `en` `fr` `de` `es` `it` `nl` `ru` | la langue |
 |---|---|
@@ -101,7 +124,7 @@ Au premier lancement, un écran demande la langue ; celle de la console est déj
 
 ## Réglages
 
-Dans `ux0:data/clockwork/layouts.txt`, un par ligne :
+Dans `ux0:data/ykw2/config.txt`, un par ligne :
 
 | Ligne | Effet |
 |---|---|
@@ -112,7 +135,8 @@ Dans `ux0:data/clockwork/layouts.txt`, un par ligne :
 | `orders=left` ou `orders=right` | le panneau de combat toujours du même côté |
 | `log=full` | un journal plus détaillé |
 
-Vos propres images pour l'écran d'accueil : `vita/tools/livearea_from.ps1`, `vita/tools/indexed_png.py`, puis `-Art <dossier>` dans `build_game.ps1`.
+Vos propres images pour l'écran d'accueil : `vita/tools/livearea_from.ps1`, `vita/tools/indexed_png.py`, puis `-Art <dossier>` dans `build_game.ps1`. Elles vont dans un second
+fichier, `yw2_eur-mine.vpk`, qui n'est que pour vous si elles ne sont pas de vous.
 
 ## Pour aller plus loin
 
@@ -120,7 +144,7 @@ Vos propres images pour l'écran d'accueil : `vita/tools/livearea_from.ps1`, `vi
 - [docs/CLOCKWORK_PC.md](docs/CLOCKWORK_PC.md) : le README d'origine de Clockwork, la version PC.
 
 Licence MIT ([LICENSE](LICENSE)), celle de Clockwork, dont tout le mérite revient à [watchmakerers](https://github.com/watchmakerers/clockwork).
-Les mots de l'écran de langue sont dessinés avec la police DejaVu Sans. *Yo-kai Watch* appartient à LEVEL-5.
+Les écrans de l'application sont écrits avec la police DejaVu Sans. *Yo-kai Watch* appartient à LEVEL-5.
 
 ---
 
@@ -131,8 +155,8 @@ Les mots de l'écran de langue sont dessinés avec la police DejaVu Sans. *Yo-ka
 *Yo-kai Watch 2: Psychic Specters* (European 3DS release) running **natively** on the PS Vita. It is not an emulator: the game's code is translated to C by
 [Clockwork](https://github.com/watchmakerers/clockwork) and compiled for the Vita, with a display, controls and a renderer made for one screen.
 
-> **No file of the game is here, nor will be.** No ROM, picture, sound or save, and no ready-made VPK either: a VPK holds all of the game's code,
-> translated. You make your own, on your PC, from **your** cartridge. Share neither your dump nor your VPK. A fan project, not affiliated with LEVEL-5 or Nintendo.
+> **No file of the game is here, nor will be.** Nothing of it is in the application (`.vpk`): no ROM, picture or sound, nor its code. You add two files made from
+> **your** cartridge: its copy, and the game's code, which your PC makes from that. **Share neither.** A fan project, not affiliated with LEVEL-5 or Nintendo.
 
 **Works**: the story, exploring (28 to 30 pictures a second), battles over one screen (25 to 30) with Soultimate, Target, Purify, Items, Model Zero and x2
 speed, the Yo-kai Lens, the Yo-kai Pad with both screens side by side, saves from a real 3DS as they are, and seven languages.
@@ -140,7 +164,7 @@ speed, the Yo-kai Lens, the Yo-kai Pad with both screens side by side, saves fro
 **Known problems**: opening a menu or going elsewhere takes about half a second, on a still picture; at first new things may look too plain
 for a moment, while the console compiles a program for them, once; large battles lower the
 resolution and may drop to about 25 pictures a second; no multiplayer, StreetPass, camera or QR codes; only the European Psychic Specters has been tried
-on a Vita. If a screen looks wrong, **SELECT** shows the whole bottom screen. Reports: what you did, a photo, and `ux0:data/clockwork/log.txt`.
+on a Vita. If a screen looks wrong, **SELECT** shows the whole bottom screen. Reports: what you did, a photo, and `ux0:data/ykw2/log.txt`.
 
 | Controls | |
 |---|---|
@@ -159,10 +183,18 @@ console); 4 GB free; your own decrypted dump; a Windows PC with VitaSDK, Rust (w
 powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "D:\dumps\yw2.3ds" -VitaSdk "C:\vitasdk"
 ```
 
-Install the `yw2_eur.vpk` it makes with VitaShell, and copy the dump to `ux0:data/clockwork/dump/` (`vita\tools\send_dump.py` sends it over Wi-Fi).
-Saves of a 3DS go in `ux0:data/clockwork/games/00040000001b2900/save/`.
+It makes `yw2_eur.vpk`, the application, to install with VitaShell (with `-ApplicationOnly` instead of `-Dump`, that alone, in two minutes and without a dump), and
+`ykw2\rom\yw2_eur.suprx`, the game's code (20 to 30 minutes, once). Then copy both of your files to the console (`vita\tools\send_dump.py` sends them over Wi-Fi):
+
+```
+ux0:data/ykw2/rom/yw2_eur.3ds      your dump, whole or in parts (.000, .001...)
+ux0:data/ykw2/rom/yw2_eur.suprx    the game's code
+```
+
+If one is missing, or the dump is encrypted, the first screen says which and where it goes. What an earlier version kept in `ux0:data/clockwork`, saves and dump, is
+used where it is. Saves of a 3DS go in `ux0:data/ykw2/games/00040000001b2900/save/`.
 
 **Language**: asked at the first start. Hold **SELECT** while the game starts to choose again, or write one of `en fr de es it nl ru auto ask` in
-`ux0:data/clockwork/lang.txt`. Changing it leaves your save alone.
+`ux0:data/ykw2/lang.txt`. Changing it leaves your save alone.
 
 MIT license, as Clockwork, whose authors deserve the credit. *Yo-kai Watch* belongs to LEVEL-5.

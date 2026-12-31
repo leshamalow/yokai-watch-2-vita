@@ -1,22 +1,27 @@
 <#
 .SYNOPSIS
-Builds the PS Vita version (.vpk) of a game from your own decrypted dump. Run it yourself: nothing
-is downloaded or uploaded, and the dump is only read.
+Makes what the PS Vita needs, from your own decrypted dump: the application (.vpk), which holds nothing of the game, and the game's code
+(.suprx), which goes beside the dump on the console. Run it yourself: nothing is downloaded or uploaded, and the dump is only read.
 
 .EXAMPLE
 .\build_game.ps1 -Dump "D:\dumps\game.3ds" -VitaSdk "C:\vitasdk"
 
+.EXAMPLE
+.\build_game.ps1 -ApplicationOnly -VitaSdk "C:\vitasdk"
+The .vpk alone, in a minute or two and without a dump: the one that may be given to others.
+
 .NOTES
-Everything made from the dump (its code, the C translated from it, the .vpk) goes in -Work, outside
+Everything made from the dump (its code, the C translated from it, the .suprx) goes in -Work, outside
 the repository. It is derived from the game: keep it to yourself.
 #>
 param(
-    [Parameter(Mandatory = $true)][string]$Dump,          # .3ds / .cci / .cxi / .cia, decrypted
+    [string]$Dump = '',                                   # .3ds / .cci / .cxi / .cia, decrypted
+    [switch]$ApplicationOnly,                             # no dump: the .vpk alone
     [string]$Work = (Join-Path $HOME 'clockwork-build'),  # keep it short: Windows limits path lengths
     [string]$VitaSdk = $env:VITASDK,
     [string]$ToolsPath = '',                              # a folder with cmake and ninja, if not in PATH
-    [string]$Game = '',                                   # default: found from the dump's program id
-    [string]$Art = '',                                    # pictures of your own for the home screen: see tools/livearea_from.ps1
+    [string]$Game = '',                                   # default: found from the dump's program id, or yw2_eur
+    [string]$Art = '',                                    # pictures of your own for the home screen, in a second .vpk: see tools/livearea_from.ps1
     [string]$Programs = '',                               # programs for the GPU to compile in advance: see tools/pack_programs.py
     [string]$Order = '',                                  # which functions to put together: see tools/function_order.py
     [int]$Jobs = [Math]::Max(1, [int]([Environment]::ProcessorCount / 2)) # the generated C takes a lot of memory to compile
@@ -31,43 +36,65 @@ function Invoke-Step([string]$What, [string]$Exe, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit code $LASTEXITCODE)" }
 }
 
-if (-not (Test-Path -LiteralPath $Dump -PathType Leaf)) { throw "No such dump: $Dump" }
-$Dump = (Resolve-Path -LiteralPath $Dump).ProviderPath
+if (-not $ApplicationOnly) {
+    if (-not $Dump -or -not (Test-Path -LiteralPath $Dump -PathType Leaf)) { throw "No such dump: $Dump (or -ApplicationOnly, for the .vpk alone)" }
+    $Dump = (Resolve-Path -LiteralPath $Dump).ProviderPath
+}
 if (-not $VitaSdk -or -not (Test-Path (Join-Path $VitaSdk 'share\vita.toolchain.cmake'))) { throw 'VitaSDK not found: pass -VitaSdk <folder>' }
 $env:VITASDK = $VitaSdk -replace '\\', '/'
 $env:PATH = "$(Join-Path $VitaSdk 'bin');$ToolsPath;$env:PATH"
-foreach ($tool in 'cargo', 'cmake', 'ninja') {
+foreach ($tool in @('cmake', 'ninja') + $(if (-not $ApplicationOnly) { 'cargo' })) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool not found (add it to PATH, or pass -ToolsPath)" }
 }
 New-Item -ItemType Directory -Force $Work | Out-Null
 $Work = (Resolve-Path -LiteralPath $Work).ProviderPath
 
-$env:CARGO_TARGET_DIR = Join-Path $Work 'tools'
-Invoke-Step 'Building the recompiler' 'cargo' @('build', '--release', '--quiet', '--manifest-path', (Join-Path $repo 'Cargo.toml'))
-$bin = Join-Path $env:CARGO_TARGET_DIR 'release'
+$dumpOptions = @()
+if ($ApplicationOnly) { if (-not $Game) { $Game = 'yw2_eur' } }
+else {
+    $env:CARGO_TARGET_DIR = Join-Path $Work 'tools'
+    Invoke-Step 'Building the recompiler' 'cargo' @('build', '--release', '--quiet', '--manifest-path', (Join-Path $repo 'Cargo.toml'))
+    $bin = Join-Path $env:CARGO_TARGET_DIR 'release'
 
-$extracted = Join-Path $Work 'extracted'
-Invoke-Step 'Reading the executable from the dump' (Join-Path $bin 'ctrx.exe') @('--code-only', $Dump, $extracted)
-
-if (-not $Game) {
-    $id = (Select-String -Path (Join-Path $extracted 'info.txt') -Pattern '^program id:\s+([0-9A-F]{16})').Matches[0].Groups[1].Value
-    $known = Select-String -Path (Join-Path $repo 'runtime\src\frontend\games.h') -Pattern "\{0x$id, `"[^`"]*`", `"[^`"]*`", `"([^`"]+)`""
-    if (-not $known) { throw "Program id $id isn't a game Clockwork knows (runtime/src/frontend/games.h)" }
-    $Game = $known.Matches[0].Groups[1].Value
+    $extracted = Join-Path $Work 'extracted'
+    Invoke-Step 'Reading the executable from the dump' (Join-Path $bin 'ctrx.exe') @('--code-only', $Dump, $extracted)
+    if (-not $Game) {
+        $id = (Select-String -Path (Join-Path $extracted 'info.txt') -Pattern '^program id:\s+([0-9A-F]{16})').Matches[0].Groups[1].Value
+        $known = Select-String -Path (Join-Path $repo 'runtime\src\frontend\games.h') -Pattern "\{0x$id, `"[^`"]*`", `"[^`"]*`", `"([^`"]+)`""
+        if (-not $known) { throw "Program id $id isn't a game Clockwork knows (runtime/src/frontend/games.h)" }
+        $Game = $known.Matches[0].Groups[1].Value
+    }
+    $generated = Join-Path $Work "generated-$Game"
+    Invoke-Step 'Translating its code to C' (Join-Path $bin 'recomp.exe') @('emit', $extracted, $generated)
+    $dumpOptions = @("-DGENERATED_DIR=$($generated -replace '\\', '/')")
 }
 Write-Host "== Game: $Game"
 
-$generated = Join-Path $Work "generated-$Game"
-$build = Join-Path $Work "build-$Game"
-Invoke-Step 'Translating its code to C' (Join-Path $bin 'recomp.exe') @('emit', $extracted, $generated)
-$options = @('-S', $vita, '-B', $build, '-G', 'Ninja', "-DGAME=$Game", "-DGENERATED_DIR=$($generated -replace '\\', '/')")
-foreach ($o in @(@('CLOCKWORK_ART', $Art), @('CLOCKWORK_PROGRAMS', $Programs), @('FUNCTION_ORDER', $Order))) {
+$build = Join-Path $Work $(if ($ApplicationOnly) { "application-$Game" } else { "build-$Game" })
+$options = @('-S', $vita, '-B', $build, '-G', 'Ninja', "-DGAME=$Game") + $dumpOptions
+foreach ($o in @(@('CLOCKWORK_ART', $Art), @('FUNCTION_ORDER', $Order))) {
     if ($o[1]) { $options += "-D$($o[0])=$((Resolve-Path -LiteralPath $o[1]).ProviderPath -replace '\\', '/')" }
 }
 Invoke-Step 'Configuring' 'cmake' $options
 Invoke-Step "Compiling for the Vita ($Jobs at a time)" 'ninja' @('-C', $build, '-j', "$Jobs")
 
+# what goes where on the console
 $vpk = Join-Path $Work "$Game.vpk"
 Copy-Item (Join-Path $build 'clockwork.vpk') $vpk -Force
-$info = Get-Item $vpk
-Write-Host ("== Done: {0} ({1:N1} MB)" -f $info.FullName, ($info.Length / 1MB))
+Write-Host ''
+Write-Host ("== The application, to install with VitaShell. Nothing of the game is in it: {0} ({1:N1} MB)" -f $vpk, ((Get-Item $vpk).Length / 1MB))
+if ($Art) {
+    $mine = Join-Path $Work "$Game-mine.vpk"
+    Copy-Item (Join-Path $build 'clockwork-mine.vpk') $mine -Force
+    Write-Host "== The same with your own pictures on the home screen, for you alone: $mine"
+}
+if (-not $ApplicationOnly) {
+    $rom = Join-Path $Work 'ykw2\rom'
+    New-Item -ItemType Directory -Force $rom | Out-Null
+    Copy-Item (Join-Path $build "$Game.suprx") (Join-Path $rom "$Game.suprx") -Force
+    if ($Programs) { Copy-Item (Resolve-Path -LiteralPath $Programs).ProviderPath (Join-Path $rom 'programs.bin') -Force }
+    Write-Host ("== The game's code, for you alone: {0} ({1:N1} MB)" -f (Join-Path $rom "$Game.suprx"), ((Get-Item (Join-Path $rom "$Game.suprx")).Length / 1MB))
+    Write-Host '   It goes in ux0:data/ykw2/rom/ on the console, and so does your dump. With VitaShell''s FTP open, on this PC:'
+    Write-Host "     python vita\tools\send_dump.py <the console's IP> `"$Dump`" $Game.3ds"
+    Write-Host "     python vita\tools\send_dump.py <the console's IP> `"$(Join-Path $rom "$Game.suprx")`" $Game.suprx"
+}

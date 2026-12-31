@@ -1,4 +1,4 @@
-# The sources that headless.exe has written (sources=<folder>), of any number of runs, in one file for CLOCKWORK_PROGRAMS.
+# The sources that headless.exe has written (sources=<folder>), of any number of runs, in one file: ux0:data/ykw2/rom/programs.bin on the console.
 # python pack_programs.py <programs.bin> <folder>...
 import pathlib
 import struct

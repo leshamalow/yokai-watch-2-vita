@@ -10,11 +10,15 @@
 #include "gxm/marks.h"
 #include "gxm/renderer.h"
 #include "gxm/screen.h"
+#include "config.h"
 #include "detail.h"
+#include "home.h"
 #include "languages.h"
 #include "layout.h"
 #include "log.h"
+#include "notices.h"
 #include "perf_vita.h"
+#include "stdio_vita.h"
 #include "platform.h"
 #include "power.h"
 #include "presses.h"
@@ -304,6 +308,16 @@ void audio_loop() {
     }
 }
 
+// the whole of the console's screen, by the processor: nothing else is shown from then on
+template <class Draw> void full_screen(const Draw &draw) {
+    if (gpu_screen && !stopped.exchange(true)) sceKernelDelayThread(100000); // the pictures on their way
+    std::vector<uint32_t> px(size_t(WIDTH) * HEIGHT);
+    draw(Canvas{px.data(), WIDTH, HEIGHT, WIDTH});
+    std::memcpy(buffers[0], px.data(), px.size() * 4);
+    std::memcpy(buffers[1], px.data(), px.size() * 4);
+    show(0);
+}
+
 int system_language() { // as the Vita has it
     SceAppUtilInitParam init{};
     SceAppUtilBootParam boot{};
@@ -357,7 +371,7 @@ void Settings::reset_controls() {
 }
 // lang.txt has the game's language (languages.h). Without it, or with SELECT held as the game starts, the player is asked
 void Settings::load() {
-    const auto path = platform::data_dir() / "lang.txt";
+    const auto path = home::place("lang.txt");
     const int system = system_language();
     std::ifstream in(path);
     int chosen = languages::from_file({std::istreambuf_iterator<char>(in), {}}, system);
@@ -448,13 +462,8 @@ static pica::gpu::Mode read_gpu_mode() {
     SceCtrlData pad{};
     sceCtrlPeekBufferPositive(0, &pad, 1);
     if (pad.buttons & SCE_CTRL_LTRIGGER) return pica::gpu::Mode::Off;
-    std::ifstream in(platform::data_dir() / "settings.ini");
-    auto mode = pica::gpu::Mode::On;
-    for (std::string line; std::getline(in, line);) {
-        if (line.rfind("gpu=off", 0) == 0) mode = pica::gpu::Mode::Off;
-        if (line.rfind("gpu=verify", 0) == 0) mode = pica::gpu::Mode::Verify;
-    }
-    return mode;
+    const std::string mode = config::get(home::wishes(), "gpu");
+    return mode == "off" ? pica::gpu::Mode::Off : mode == "verify" ? pica::gpu::Mode::Verify : pica::gpu::Mode::On;
 }
 
 pica::gpu::Mode gpu_mode() {
@@ -465,11 +474,7 @@ pica::gpu::Mode gpu_mode() {
 bool draws_aside() {
     SceCtrlData pad{};
     sceCtrlPeekBufferPositive(0, &pad, 1);
-    if (pad.buttons & SCE_CTRL_RTRIGGER) return false;
-    std::ifstream in(platform::data_dir() / "settings.ini");
-    for (std::string line; std::getline(in, line);)
-        if (line.rfind("gpu_thread=off", 0) == 0) return false;
-    return true;
+    return !(pad.buttons & SCE_CTRL_RTRIGGER) && config::get(home::wishes(), "gpu_thread") != "off";
 }
 
 void init() {
@@ -483,8 +488,8 @@ void init() {
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     frontend::settings().load();
-    if (std::ifstream in(platform::data_dir() / "layouts.txt"); in) { // the player's own wishes, if any
-        std::string lines{std::istreambuf_iterator<char>(in), {}};
+    {
+        const std::string lines = home::wishes(); // the player's own, if any
         director.choose(lines);
         if (lines.find("clocks=full") != std::string::npos) perf_vita::keep_clocks();
         if (lines.find("log=full") != std::string::npos) perf_vita::report_every = 10;
@@ -502,14 +507,18 @@ void init() {
 }
 
 void status_screen(uint32_t background, const bool *ok, int count) {
-    if (gpu_screen && !stopped.exchange(true)) sceKernelDelayThread(100000); // the pictures on their way
-    std::vector<uint32_t> px(size_t(WIDTH) * HEIGHT, background | 0xFF000000u);
-    for (int i = 0; i < count; i++)
-        for (int y = 40 + i * 48; y < 72 + i * 48 && y < HEIGHT; y++)
-            std::fill_n(px.data() + size_t(y) * WIDTH + 80, 800, ok[i] ? 0xFF40C040u : 0xFF3030E0u);
-    std::memcpy(buffers[0], px.data(), px.size() * 4);
-    std::memcpy(buffers[1], px.data(), px.size() * 4);
-    show(0);
+    full_screen([=](const Canvas &c) {
+        std::fill_n(c.to, size_t(WIDTH) * HEIGHT, background | 0xFF000000u);
+        for (int i = 0; i < count; i++)
+            for (int y = 40 + i * 48; y < 72 + i * 48 && y < HEIGHT; y++) std::fill_n(c.to + size_t(y) * WIDTH + 80, 800, ok[i] ? 0xFF40C040u : 0xFF3030E0u);
+    });
+}
+static bool french() { return system_language() == SCE_SYSTEM_PARAM_LANG_FRENCH; }
+void missing_screen(const home::Files &files) {
+    full_screen([&](const Canvas &c) { notices::missing(c, files, french()); });
+}
+void stopped_screen(const char *why) {
+    full_screen([&](const Canvas &c) { notices::stopped(c, why, (home::now / "log.txt").string(), french()); });
 }
 
 void wait_button() {

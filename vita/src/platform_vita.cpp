@@ -1,6 +1,7 @@
-// Replaces runtime/src/platform.cpp: everything lives in ux0:data/clockwork.
+// Replaces runtime/src/platform.cpp: everything lives in one folder of the card, home.h's.
 #include "platform.h"
 
+#include "home.h"
 #include "log.h"
 
 #include <cstdio>
@@ -9,7 +10,11 @@
 
 namespace platform {
 
-std::filesystem::path data_dir() { return "ux0:data/clockwork"; }
+// where the saves are: what goes with them stays beside them
+std::filesystem::path data_dir() {
+    static const std::filesystem::path there = home::place("games").parent_path();
+    return there;
+}
 
 std::filesystem::path state_dir() { return data_dir(); }
 

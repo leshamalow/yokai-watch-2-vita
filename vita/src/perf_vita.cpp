@@ -10,6 +10,7 @@
 #include "big_file.h"
 #include "gxm/device.h"
 #include "gxm/renderer.h"
+#include "home.h"
 #include "kernel/kernel.h"
 #include "log.h"
 #include "power.h"
@@ -100,7 +101,7 @@ void check_stall() {
     }
     if (++reports != 2) return;
     LOG("the game has drawn nothing for 10 s or more: see threads.txt");
-    if (std::FILE *f = std::fopen("ux0:data/clockwork/threads.txt", "w")) { // not the log's: stdio_vita.cpp
+    if (std::FILE *f = std::fopen((home::now / "threads.txt").string().c_str(), "w")) { // not the log's: stdio_vita.cpp
         std::fprintf(f, "at %.0f s, after frame %llu\n", double(sceKernelGetProcessTimeWide()) / 1e6, (unsigned long long)serial);
         kernel::dump_threads(f);
         std::fclose(f);

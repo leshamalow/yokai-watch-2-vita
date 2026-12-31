@@ -17,6 +17,8 @@
 // draws: at second s, lists the draws of 8 frames in <data folder>\draws<s> (numbers only, no pictures).
 // Says every 5 s whether the game still draws; when it stops, lists its threads and writes what they
 // last did to <data folder>\recent.txt.
+#include "game_module.h"
+#include "memory_paged.h"
 #include "frontend/frontend.h"
 #include "frontend/games.h"
 #include "frontend/settings.h"
@@ -780,11 +782,27 @@ std::atomic<int> vblanks{0}, frames[2];
 
 namespace game_code {
 bool linked() { return true; }
+// GAME_FILE=<dll>: the game's code from a file of its own, as on the console, though this program has it too (vita/tests/run_module.bat makes it)
+const GameModule &from_file() {
+    static const GameModule game = [] {
+        static const GameHost host = {GAME_MODULE_VERSION, recomp_svc, recomp_call_indirect, recomp_unhandled, recomp_coproc};
+        GameModule found{};
+        GameHandshake with = {&host, &found};
+        const HMODULE file = LoadLibraryA(std::getenv("GAME_FILE"));
+        auto start = file ? reinterpret_cast<int (*)(unsigned, const void *)>(reinterpret_cast<void *>(GetProcAddress(file, "module_start"))) : nullptr;
+        if (!start || start(sizeof with, &with) != 0 || found.magic != GAME_MODULE_MAGIC || !found.functions) fatal("GAME_FILE: it doesn't load");
+        LOG("game code: from a file of its own, for %s, %u functions", found.binary, found.count);
+        mem::share_pages(found.page);
+        return found;
+    }();
+    return game;
+}
+const bool apart = std::getenv("GAME_FILE");
 const RecompEntry *functions() {
     register_host();
-    return clockwork_linked_functions;
+    return apart ? from_file().functions : clockwork_linked_functions;
 }
-size_t function_count() { return *clockwork_linked_function_count; }
+size_t function_count() { return apart ? from_file().count : *clockwork_linked_function_count; }
 bool load_module(const std::string &, std::string *) { return false; }
 } // namespace game_code
 
