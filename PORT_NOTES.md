@@ -1038,8 +1038,8 @@ Installer demandait VitaSDK, Rust, les Build Tools de Visual Studio, CMake, Ninj
 - **Vérifié sur PC** : `Installer.exe test ...` (sans fenêtre) avec un faux VitaShell (`tests/fake_vitashell.py`) qui casse trois transferts, une deuxième fois, sur une carte, Vita éteinte, copies chiffrée, d'un autre jeu, ou qui ne
   vont pas ensemble ; la vraie copie européenne en entier, dans un environnement vide : 28 minutes avec six compilateurs, pendant d'autres essais sur le PC. Le code obtenu a les mêmes 250 284 adresses à corriger que celui de CMake, à 104 octets près
   sur 17,5 Mo (l'ordre des fonctions). Tué en pleine compilation, il garde ce qui était fini et reprend.
-- **Vérifié avec la vraie Vita** (31 décembre, 13 h 14) : la copie déjà sur la carte est reconnue, l'application et le code sont envoyés et relus, en 17 secondes. **Pas encore vus** : l'envoi d'une copie entière à une vraie Vita, le câble,
-  un autre PC, et une partie avec le code fait par cet outil.
+- **Vérifié avec la vraie Vita** (31 décembre, 13 h 14) : la copie déjà sur la carte est reconnue, l'application et le code sont envoyés et relus, en 17 secondes. Le code fait par cet outil a été joué (13 h 27) : chargé en 1,1 s, mêmes
+  32 553 fonctions, exploration et menus sans erreur. **Pas encore vus** : l'envoi d'une copie entière à une vraie Vita, le câble, un autre PC.
 
 ### Une application pour toutes les versions
 

@@ -7,7 +7,7 @@ Première bêta ouverte du portage PS Vita de *Yo-kai Watch 2*. Essayée avec *S
 2. Choisir sa copie déchiffrée du jeu, dire comment joindre la Vita, et appuyer sur Installer. L'outil fait le reste.
 3. Sur la Vita, dans VitaShell, installer `ux0:/yokai-watch-2-vita.vpk`, et lancer le jeu.
 
-Le [README](../README.md#installer) dit ce qu'il faut avoir. **Rien du jeu n'est fourni** : ni ROM, ni image, ni son, ni code. Chacun utilise sa propre cartouche, et ne partage ni sa copie ni le code (`.suprx`) que l'outil en tire.
+Il faut **4 Go libres** sur la carte de la Vita (3,92 Go avec *Spectres Psychiques* Europe). Le [README](../README.md#installer) dit le reste, avec des images. **Rien du jeu n'est fourni** : ni ROM, ni image, ni son, ni code. Chacun utilise sa propre cartouche, et ne partage ni sa copie ni le code (`.suprx`) que l'outil en tire.
 Le `.vpk` seul est là pour ceux qui font tout [à la main](../docs/INSTALLER_A_LA_MAIN.md).
 
 ## Dans cette version
@@ -28,4 +28,4 @@ Ne joignez jamais votre dump, le code du jeu (`.suprx`) ni votre sauvegarde.
 # Beta 1
 
 First open beta of the PS Vita port of *Yo-kai Watch 2*, tried with *Psychic Specters* (Europe). It takes the other versions too, but nobody has played those on a Vita yet. Download **`Installer-Yokai-Watch-2-Vita.exe`** on a Windows PC, choose your
-decrypted copy of the game, say how to reach the Vita, and press Install; then install `ux0:/yokai-watch-2-vita.vpk` with VitaShell. **Nothing of the game is provided**: see the [README](../README.md#english).
+decrypted copy of the game, say how to reach the Vita (4 GB free on its card), and press Install; then install `ux0:/yokai-watch-2-vita.vpk` with VitaShell. **Nothing of the game is provided**: see the [README](../README.md#english).

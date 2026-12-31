@@ -10,6 +10,16 @@ graphique refaits pour un seul écran.
 > Chacun ajoute deux fichiers faits avec **sa** cartouche : sa copie, et le code du jeu, que votre PC fabrique à partir d'elle. **Ne partagez ni l'un ni l'autre.**
 > Projet de fans, sans lien avec LEVEL-5 ni Nintendo.
 
+## En images
+
+| | |
+|---|---|
+| <img src="docs/captures/exploration.jpg" width="420" alt="Exploration : carte, radar et raccourcis par-dessus la scène"><br>Exploration : carte, radar et raccourcis par-dessus la scène | <img src="docs/captures/combat.jpg" width="420" alt="Combat : les ordres à gauche, l'équipe en bas"><br>Combat : les ordres à gauche, l'équipe en bas |
+| <img src="docs/captures/mini-jeu.jpg" width="420" alt="Mini-jeu au doigt, dans le cadran"><br>Mini-jeu au doigt, dans le cadran | <img src="docs/captures/victoire.jpg" width="420" alt="Fin d'un combat"><br>Fin d'un combat |
+| <img src="docs/captures/boutique.jpg" width="420" alt="Boutique"><br>Boutique | <img src="docs/captures/inventaire.jpg" width="420" alt="Les menus : les deux écrans de la 3DS côte à côte"><br>Les menus : les deux écrans de la 3DS côte à côte |
+
+*Images composées sur PC par le même code d'affichage que sur la Vita, en 960 x 544, sa résolution la plus haute. Personnages et décors © LEVEL-5.*
+
 ## Ce qui fonctionne
 
 | | État |
@@ -70,8 +80,9 @@ Tout ce qui est affiché peut aussi être touché.
 **Il vous faut**
 - une PS Vita avec HENkaku ou Ensō, et VitaShell ;
 - l'application **ShaRKBR33D**, installée et lancée une fois sur la Vita : elle met en place le compilateur graphique de Sony ;
-- votre cartouche, copiée avec GodMode9 et **déchiffrée** (`.3ds`), et 4 Go libres sur la carte ;
-- un PC sous Windows 10 ou 11. Rien d'autre à y installer.
+- votre cartouche, copiée avec GodMode9 et **déchiffrée** (`.3ds`) ;
+- **4 Go libres sur la carte de la Vita** (détail plus bas) ;
+- un PC sous Windows 10 ou 11, avec 1 Go libre en plus de votre copie. Rien d'autre à y installer.
 
 **Trois étapes**
 1. **Sur le PC**, téléchargez [`Installer-Yokai-Watch-2-Vita.exe`](../../releases) et double-cliquez dessus.
@@ -79,7 +90,7 @@ Tout ce qui est affiché peut aussi être touché.
    l'envoyer par Wi-Fi, les deux en même temps. S'il est interrompu, il reprend où il en était.
 3. **Sur la Vita**, dans VitaShell, ouvrez `ux0:`, installez `yokai-watch-2-vita.vpk`, et lancez le jeu.
 
-<img src="docs/installateur.png" width="420" alt="L'installateur : votre copie du jeu, votre PS Vita, Installer">
+<img src="docs/installateur.png" width="400" alt="L'installateur : votre copie du jeu, votre PS Vita, Installer"> <img src="docs/installateur-en-cours.png" width="400" alt="L'installateur au travail : il prépare le jeu et l'envoie en même temps">
 
 Windows peut dire qu'il a « protégé votre ordinateur », parce que l'outil n'est pas signé : *Informations complémentaires*, puis *Exécuter quand même*. Son code est dans [`vita/installer`](vita/installer).
 Rien du jeu n'est envoyé ailleurs que sur votre Vita.
@@ -88,6 +99,18 @@ Rien du jeu n'est envoyé ailleurs que sur votre Vita.
 - **Reprendre une sauvegarde de 3DS** (Checkpoint, JKSM) : jeu fermé, copiez `head.yw`, `game1.yw`, `game2.yw` et `game3.yw` dans `ux0:data/ykw2/games/00040000001b2900/save/`. Gardez toujours une copie.
 - **Vous aviez déjà une version** qui rangeait tout dans `ux0:data/clockwork` : ne déplacez rien, le jeu et l'outil y trouvent votre copie et vos sauvegardes.
 - **Sans l'outil**, ou sous un autre système : [tout faire à la main](docs/INSTALLER_A_LA_MAIN.md).
+
+**Place sur la carte**, avec *Spectres Psychiques* (Europe) :
+
+| | |
+|---|---|
+| Votre copie du jeu | 3,91 Go (la partie utile de la cartouche ; le remplissage n'est pas envoyé) |
+| Le code du jeu | 10 Mo |
+| L'application | 1,6 Mo |
+| Sauvegardes et programmes graphiques gardés | 2 à 3 Mo |
+| **En tout** | **3,92 Go** |
+
+Sur le PC, l'outil prend environ 500 Mo le temps de la préparation, puis 120 Mo, dans `%LOCALAPPDATA%\YokaiWatch2Vita`. Ce dossier peut être effacé une fois le jeu installé.
 
 ## Langue du jeu
 
@@ -153,7 +176,14 @@ on a Vita: the application takes every version of Yo-kai Watch 2, but nobody has
 | Battle: Model Zero (M0), x2 speed, turn the wheel | **Square**, **Triangle**, **L** and **R** |
 | Mini-games | a finger on the round at the side |
 
-**Install**: you need a Vita with HENkaku or Ensō and VitaShell, the **ShaRKBR33D** homebrew run once on it (it sets up Sony's shader compiler), 4 GB free, your cartridge copied with GodMode9
+| | |
+|---|---|
+| <img src="docs/captures/exploration.jpg" width="420" alt="Exploring: map, radar and shortcuts over the scene"><br>Exploring: map, radar and shortcuts over the scene | <img src="docs/captures/combat.jpg" width="420" alt="A battle: orders on the left, the team below"><br>A battle: orders on the left, the team below |
+| <img src="docs/captures/inventaire.jpg" width="420" alt="Menus: both of the 3DS's screens side by side"><br>Menus: both of the 3DS's screens side by side | <img src="docs/captures/boutique.jpg" width="420" alt="A shop"><br>A shop |
+
+*Pictures composed on a PC by the display code the Vita runs, in French here. Characters and scenery © LEVEL-5.*
+
+**Install**: you need a Vita with HENkaku or Ensō and VitaShell, the **ShaRKBR33D** homebrew run once on it (it sets up Sony's shader compiler), 4 GB free on the card (3.92 GB in all for the European *Psychic Specters*), your cartridge copied with GodMode9
 and decrypted, and a PC with Windows 10 or 11, with nothing else to install.
 
 1. On the PC, download [`Installer-Yokai-Watch-2-Vita.exe`](../../releases) and double-click it. Windows may say that it protected your PC, since the tool isn't signed: *More info*, *Run anyway*. Its code is in [`vita/installer`](vita/installer).
