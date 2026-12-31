@@ -106,10 +106,10 @@ public:
     bool wants(int screen) override;
     bool wants_texture(int screen, uint32_t vertices) override {
         if (leads_[screen] ? screen == 1 && (vertices == 6 || vertices == 60) : is_menu(now_[screen])) return true; // a menu's ground, a shade over it
-        return screen == 1 && (corners_ ? corners_ >= 4 && (vertices == 24 || vertices == 60) /* what comes over a battle that is stopped */ : framed_ || vertices == 6 || vertices == 24 || vertices == 54 || vertices == 60); // the map's
+        return screen == 1 && (corners_ ? corners_ >= 4 && (vertices == 24 || vertices == 60) /* what comes over a battle that is stopped */ : framed_ || vertices <= 60); // the map's
     }
     // What is seen must never depend on what is shown, or the two would chase each other
-    bool wants_draw(int screen, uint32_t vertices, bool fog = false) override { return vertices <= ((screen == 0 || veiled_ /* a window's paper, and what is written on it */) && !fog ? 4096u : 240u) || is_menu(now_[screen]); }
+    bool wants_draw(int screen, uint32_t vertices, bool fog = false) override { return vertices <= ((screen == 0 || veiled_ /* a window's paper, and what is written on it */) && (screen || !fog) ? 4096u : 240u) || is_menu(now_[screen]); }
     bool wants_deep(int screen) override { return (screen == 0 && now_[0] == RESULTS) || is_menu(now_[screen]); } // levels are written so on the cards
     bool wants_look(int screen) override { return screen == 1 && is_menu(now_[1]); }
     bool takes_apart(int screen) override { return is_menu(now_[screen]); }

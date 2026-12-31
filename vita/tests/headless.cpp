@@ -339,9 +339,11 @@ pica::gpu::Plan Told::draw(const pica::gpu::Flat &f) {
 
 // PARTS=<from>: from that second on, during battles: what each screen's flat draws are, whenever that is another set than any before
 std::string parts[2];
+bool fogged = false; // the bottom one, which has no scenery
 void note_part(const pica::gpu::Flat &f) {
     static const double from = std::getenv("PARTS") ? std::atof(std::getenv("PARTS")) : 1e9;
-    if (seconds() < from || f.fog || parts[f.screen].size() > 6000) return;
+    if (seconds() < from || (f.fog && !f.screen) || parts[f.screen].size() > 6000) return;
+    fogged |= f.fog;
     char line[96];
     std::snprintf(line, sizeof line, " %u:%.0f,%.0f-%.0f,%.0f", f.vertices, f.x0, f.y0, f.x1, f.y1), parts[f.screen] += line;
 }
@@ -351,7 +353,7 @@ pica::gpu::Picture Told::done(int screen) {
     std::string now;
     now.swap(parts[below]);
     pica::gpu::Picture p = Tracker::done(screen);
-    if (now.empty() || director.scene() != layout::BATTLE) return p;
+    if (now.empty() || (director.scene() != layout::BATTLE && (!below || director.scene() == layout::FIELD || director.scene() == layout::MENU))) return p;
     std::string kind; // places to 12 pixels: what moves a little is the same
     std::map<std::string, int> once;
     for (size_t at = 0; at < now.size();) {
@@ -366,6 +368,8 @@ pica::gpu::Picture Told::done(int screen) {
     for (auto &[k, n] : once) kind += k;
     if (known[below].size() < 400 && !known[below][kind]++) {
         hud::Sight s = sight();
+        if (below && fogged) now = " (in fog)" + now;
+        fogged = false;
         LOG("parts: %.2f s, %s, orders %d task %d begun %d bare %d aiming %d choosing %d charging %d poking %d covered-by %s:%s", seconds(), below ? "bottom" : "top", s.orders, s.task, s.begun, s.bare, s.aiming, s.choosing, s.charging, s.poking,
             hud::OVERLAY_NAMES[director.overlay()], now.c_str());
     }

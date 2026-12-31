@@ -219,6 +219,10 @@ static void tracks() {
             std::vector<Flat> street = {{1, SIGNS, 6, 152, 112, 168, 128}, {1, FRAME, 54, 0, 0, 320, 240}, {1, 0x63740802, 24, 0, 0, 320, 240}, {1, 0x7D447076, 6, 0, 40, 320, 184}, {1, 0x63740802, 72, 78, 62, 242, 116}, {1, 0x63740802, 72, 78, 124, 242, 165}};
             picture(1, street);
             check(tracker.sight().ask.there && tracker.sight().ask.count == 2 && tracker.sight().ask.answers[0].h == 54, "and so does the street: two, the first one higher");
+            std::vector<Flat> after = {street.begin() + 2, street.end()}; // no map, and the fog of the battle still on
+            for (Flat &f : after) f.fog = true;
+            picture(1, after);
+            check(tracker.sight().ask.there && tracker.sight().ask.count == 2, "and what is asked after a battle, with its fog left on");
             for (bool fight : {false, true}) { // whether the player is sure: a frame and its paper, with something written on it
                 std::vector<Flat> sure = fight ? wheel : std::vector<Flat>{{1, SIGNS, 6, 152, 112, 168, 128}, {1, FRAME, 54, 0, 0, 320, 240}};
                 for (const Flat &f : {Flat{1, 0x63740802, 60, 0, 0, 320, 240}, Flat{1, 0x7D447076, 864, 8, 48, 312, 176}, Flat{1, 0x63740802, 162, 13, 52, 252, 173}, Flat{1, 9, 426, 34, 66, 287, 120}}) sure.push_back(f);

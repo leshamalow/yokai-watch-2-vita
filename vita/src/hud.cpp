@@ -200,7 +200,7 @@ Plan Tracker::draw(const Flat &f) {
             return none.skip = true, none;
         }
     }
-    if (f.fog && !is_menu(now_[f.screen])) return {}; // the 3D scene's
+    if (f.fog && !f.screen && !is_menu(now_[0])) return {}; // the 3D scene's. The bottom screen has none: there it is what the game has left on, as after a battle
     Plan plan = signs(f); // whatever is shown
     return is_menu(now_[f.screen]) ? menu(f) : plan;
 }
