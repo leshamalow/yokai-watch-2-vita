@@ -961,7 +961,8 @@ plus une seule fois.
 **Un second piège au même endroit** : après SELECT, l'écran du bas des résultats gardait A pour lui, et seul le doigt sur OK continuait. A continue maintenant des deux côtés.
 
 **Corrections.** Le rendu demande avant de détruire une image si quelqu'un peut encore la montrer (`still_shown`, `needed` dans `renderer.cpp`), et attend 12 listes de plus après. Et les résultats commencent sans cartes, pas avec celles
-d'un menu (`not_its_own`, `frontend_vita.cpp`). **La correction n'a pas encore tourné sur la console.**
+d'un menu (`not_its_own`, `frontend_vita.cpp`). **Confirmé sur console** (31 décembre, 14 h 25), dans les mêmes conditions : menu du titre, changements de
+résolution, combat, résultats affichés 5 s, retour dans la rue. Ce qui suit un ordre y est apparu en 34 ms.
 
 ### Programmes compilés en arrière-plan
 
