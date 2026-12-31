@@ -64,7 +64,7 @@ if (-not $ApplicationOnly) {
 
     # each dump's code, and which version it is
     $extracted = @()
-    $programs = @()
+    $ids = @()
     foreach ($one in @($Dump) + $(if ($Also) { $Also })) {
         $to = Join-Path $Work $(if ($extracted) { 'extracted-also' } else { 'extracted' })
         Invoke-Step "Reading the executable from $one" (Join-Path $bin 'ctrx.exe') @('--code-only', $one, $to)
@@ -79,12 +79,12 @@ if (-not $ApplicationOnly) {
             Write-Host "== Version: $($of[2].Value) ($Game)"
         }
         $extracted += $to
-        $programs += "0x$id"
+        $ids += "0x$id"
     }
-    if (@($programs | Select-Object -Unique).Count -ne $programs.Count) { throw 'Both dumps are the same version' }
+    if (@($ids | Select-Object -Unique).Count -ne $ids.Count) { throw 'Both dumps are the same version' }
     $generated = Join-Path $Work "generated-$Game"
     Invoke-Step 'Translating its code to C' (Join-Path $bin 'recomp.exe') (@('emit', $extracted[0], $generated) + @($extracted | Select-Object -Skip 1))
-    $dumpOptions = @("-DGAME=$Game", "-DGAME_PROGRAMS=$($programs -join ';')", "-DGENERATED_DIR=$($generated -replace '\\', '/')")
+    $dumpOptions = @("-DGAME=$Game", "-DGAME_PROGRAMS=$($ids -join ';')", "-DGENERATED_DIR=$($generated -replace '\\', '/')")
 }
 
 $build = Join-Path $Work $(if ($ApplicationOnly) { 'application' } else { "build-$Game" })
