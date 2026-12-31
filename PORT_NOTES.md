@@ -541,7 +541,7 @@ avec un pilote qui se bat tout seul (`BATTLER=<ordres>` : `0` Âmultime, `2` pur
 | Ce que le jeu fait | Ce que le port en faisait | Maintenant |
 |---|---|---|
 | Après le choix d'un Yo-kai, le mini-jeu arrive **par-dessus** la roue ; il repart de même | « un menu inconnu couvre la roue » : écran du bas entier au bout de 0,3 s | Le cadran, sans interruption |
-| Purification réussie : l'anneau s'élargit et disparaît, le résultat reste **3 secondes** sur la roue | L'anneau était le seul signe du mini-jeu : écran du bas entier | Reconnu au fond du mini-jeu (186 sommets, tout l'écran), présent du début à la fin |
+| Mini-jeu réussi : l'anneau s'élargit et disparaît, le résultat reste jusqu'à **3 secondes** sur la roue | L'anneau était le seul signe du mini-jeu : écran du bas entier | Reconnu au fond du mini-jeu (186 sommets, tout l'écran), présent du début à la fin |
 | Fin de combat, gagné ou perdu : la roue reste sans ses quatre ordres | Écran du bas entier au bout de 2,5 s | Le combat seul |
 | Liste d'objets | Écran du bas entier | Panneau sur le combat, 1,4 fois sa taille, tout y est tactile |
 | START : ombre et bandeau en **un seul** dessin de 24 sommets, première réponse haute de 54 au lieu de 41 | Pas reconnu : écran du bas en combat, **rien du tout** dans la rue | Fenêtre au milieu, trois réponses en combat, deux dans la rue |

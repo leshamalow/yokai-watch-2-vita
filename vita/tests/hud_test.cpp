@@ -198,7 +198,7 @@ static void tracks() {
             check(tracker.sight().charging && !tracker.sight().task && !tracker.sight().orders, "also while it comes over the wheel or leaves");
         }
         check(!tracker.sight().told, "with nothing left to do");
-        { // purified: the rings go away outwards, then there is what came of it, over the wheel, for three seconds
+        { // done: the rings go away outwards, then there is what came of it, over the wheel, for three seconds
             std::vector<Flat> end = wheel;
             end.push_back({1, UI, 36, 0, 193, 74, 239}), end.push_back({1, 3, 186, 0, 0, 320, 240}), end.push_back({1, UI, 54, 0, 193, 74, 239}), end.push_back({1, 3, 6, 74, 130, 249, 178}), picture(1, end);
             check(tracker.sight().charging && !tracker.sight().task && !tracker.sight().choosing, "and for as long as it tells what came of it");

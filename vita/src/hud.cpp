@@ -81,7 +81,7 @@ Plan Tracker::battle(const Flat &f) {
     bool dial = !corners_ && f.vertices == 48 && f.x0 > 50 && f.x1 < 270 && f.y0 > 10 && f.y1 < 230;
     dial_ += dial, below_ += !dial, wheel_ |= f.vertices == 240 && near_to(f.x0, 42, 3) && near_to(f.y0, 2, 3) && near_to(f.x1, 278, 3) && near_to(f.y1, 238, 3);
     frame_ |= !corners_ && f.vertices == 42 && w > 318 && h > 238;
-    // what is behind a game for the finger, from when it comes over the wheel until what it did has been told, which takes three seconds after purifying
+    // what is behind a game for the finger, from when it comes over the wheel until what came of it has been told, which can take three seconds
     if (f.vertices == 186 && w > 318 && h > 238) return round_ = true, covered_ = corners_ >= 4, Plan{};
     if (f.vertices == 6 && near_to(f.y0, 8, 3) && f.x0 > 228 && f.x1 < 318 && w > 70 && h > 24 && h < 34) building_.told = true; // what to do in it
     if (near_to(w, 95) && near_to(h, 120) && (near_to(f.x0, 0) || near_to(f.x1, 320)) && (near_to(f.y0, 1) || near_to(f.y0, 121))) corners_++;

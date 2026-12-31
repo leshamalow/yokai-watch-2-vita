@@ -637,6 +637,7 @@ void look_into() {
         LOG("shops: %.1f s, %s at %.0f %.0f, step %d", seconds(), layout::SCENE_NAMES[s], pica::gpu::eye[0].load(), pica::gpu::eye[2].load(), i);
         if (s == layout::FIELD || s == layout::LENS) break;
         if (s == layout::DUAL || s == layout::BACKDROP || s == layout::MENU) quads_wanted++, compose_wanted++, Sleep(900);
+        if (battle > 0) return void(heading = -1); // it has come to that
         roam_buttons = 1, Sleep(150), roam_buttons = 0;
     }
     for (int i = 0; i < 14 && director.scene() != layout::FIELD; i++) roam_buttons = 2, Sleep(150), roam_buttons = 0, Sleep(500);
@@ -816,7 +817,13 @@ void battler(double s, uint32_t *buttons, layout::Finger *finger) {
         if (s > asked + 6) asked = s;
         return;
     } else asked = 0;
-    if (director.scene() != layout::BATTLE) return;
+    static double out = 0; // once it is over: on, and to the next one
+    if (director.scene() != layout::BATTLE) {
+        if (director.scene() != layout::FIELD) out = s, *buttons |= std::fmod(s, 1.2) < 0.2 ? frontend::BTN_A : 0;
+        else if (s > out + 2) battle = 0, LOG("battler: %.1f s, over", s);
+        return;
+    }
+    out = s;
     enum { WAIT, READY, ORDERS, CHOOSING, CHARGING, ELSE };
     static int state = WAIT, turn = 0;
     static double since = 0;
