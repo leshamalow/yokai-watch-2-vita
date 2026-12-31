@@ -807,7 +807,44 @@ Settings &settings() {
 }
 void Settings::reset_controls() {}
 void Settings::load() { language = std::getenv("LANGUAGE") ? std::atoi(std::getenv("LANGUAGE")) : 2; } // LANGUAGE=<the 3DS's number>. French, as on the console this was written for
-// BATTLER=<orders>: fights by itself, with a finger on the console's screen: "2" purifies, "0" is the Soultimate, "P" stops the game, "02" both in turn
+// SPELLS=<how many seconds into a battle>: tells whom it has under a spell, and from then on puts the friends under one, for want of an enemy who does:
+// that is what there is to purify. Those who fight are 1256 bytes each; two lists of three spells are at 976 and 1032, 16 bytes each and none
+// where the 16 bits at 12 are 0 (0x0065F9E4 counts them)
+void spells() {
+    const double when = std::atof(std::getenv("SPELLS"));
+    static uint32_t seen[12][2][3][4];
+    uint32_t flags[12] = {};
+    double cast = 0;
+    for (;; Sleep(20)) {
+        if (battle <= 0 || !explored || !tracker.sight().orders) continue;
+        const uint32_t manager = mem::read32(mem::read32(0x00553af8));
+        if (!manager) continue;
+        const uint32_t units = mem::read32(manager) + 280;
+        for (uint32_t u = 0; u < 12; u++) {
+            const uint32_t at = units + u * 1256;
+            if (const uint32_t f = mem::read32(at + 968); f != flags[u]) LOG("spells: %.2f s, %u: flags %08x, before %08x; +1248 %08x", seconds(), u, f, flags[u], mem::read32(at + 1248)), flags[u] = f;
+            for (uint32_t l = 0; l < 2; l++)
+                for (uint32_t i = 0; i < 3; i++) {
+                    uint32_t now[4];
+                    for (uint32_t k = 0; k < 4; k++) now[k] = mem::read32(at + 976 + l * 56 + i * 16 + k * 4);
+                    if ((now[3] & 0xFFFF) != (seen[u][l][i][3] & 0xFFFF) || now[0] != seen[u][l][i][0]) LOG("spells: %.2f s, %u, list %u, %u: %08x %08x %08x %08x", seconds(), u, l, i, now[0], now[1], now[2], now[3]);
+                    std::memcpy(seen[u][l][i], now, sizeof now);
+                }
+        }
+        static const char *const like = std::getenv("SPELL"); // <offset>=<hex> or <offset>|<hex>, with commas: what to write into each friend, until the game takes it
+        if (when > 0 && like && seconds() - battle > when && cast != battle) {
+            if (tracker.sight().choosing) cast = battle, LOG("spells: %.2f s, that is it", seconds());
+            for (uint32_t u = 0; u < 6; u++)
+                for (const char *at = like; at; at = std::strchr(at, ',') ? std::strchr(at, ',') + 1 : nullptr) {
+                    uint32_t offset, value;
+                    char how;
+                    if (std::sscanf(at, "%u%c%x", &offset, &how, &value) == 3) mem::write32(units + u * 1256 + offset, how == '|' ? mem::read32(units + u * 1256 + offset) | value : value);
+                }
+        }
+    }
+}
+// BATTLER=<orders>: fights by itself, with a finger on the console's screen: "2" purifies, "0" is the Soultimate, "P" stops the game, "02" both in turn. "W" turns the wheel all the time, so
+// that nobody comes to strike and the battle lasts, until a friend is inspirited: which is what there is to purify
 void battler(double s, uint32_t *buttons, layout::Finger *finger) {
     static const char *const what = std::getenv("BATTLER");
     if (!what || (battle == 0 && director.scene() != layout::BATTLE)) return;
@@ -834,14 +871,19 @@ void battler(double s, uint32_t *buttons, layout::Finger *finger) {
     enum { WAIT, READY, ORDERS, CHOOSING, CHARGING, ELSE };
     static int state = WAIT, turn = 0;
     static double since = 0;
-    const int now = t.ready ? READY : t.orders ? ORDERS : t.choosing ? CHOOSING : t.charging ? CHARGING : ELSE;
+    const int now = t.ready ? READY : t.orders ? ORDERS : t.choosing ? CHOOSING : t.charging || (t.busy && (state == CHOOSING || state == CHARGING)) ? CHARGING : ELSE;
     if (now != state) turn += state == ORDERS ? int((s - since) / 5) + 1 : 0, state = now, since = s;
     const double in = s - since;
     auto tap = [&](double at, double x, double y, double length = 0.15) { if (in >= at && in < at + length) *finger = {true, float(x), float(y)}; };
     if (state == READY && std::fmod(in, 1.5) < 0.2 && in > 1) *buttons |= frontend::BTN_A;
     if (state == ORDERS && in > 1) { // the wheel half around first, so that others are behind
-        const char order = what[size_t(turn + int(in / 5)) % std::strlen(what)];
-        const double phase = std::fmod(in, 5);
+        char order = what[size_t(turn + int(in / 5)) % std::strlen(what)];
+        double phase = std::fmod(in, 5);
+        if (order == 'W') {
+            const double beat = std::fmod(in, 1.5);
+            if (beat < 0.15 || (beat > 0.35 && beat < 0.5)) *buttons |= frontend::BTN_L;
+            order = hud::PURIFY + '0', phase = beat > 0.6 ? 3.2 + (beat - 1.1) : 0;
+        } else
         if (order == '2')
             for (int i = 0; i < 3; i++) if (phase >= 1.0 + 0.6 * i && phase < 1.15 + 0.6 * i) *buttons |= frontend::BTN_L;
         if (order == 'P') *buttons |= phase > 3.2 && phase < 3.4 ? frontend::BTN_START : 0; // it stops the game
@@ -1102,6 +1144,7 @@ int main(int argc, char **argv) {
     std::thread(game_main).detach();
     if (slow) std::thread(slow_down, slow).detach();
     if (roam_from) std::thread(roam, seed).detach();
+    if (std::getenv("SPELLS")) std::thread(frontend::spells).detach();
     if (profile_from) std::thread(profile, profile_from).detach();
 
     uint64_t serial = 0, reported = 0;

@@ -113,6 +113,7 @@ public:
     Screen shown() const { return chosen_[scene_] ? Screen(chosen_[scene_] - 1) : home(); }
     hud::Overlay overlay() const;
     View view() const;
+    double waited() const { return waited_; } // how long what a battle has below had been there before it was shown, the last time: for the log
     // one line for each scene to start on another screen, "battle=bottom", or "hud=off", or "orders=right"; unknown ones are ignored
     void choose(const std::string &lines);
 
@@ -142,6 +143,9 @@ private:
     enum { FREE, GAME, LENS_FINGER, IGNORED } finger_ = FREE; // whom the finger that is down belongs to
     LensHand hand_;
     void pick(int by); // another of the orders at the side
+    void give(int order, double now);
+    double given_ = -1;  // when an order was, that something comes of: until the orders are there again
+    double waited_ = 0;
     hud::Player player_;
     enum { AUTO, LEFT, RIGHT } side_ = AUTO; // where a battle's orders are: as the player wishes, or away from a large one's gauge
     double upright_ = -1;   // since when that has been there

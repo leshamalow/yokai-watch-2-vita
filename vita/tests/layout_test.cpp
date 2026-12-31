@@ -380,6 +380,34 @@ int main() {
         s.bars = 0, s.ready = true, go(0.1, 0);
         check(w.view().player.pick == hud::SOULTIMATE && go(0.05, 0, BTN_A).buttons == BTN_A, "but once FIGHT! comes it is what CIRCLE is for"), go(0.1, 0);
     }
+    // what follows an order is shown at once, known or not; the same without one is given time to turn into something else
+    {
+        const hud::Sight orders = sight;
+        const double PICTURE = 1.0 / 30;
+        auto pictures = [&](hud::Overlay until) { // how many until that is shown
+            int n = 0;
+            while (h.overlay() != until && n < 99) see(PICTURE), n++;
+            return n;
+        };
+        for (int order : {int(hud::PURIFY), int(hud::SOULTIMATE), int(hud::ITEM)}) {
+            sight = orders, see(0.3);
+            hud::arrange(hud::FIGHTING, sight, h.view().player, &a);
+            for (int i = 0; i < a.spot_count; i++)
+                if (a.spots[i].order == order) {
+                    Input in;
+                    h.act(&in, {true, a.spots[i].place.x + 60, a.spots[i].place.y + 20}, now += 0.02), in = {}, h.act(&in, {}, now += 0.02);
+                }
+            see(0.6), check(h.overlay() == hud::FIGHTING, "until the game does something the orders stay");
+            sight.orders = false, sight.choosing = sight.task = sight.begun = sight.busy = true;
+            check(pictures(hud::TOUCHING) <= 2, "whom it is for, within two pictures"), see(1);
+            sight.choosing = sight.begun = false; // a game nobody has seen yet, all over the wheel
+            hud::arrange(h.overlay(), sight, h.view().player, &a);
+            check(h.overlay() == hud::TOUCHING && a.piece_count > 4 && a.spot_count == 2, "it is there from its first picture on, in the round"), check(pictures(hud::PANEL) <= 2, "and whole after two"), see(2);
+            sight = orders, check(pictures(hud::FIGHTING) <= 2, "then the orders again");
+        }
+        sight.orders = false, sight.task = sight.busy = true, check(pictures(hud::PANEL) >= 9, "nobody has given an order: what comes there may be gone again at once");
+        sight = orders, see(0.3);
+    }
     // a large one's gauge along the left edge: the orders go to the right, and stay there until the battle is over
     check(!h.view().player.right, "the orders are on the left");
     sight.boss = true, see(0.05), check(!h.view().player.right, "for one picture nothing moves"), see(0.3);

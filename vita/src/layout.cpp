@@ -88,11 +88,15 @@ void Director::see(const hud::Sight &sight, double now) {
     sight_ = sight, seen_once_ = true;
     auto next = sight.orders ? ORDERS : sight.aiming || (sight.poking && below_ <= 8) ? AIMING : sight.choosing || sight.charging ? TOUCHING : TASK;
     if (next == battle_ || next != battle_next_) orders_since_ = now, battle_next_ = next;
-    else if (now - orders_since_ > (next != TASK ? 0.1 : sight.begun ? (sight.bare ? 1.0 : 0.6) : sight.task ? 0.3 : 2.5)) { // not for what comes between two of them, nor for a won battle's last moments
-        battle_ = next;
+    // Not for what comes between two of them, nor for a won battle's last moments. But what follows an order at once is its own, whatever it looks like:
+    // whom it is for, a game for the finger, a list. The player waits for that
+    else if (now - orders_since_ > (given_ >= 0 && (next != TASK || sight.busy) ? 0.02 : next != TASK ? 0.1 : sight.begun ? (sight.bare ? 1.0 : 0.6) : sight.task ? 0.3 : 2.5)) {
+        battle_ = next, waited_ = now - orders_since_;
+        if (battle_ == ORDERS) given_ = -1; // it is done
         // an order that needs the bottom screen whole: it opens, even if the player preferred to watch the last time
         if (battle_ == TASK && chosen_[BATTLE] == TOP + 1) chosen_[BATTLE] = 0;
     }
+    if (scene_ != BATTLE || (battle_ == ORDERS && sight.orders && now - given_ > 2)) given_ = -1; // nothing has come of it
     const bool results = sight.results && !hud::is_menu(sight.menu); // the Yo-kai Pad has the same six cards above
     if (results == results_) results_since_ = now;
     else if (now - results_since_ > 0.12) results_ = results;
@@ -151,6 +155,9 @@ void Director::pick(int by) {
     int count = sight_.zero ? hud::ORDERS : int(hud::ZERO);
     player_.pick = (std::min(player_.pick, count - 1) + by + count) % count;
 }
+
+// to aim, and to change the watch, something else comes first: a way back alone
+void Director::give(int order, double now) { given_ = order == hud::TARGET || order == hud::ZERO ? -1 : now; }
 
 void Director::flip() {
     chosen_[scene_] = uint8_t(!shown() + 1);
@@ -213,7 +220,7 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
                 if (Rect{p.x, p.y, p.w, p.h}.holds(f.x, f.y)) finger_ = GAME, spot_ = places_.spots[i];
             }
             if (finger_ == GAME && spot_.zoom) zoom_ = (zoom_ + 1) % int(std::size(ZOOMS)), finger_ = IGNORED;
-            if (finger_ == GAME && spot_.order >= 0) player_.pick = spot_.order;
+            if (finger_ == GAME && spot_.order >= 0) player_.pick = spot_.order, give(spot_.order, now);
         }
         // something is said, and the game waits: a finger anywhere goes on, as A does
         if (finger_ == IGNORED && scene_ == QUESTION && overlay() != hud::ASKING && shown() == TOP) finger_ = GAME, spot_ = {}, spot_.button = BTN_A;
@@ -243,7 +250,7 @@ bool Director::act(frontend::Input *in, Finger f, double now) {
         if (pressed & BTN_DOWN || (tilts && !tilted_ && up < 0)) pick(1);
         tilted_ = tilts;
         bool fight = sight_.ready && player_.pick == hud::SOULTIMATE; // FIGHT! is there: that is the button's own
-        if (!fight && (pressed & BTN_A)) tapped_ = now, tapped_order_ = player_.pick;
+        if (!fight && (pressed & BTN_A)) tapped_ = now, tapped_order_ = player_.pick, give(player_.pick, now);
         allowed &= ~uint32_t(BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT | (fight ? 0u : uint32_t(BTN_A)));
         in->circle_x = in->circle_y = 0;
     }

@@ -567,6 +567,30 @@ passe à droite** jusqu'à la fin du combat : ordres, M0, pause, vitesse, cadran
 `orders=right` dans `layouts.txt` fixe un côté. Pause et vitesse, qui étaient en haut à droite, sont de part et d'autre du bouton M0. **Aucun pilote n'est arrivé à un boss** : la
 reconnaissance est vérifiée sur un dessin inventé à ces dimensions. Le journal écrit ce qu'il voit (`layout: along the left edge ...`).
 
+#### Purification : le délai avant l'affichage (31 décembre)
+
+**Cause : une attente du port, pas un chargement.** Suivi image par image, du doigt posé sur un Yo-kai jusqu'au mini-jeu à l'écran, dans le vrai jeu sur PC :
+
+| Moment | Durée | D'où elle vient |
+|---|---|---|
+| Doigt sur le Yo-kai → première image du mini-jeu sur l'écran du bas | 0,5 s | Le jeu : l'animation d'origine de la roue, que l'on voit |
+| Première image → fenêtre du mini-jeu sur la Vita | **1 000 ms avant, 30 à 50 ms maintenant** | `Director::see` : la mise en scène du port |
+
+La purification a plusieurs mini-jeux. Celui à l'anneau est dessiné comme l'Âmultime et s'affichait déjà tout de suite. L'autre (huit nappes de brume de 30 sommets, sans anneau ni roue) ne montre
+d'abord que « Retour » : la même chose que le début d'une visée. Le port attendait donc une seconde de voir ce que cela deviendrait, et entre-temps le cadran disparaissait.
+
+- **Quand un ordre vient d'être donné** (Âmultime, Purifier, Objet), ce qui suit est à lui : deux images identiques suffisent, connues ou non (`Director::give`). Cible et M0 gardent leur attente, puisque
+  là « Retour » vient vraiment en premier.
+- Le cadran reste en place entre le choix du Yo-kai et le mini-jeu, avec ce que le jeu y montre déjà.
+- **Écartés, d'après le journal de la console** (boss du 31 décembre au matin, une dizaine de purifications) : aucun programme graphique compilé pendant le combat, aucun remplaçant, moins de 45 ms de lecture du dump.
+  Aucune surface n'est créée non plus : le panneau est un morceau de l'écran du bas, déjà dessiné. Il n'y avait donc rien à précharger, sauf trois petits programmes absents de `programs.bin`, ajoutés.
+- Le journal donne maintenant l'attente à chaque changement (`layout: ... signs: panel, after 33 ms, cover 0`).
+
+La barre du boss a été **reconnue sur console** le même matin (16 par 127, en 9, 7) : les ordres sont passés à droite.
+
+Pour purifier sur PC sans attendre qu'un ennemi envoûte quelqu'un : `SPELLS=8 SPELL=976=0,980=00010000,984=a74f31c0,988=1 BATTLER=2` écrit un envoûtement dans la mémoire du banc d'essai. Les combattants y sont
+un tableau d'entrées de 1 256 octets (`0x00649050`), leurs envoûtements deux listes de trois, en 976 et 1032. La sauvegarde n'est jamais touchée.
+
 #### Du choix au menu, sans noir
 
 La vidéo du 30 décembre, 0 h 39, montrait après « Acheter » : la scène, du noir, un éclair blanc, puis le menu. Refait sur PC avec la même

@@ -59,8 +59,11 @@ layout::View arrange(const hud::Sight *sight) {
     if (sight) director.see(*sight, seconds());
     bool other = director.follow(scene, seconds());
     layout::View v = director.view();
-    if (other || v.screen != before.screen || v.overlay != before.overlay)
-        LOG("layout: %s scene, %s screen, signs: %s", layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay]);
+    if (other || v.screen != before.screen || v.overlay != before.overlay) {
+        char after[64] = ""; // in a battle: how long what the bottom screen has there had been waiting, and what covers its wheel
+        if (director.scene() == layout::BATTLE && sight) std::snprintf(after, sizeof after, ", after %.0f ms, cover %u", director.waited() * 1000, unsigned(sight->cover));
+        LOG("layout: %.1f s, %s scene, %s screen, signs: %s%s", seconds(), layout::SCENE_NAMES[director.scene()], layout::SCREEN_NAMES[v.screen], hud::OVERLAY_NAMES[v.overlay], after);
+    }
     tracker.show(v.overlay);
     return before = v;
 }
