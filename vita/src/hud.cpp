@@ -206,13 +206,14 @@ Plan Tracker::draw(const Flat &f) {
 }
 
 // A window: a shade over all that is there, a band from side to side, and on it what there is to say and the answers, each 164 by 41, or 54
-// high for the first one of a game that is stopped, whose shade and the band's edges are one draw of four rectangles
+// high for the first one of a game that is stopped, whose shade and the band's edges are one draw of four rectangles; of ten, with a frame around it, when
+// it asks whether the player is sure. Whatever is all over the screen with that texture is such a shade
 void Tracker::asks(const Flat &f) {
     const float x0 = std::max(f.x0, 0.0f), y0 = std::max(f.y0, 0.0f), x1 = std::min(f.x1, 320.0f), y1 = std::min(f.y1, 240.0f), w = x1 - x0, h = y1 - y0;
     Ask &a = building_.ask;
     if (is_ == BLACK) return;
     // the map can be larger than the screen: it is no shade, nor is its frame a window
-    if ((f.vertices == 6 || (f.vertices == 24 && f.texture == WINDOWS)) && near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(f.x1, 320) && near_to(f.y1, 240)) return veiled_ = true, a = {}, void(a.stopped = f.vertices == 24);
+    if ((f.vertices == 6 || f.texture == WINDOWS) && near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(f.x1, 320) && near_to(f.y1, 240)) return veiled_ = true, a = {}, a.stopped = f.vertices == 24, void(a.dialog = f.vertices > 24);
     if (f.vertices == FRAME_VERTICES && w > 318 && h > 238) return veiled_ = false, void(a = {});
     if (!veiled_ || w <= 0 || h <= 0) return;
     auto join = [](compose::Box *to, float x0, float y0, float x1, float y1) {
@@ -504,11 +505,12 @@ void asking(const Sight &s, Builder b) {
     from.x = std::max(from.x, 0.0f), from.y = std::max(from.y, a.window.y), from.w = right - from.x, from.h = low - from.y;
     if (from.w < 40 || from.h < 20) return;
     const float times = std::min({1.95f, HIGHEST / from.h, WIDEST / from.w});
-    const Box to = {std::round(compose::WIDTH / 2.0f - from.w * times / 2), std::round(std::max((a.stopped ? compose::HEIGHT / 2.0f : MIDDLE) - from.h * times / 2, 26.0f)), std::round(from.w * times), std::round(from.h * times)};
+    const Box to = {std::round(compose::WIDTH / 2.0f - from.w * times / 2), std::round(std::max((a.stopped || (a.dialog && !s.talking) ? compose::HEIGHT / 2.0f : MIDDLE) - from.h * times / 2, 26.0f)), std::round(from.w * times), std::round(from.h * times)};
     b.band({to.x - 4, to.y + 5, to.w + 8, to.h + 6}, 24, 0, 0, 0, 0.35f);
     b.framed(compose::BOTTOM, from, to, 20)->alpha = 1;
     b.mark(marks::CIRCLE, to.x + to.w - 26, to.y + to.h + 1, 30);
-    if (a.count > 1) b.mark(marks::CROSS, to.x + 26, to.y + to.h + 1, 30);
+    if (a.count > 1 || a.dialog) b.mark(marks::CROSS, to.x + 26, to.y + to.h + 1, 30);
+    if (a.dialog && !a.count) return b.key({to.x + to.w - 70, to.y + to.h - 44, 92, 80}, frontend::BTN_A), b.key({to.x - 22, to.y + to.h - 44, 92, 80}, frontend::BTN_B);
     for (int i = 0; i < a.count; i++) {
         const Box &k = a.answers[i];
         b.spot({to.x + (k.x - from.x) * times, to.y + (k.y - from.y) * times, k.w * times, k.h * times}, {k.x + 12, k.y + 8, k.w - 24, k.h - 16});

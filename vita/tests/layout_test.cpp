@@ -549,7 +549,8 @@ int main() {
         check(q.shown() == TOP && q.overlay() == hud::EXPLORING, "then the street again");
         play(q, 41, 17, 57, 7, 1), asks.ask.there = true, asks.ask.count = 2, asks.task = asks.busy = true, look(1);
         check(q.scene() == BATTLE && q.shown() == TOP && q.overlay() == hud::ASKING, "in a battle too");
-        asks.ask.count = 0, look(0.5);
+        asks.ask.count = 0, asks.ask.dialog = true, look(0.5);
+        check(q.shown() == TOP && q.overlay() == hud::ASKING, "and whether the player is sure"), asks.ask.dialog = false, look(0.5);
         check(q.shown() == TOP && q.overlay() == hud::PANEL, "but what a battle has without answers is in the window");
         select(q), check(q.shown() == BOTTOM, "SELECT is still the player's");
         Director flat;

@@ -116,7 +116,7 @@ void Director::see(const hud::Sight &sight, double now) {
 
 // Whether there is something to answer over what else is there: its window goes over the scene, never the whole of the bottom screen
 bool Director::asked() const {
-    return hud_ && seen_once_ && sight_.ask.there && scene_ != MENU && scene_ != BACKDROP && ((scene_ != BATTLE && scene_ != DUAL) || sight_.ask.count > 0) &&
+    return hud_ && seen_once_ && sight_.ask.there && scene_ != MENU && scene_ != BACKDROP && ((scene_ != BATTLE && scene_ != DUAL) || sight_.ask.count > 0 || sight_.ask.dialog) &&
            (scene_ == QUESTION || sight_.ask.count > 0 || !sight_.ask.loose);
 }
 

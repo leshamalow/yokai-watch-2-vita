@@ -546,6 +546,8 @@ avec un pilote qui se bat tout seul (`BATTLER=<ordres>` : `0` Âmultime, `2` pur
 | Liste d'objets | Écran du bas entier | Panneau sur le combat, 1,4 fois sa taille, tout y est tactile |
 | START : ombre et bandeau en **un seul** dessin de 24 sommets, première réponse haute de 54 au lieu de 41 | Pas reconnu : écran du bas en combat, **rien du tout** dans la rue | Fenêtre au milieu, trois réponses en combat, deux dans la rue |
 
+Rejoué dans la rue, au doigt : la première réponse reprend la partie, la seconde ramène à l'écran titre.
+
 `Director::home()` ne rend donc plus jamais l'écran du bas en combat, sauf avec SELECT ou `battle=bottom`. `Sight::busy` dit s'il y a quelque chose à montrer dans le panneau.
 
 **La barre de vie d'un boss** est verticale, le long du bord **gauche** de l'écran du haut (environ 15 à 21 en travers, 27 à 107 vers le bas, un visage au-dessus, d'après des images
@@ -617,11 +619,11 @@ Combat :
 
 | Signe | Place | Touche de la Vita | Au doigt |
 |---|---|---|---|
-| Âmultime, Cible, Purifier, Objets | colonne à gauche | **Croix haut / bas ou stick** pour choisir, **Rond** pour valider | sur la pastille |
+| Âmultime, Cible, Purifier, Objets | colonne à gauche ; à droite contre un boss | **Croix haut / bas ou stick** pour choisir, **Rond** pour valider | sur la pastille |
 | **Montre Modèle Zéro (M0)**, marche et arrêt | sous la colonne | **Carré**, à tout moment ; ou la choisir et Rond | sur le rond |
 | Lancer le combat (« En avant ! ») | à la place d'Âmultime, avant le combat | Rond | sur la pastille |
-| **Vitesse rapide (`>>`)**, marche et arrêt | en haut à droite, orange quand elle est active | **Triangle** (X) | sur le signe |
-| Pause | à sa gauche | START | sur le signe |
+| **Vitesse rapide (`>>`)**, marche et arrêt | de l'autre côté du bouton M0, orange quand elle est active | **Triangle** (X) | sur le signe |
+| Pause | à gauche du bouton M0 (à droite quand le panneau est à droite) | START | sur le signe |
 | Tourner la roue | de part et d'autre de la réserve, en bas au milieu | L et R | sur L ou R |
 | Un Yo-kai, devant ou en réserve | médaillons | - | comme sur la roue |
 | Choisir un Yo-kai pour un ordre, mini-jeux | cadran à gauche | comme sur la 3DS ; Croix (B) pour revenir | sur le cadran, à la même place que sur la 3DS |
@@ -640,7 +642,7 @@ Poke n'a pas de bouton d'épingle : son écran du bas se reconnaît à ce qu'il 
 
 **Les mini-jeux** se jouent dans un rond, toujours au même endroit de l'écran du bas (centre 160,120, rayon 112). Ce rond est posé à gauche, 1,4 fois plus grand, et un doigt y
 touche exactement le point du jeu, même s'il en déborde. La consigne et Retour sont repris à part. Le choix d'un Yo-kai sur la roue passe par le même cadran. Reconnus à
-leur contour (`Sight::charging`, `Sight::choosing`) ; tout écran qui n'est ni l'un ni l'autre, comme la liste d'objets, s'ouvre en entier.
+leur contour (`Sight::charging`, `Sight::choosing`) ; tout écran qui n'est ni l'un ni l'autre, comme la liste d'objets, s'ouvre dans un panneau posé sur le combat.
 
 Résultats : Rond (A), ou un doigt sur OK. Le stick droit ne fait rien.
 
@@ -713,7 +715,8 @@ Relevé dans le jeu, dessin par dessin (`headless.exe ... <s>:quads`), et compar
 | Flèches de la roue | L et R |
 | Choix d'un Yo-kai, mini-jeux, consigne, Retour | cadran à gauche |
 | Target et Poke : Retour, retirer l'épingle | deux boutons en bas, sous les jauges |
-| Objets, messages | l'écran du bas entier s'ouvre tout seul |
+| Objets, messages | un panneau sur le combat, du côté des ordres |
+| Pause | une fenêtre au milieu de l'écran, dans la rue aussi |
 | **Loupe** : Retour | en bas à gauche |
 | **Résultats** : expérience, argent, objets | panneau de droite |
 
