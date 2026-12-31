@@ -553,6 +553,13 @@ Rejoué au doigt jusqu'à l'écran titre.
 
 `Director::home()` ne rend donc plus jamais l'écran du bas en combat, sauf avec SELECT ou `battle=bottom`. `Sight::busy` dit s'il y a quelque chose à montrer dans le panneau.
 
+Trouvé en laissant des pilotes se battre pendant une heure :
+- **Le combat qui ne démarre pas** : en touchant un ennemi, on tient encore le stick quand le combat s'ouvre. Il déplaçait le curseur des ordres, et Rond ne lançait plus « En avant ! ». Un stick
+  penché depuis avant ne compte plus, et « En avant ! » est choisi d'office quand il apparaît.
+- **Questions après un combat** (surnom d'un nouvel ami) : restées invisibles. Rien d'autre que la fenêtre n'est alors dessiné en bas, sans carte ni roue, et le jeu y laisse parfois le brouillard allumé : ces
+  dessins étaient écartés comme du décor, et leur texture n'était pas demandée. L'écran du bas est maintenant relevé en entier dans les deux cas.
+- Le noir de fin de combat, un triangle, passait pour un menu : le panneau d'objets apparaissait 0,1 s.
+
 **La barre de vie d'un boss** est verticale, le long du bord **gauche** de l'écran du haut (environ 15 à 21 en travers, 27 à 107 vers le bas, un visage au-dessus, d'après des images
 du jeu sur 3DS) : la colonne d'ordres la couvrait. Les combats ordinaires n'ont aucun dessin de cette forme (36 relevés). Quand elle est là depuis 0,1 s, **tout ce que le HUD pose sur le côté
 passe à droite** jusqu'à la fin du combat : ordres, M0, pause, vitesse, cadran des mini-jeux, panneau d'objets, zones tactiles comprises (`Builder::right`, `Player::right`). `orders=left` ou
