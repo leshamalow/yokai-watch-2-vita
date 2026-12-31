@@ -194,6 +194,9 @@ int main() {
     check(d.scene() == BATTLE && d.shown() == BOTTOM, "an order with little to see but something to touch");
     play(d, 28, 6, 4, 3, 2);
     check(d.scene() == RESULT && d.shown() == TOP && buttons(d, BTN_A) == BTN_A, "what it brought: the top screen, and A goes on");
+    buttons(d, 0), buttons(d, BTN_SELECT), buttons(d, 0);
+    check(d.shown() == BOTTOM && buttons(d, BTN_A) == BTN_A, "from the bottom screen too: that is its OK");
+    buttons(d, 0), buttons(d, BTN_SELECT), buttons(d, 0);
     buttons(d, 0);
     play(d, 41, 17, 57, 7, 1);
     select(d), explore(d, 1);

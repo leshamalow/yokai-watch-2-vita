@@ -148,7 +148,8 @@ View Director::view() const {
     return v;
 }
 
-bool Director::all_act() const { return shown() == ACTS_ON[scene_] || scene_ == QUESTION || overlay() == hud::ASKING || (scene_ == BATTLE && (overlay() != hud::NONE || (hud_ && battle_ == TASK && home_[BATTLE] == TOP))); }
+// (what a battle brought goes on with CIRCLE, and OK is what the bottom screen has for it)
+bool Director::all_act() const { return shown() == ACTS_ON[scene_] || scene_ == QUESTION || scene_ == RESULT || overlay() == hud::ASKING || (scene_ == BATTLE && (overlay() != hud::NONE || (hud_ && battle_ == TASK && home_[BATTLE] == TOP))); }
 
 bool Director::opens(const frontend::Input &game) const { return scene_ == FIELD && !talking_ && !asked() && ((game.buttons & (frontend::BTN_X | frontend::BTN_START)) || game.touching); }
 
