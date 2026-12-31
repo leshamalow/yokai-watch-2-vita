@@ -1,9 +1,59 @@
-# Game data must never be committed. Players supply their own dump.
+# Nothing of the game may ever be committed: no dump, no save, nothing made from them. Players supply their own.
 /dump/*
 !/dump/README.md
 /extracted/
+*.3ds
+*.3ds.[0-9][0-9][0-9]
+*.cci
+*.cxi
+*.cia
+*.app
+*.xorpad
+/romfs/
+/exefs/
+exheader.bin
+code.bin
+info.txt
+*.fa
+*.xi
+*.xa
+*.xq
+*.bcfnt
+*.bcstm
+
+# saves, and what a console writes
+*.yw
+save_secure_value_*.bin
+/games/
+/extdata/
+/saves/
+log.txt
+gpu_check.txt
+lang.txt
+layouts.txt
+
+# made from a game's code: the C, the programs, the order of its functions
+/generated*/
+programs*.bin
+ordre-*.ld
+*.vpk
+*.velf
+*.self
+eboot.bin
+
+# Sony's
+*.suprx
+*.skprx
+
+# a player's own pictures for the home screen: -DCLOCKWORK_ART
+/art/
+/visuels/
 
 # Build output
 /target/
-/build/
+/build*/
 /dist/
+*.obj
+*.pdb
+*.exe
+__pycache__/

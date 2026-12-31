@@ -1,6 +1,7 @@
 name: build
 
-on: [push, pull_request]
+# by hand only: this repository is about the Vita version, which needs a dump to be built and has no automation
+on: workflow_dispatch
 
 jobs:
   tools:

@@ -16,6 +16,9 @@ param(
     [string]$VitaSdk = $env:VITASDK,
     [string]$ToolsPath = '',                              # a folder with cmake and ninja, if not in PATH
     [string]$Game = '',                                   # default: found from the dump's program id
+    [string]$Art = '',                                    # pictures of your own for the home screen: see tools/livearea_from.ps1
+    [string]$Programs = '',                               # programs for the GPU to compile in advance: see tools/pack_programs.py
+    [string]$Order = '',                                  # which functions to put together: see tools/function_order.py
     [int]$Jobs = [Math]::Max(1, [int]([Environment]::ProcessorCount / 2)) # the generated C takes a lot of memory to compile
 )
 $ErrorActionPreference = 'Stop'
@@ -57,7 +60,11 @@ Write-Host "== Game: $Game"
 $generated = Join-Path $Work "generated-$Game"
 $build = Join-Path $Work "build-$Game"
 Invoke-Step 'Translating its code to C' (Join-Path $bin 'recomp.exe') @('emit', $extracted, $generated)
-Invoke-Step 'Configuring' 'cmake' @('-S', $vita, '-B', $build, '-G', 'Ninja', "-DGAME=$Game", "-DGENERATED_DIR=$($generated -replace '\\', '/')")
+$options = @('-S', $vita, '-B', $build, '-G', 'Ninja', "-DGAME=$Game", "-DGENERATED_DIR=$($generated -replace '\\', '/')")
+foreach ($o in @(@('CLOCKWORK_ART', $Art), @('CLOCKWORK_PROGRAMS', $Programs), @('FUNCTION_ORDER', $Order))) {
+    if ($o[1]) { $options += "-D$($o[0])=$((Resolve-Path -LiteralPath $o[1]).ProviderPath -replace '\\', '/')" }
+}
+Invoke-Step 'Configuring' 'cmake' $options
 Invoke-Step "Compiling for the Vita ($Jobs at a time)" 'ninja' @('-C', $build, '-j', "$Jobs")
 
 $vpk = Join-Path $Work "$Game.vpk"

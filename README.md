@@ -1,167 +1,166 @@
-# Clockwork
+# Yo-kai Watch 2 sur PS Vita, bêta ouverte (portage de Clockwork)
 
-Native PC versions of the **Yo-kai Watch games on the Nintendo 3DS**, made by static
-recompilation. Each game's ARM code is translated to C ahead of time and compiled to a normal
-program; the 3DS's hardware and system services are replaced with native ones built on SDL3. It
-is not an emulator: no interpreter, no JIT, no 3DS firmware. See
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+*[English below](#english)*
 
-This repository holds only tools and source code. It does not and will not contain any game code
-or assets: you play from decrypted dumps of cartridges you own.
+*Yo-kai Watch 2 : Spectres Psychiques* (version européenne, 3DS) qui tourne **nativement** sur PS Vita. Ce n'est pas un émulateur : le code du jeu est
+traduit en C par [Clockwork](https://github.com/watchmakerers/clockwork), puis compilé pour la Vita, avec un affichage, des commandes et un moteur
+graphique refaits pour un seul écran.
 
-## Games
+> **Aucun fichier du jeu n'est fourni ici, et aucun ne le sera.** Ni ROM, ni image, ni son, ni sauvegarde, ni VPK prêt à installer : un VPK
+> contient tout le code du jeu, traduit. Vous fabriquez le vôtre, sur votre PC, avec **votre** cartouche. Ne partagez ni votre dump ni votre VPK.
+> Projet de fans, sans lien avec LEVEL-5 ni Nintendo.
 
-Every game is its own executable, built from one shared runtime when that game's recompiled code
-is present. Versions that share code share an executable, and any executable's launcher hands a
-dump to the one that runs it.
+## Ce qui fonctionne
 
-| Game | Versions | USA | Europe | Japan | Korea |
-|---|---|---|---|---|---|
-| Yo-kai Watch | | `yw1` | `yw1_eur` | `yw1_jpn` | `yw1_kor` |
-| Yo-kai Watch 2 | Psychic Specters (Shin'uchi) | `yw2` | `yw2_eur` | `yw2_jpn` | `yw2_kor` |
-| | Bony Spirits, Fleshy Souls (Ganso, Honke) | `yw2bf` | `yw2bf_eur` | `yw2bf_jpn` | `yw2bf_kor` |
-| Yo-kai Watch Blasters (Busters) | Red Cat Corps, White Dog Squad | `blasters` | `blasters_eur` | `blasters_jpn` | `blasters_kor` |
-| Yo-kai Watch 3 | Sushi, Tempura in Japan | `yw3` | `yw3_eur` | `yw3_jpn` | |
-| | Sukiyaki | | | `yw3sk_jpn` | |
-| Yo-kai Watch Busters 2 | Sword, Magnum | | | `busters2` | |
+| | État |
+|---|---|
+| Histoire, exploration, dialogues, boutiques, quêtes | jouable ; 28 à 30 images par seconde dans la rue. L'histoire n'a pas encore été jouée jusqu'au bout sur Vita |
+| Combats, Âmultime, Cible, Purifier, Objets, montre Modèle Zéro, vitesse x2 | jouable, 25 à 30 images par seconde ; tout se joue par-dessus la scène |
+| Loupe Yo-kai, radar, vélo, mini-carte | jouable |
+| Yo-kai Pad, médailles, inventaire, sauvegarde | les deux écrans de la 3DS côte à côte |
+| Sauvegardes | celles d'une vraie 3DS se chargent telles quelles |
+| Langues | anglais, français, allemand, espagnol, italien, néerlandais, russe |
+| Résolution | de 640 x 368 à 960 x 544, réglée toute seule selon la charge |
 
-Each region's release is its own code, so it has its own executable. The console reports the
-dump's region to the game; USA and European releases are shown in the language picked on the Library tab
-(English, French or Spanish for USA ones).
-The USA releases (and Busters 2) are the tested ones; the other regions are recognized and built
-the same way but are new.
+## Bugs connus
 
-Psychic Specters is the most played and tested; the others are newer here.
+- **Ouvrir un menu ou changer de lieu** prend environ une demi-seconde : le jeu charge. L'image reste fixe pendant ce temps.
+- **Premier lancement** plus long : la console prépare près de 160 programmes graphiques. Quelques objets peuvent être simplifiés la première minute.
+- **Gros combats** (boss, effets nombreux) : la résolution descend, et la vitesse peut passer vers 25 images par seconde.
+- Quelques à-coups d'un quinzième de seconde quand un nouveau décor se charge.
+- **Pas de multijoueur** (local, StreetPass, en ligne), pas de caméra ni de codes QR, pas de 3D stéréoscopique.
+- Seule la version **européenne de Spectres Psychiques** a été essayée sur Vita. Les autres se compilent, sans garantie. PS TV : pas essayée.
+- Tous les écrans du jeu n'ont pas encore été vus. S'il y en a un d'inconnu, **SELECT** montre l'écran du bas entier.
 
-## What it does
+Pour signaler un problème : ce que vous faisiez, une photo, et `ux0:data/clockwork/log.txt` (il ne contient rien de personnel).
 
-- **Launcher**: fullscreen, styled after Blasters' version select, with its menu theme playing (read
-  from your Blasters dump, or your own `menu-music.wav` in the data folder). A game library whose
-  title screens are captured from your dumps, dumps and updates found automatically next to any one
-  you pick, a version picker, and settings for display, controls and audio.
-- **Updates**: add a game's decrypted update (`.cia` or `.cxi`) and it plays the updated game (Blasters'
-  Moon Rabbit Crew, for one), recompiled from the update's own code.
-- **Graphics**: a GPU renderer on SDL_GPU (Vulkan; Metal and Direct3D 12 by design) with up to 4x
-  internal resolution, a 16:9 widescreen top screen that shows more of the scene, adjustable HUD
-  size, and one-screen layouts that follow what the game shows (map, menus, battles). A software
-  renderer stays as a fallback. Frame interpolation (Graphics settings) shows the games' 30 fps
-  at 60 by drawing an in-between frame for each one, at the cost of about two frames of delay.
-- **Mods**: install from GameBanana in the launcher, or drop them in yourself. They're applied as
-  the game starts and never change the dump: whole RomFS files (LayeredFS-style translations) and
-  files inside Level-5's archives (in `include/`, or in `romfs/` under their path inside the
-  archive, as mods for the 3DS loading plugin have them). Code patches (`.ips`) aren't applied.
-- **HD textures** (GPU renderer): press F10 while playing to save each new texture the game uses to
-  `dump/textures/<game>/` in the data folder, as `<hash>_<width>x<height>_f<format>.png`. Redraw any
-  of them at a larger size (2x, 4x, any size works), keeping the file name, and put them in a mod's
-  `textures/` folder (`mods/yw2/<pack>/textures/`); they replace the originals the next time the
-  game starts. Only the hash at the start of the name has to match.
-- **AI-upscaled textures** (GPU renderer, Graphics settings): each texture is upscaled once in the
-  background by [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (its anime model, 2x or 4x),
-  cached in `upscaled/<game>/` and drawn from then on; the launcher downloads Real-ESRGAN
-  (`tools/realesrgan/`) when you turn it on. HD texture packs win over it.
-- **Saves**: each game keeps its own. Import a save from a 3DS (a Checkpoint or JKSM backup) on the
-  Library tab; the current one is kept in `save-backups`.
-- **Local wireless over the internet (Rooms)**: battles, trades and co-op between two windows on
-  one PC, or with players anywhere through a relay. Pick a relay, a room and your name on the Rooms
-  tab. The relay server lives in its own repository,
-  [clockwork-relay](https://github.com/watchmakerers/clockwork-relay), with a one-command install
-  for a Linux server.
-- **Online (Youmakai Network)**: Yo-kai Watch 3 and Busters 2 online through Youmakai Network, with
-  players on 3DS consoles; the other games stay offline for now. On the Online tab, press Register and turn
-  online play on, and Clockwork gets its own account and friend code. It is the only online server
-  Clockwork connects to. Work in progress: see
-  [docs/PLAN.md](docs/PLAN.md) (Phase 5c).
+## Touches
 
-## Getting your dumps
+| Partout | |
+|---|---|
+| Valider / annuler | **Rond** / **Croix** |
+| X et Y de la 3DS | **Triangle** et **Carré** |
+| Écran du bas entier, puis retour | **SELECT** |
+| Pause : reprendre, quitter vers l'écran titre | **START**, puis croix directionnelle et Rond, ou le doigt |
 
-Dump each cartridge with GodMode9 (`[C:] GAMECART` → *Dump cart (trimmed)*) and make sure it's
-decrypted (*Decrypt file* if needed). Put the dumps in `dump/` (ignored by git).
+| Exploration | |
+|---|---|
+| Se déplacer / tourner la caméra | stick gauche / **L** et **R** |
+| Yo-kai Pad | **Triangle** |
+| Loupe Yo-kai | **Carré** ou **Croix droite** |
+| Radar / vélo | **Croix haut** / **Croix bas** |
+| Zoom de la mini-carte | **Croix gauche** |
 
-Updates: with the update installed on your 3DS, GodMode9's *Title manager* → the update
-(`0004000E...`) → *Build CIA (decrypted)*; or *Decrypt file* on an update `.cia`. Add it in the
-launcher (Browse), or put it next to the game's dump.
+| Combat (panneau de gauche) | |
+|---|---|
+| Choisir Âmultime, Cible, Purifier ou Objet | **Croix haut / bas** ou stick, puis **Rond** |
+| **M0** (montre Modèle Zéro, quand on l'a) | **Carré** |
+| **Vitesse x2** | **Triangle** |
+| Pause | **START** |
+| Tourner la roue des Yo-kai | **L** et **R** |
+| Mini-jeux, choix d'un Yo-kai | au doigt, sur le cadran à gauche |
+| Viser (Cible) | stick ou glisser le doigt, puis Rond |
 
-## Building
+Tout ce qui est affiché peut aussi être touché.
 
-Needs Rust, CMake 3.24+, a C/C++ compiler (Clang, GCC or MSVC), SDL3, libcurl and libarchive.
+## Installer
 
-**Releases** are the easiest way: each one is the `clockwork` program (launcher and runtime, no
-game), the tools, and what a game's code is compiled with. Add a dump and it builds that game as a
-module in the data folder, with this PC's C compiler (Visual Studio's Build Tools on Windows, Xcode's
-command line tools on macOS, gcc or clang on Linux); `clockwork` then plays it. Pushing a `v*` tag
-makes one (`.github/workflows/release.yml`, `tools/package.sh`). The
-[nightly](https://github.com/watchmakerers/clockwork/releases/tag/nightly) pre-release is rebuilt
-after every change to `master`, so it has fixes before the next version does. A packaged Clockwork
-updates itself: the launcher offers each new nightly, or each new version (Settings > Updates).
+**Il faut** : une PS Vita avec HENkaku ou Ensō, VitaShell et le compilateur graphique de Sony (`libshacccg.suprx`, que l'application ShaRKBR33D installe
+depuis votre console) ; 4 Go libres sur la carte ; votre cartouche, copiée avec GodMode9 et **déchiffrée** (`.3ds`) ; un PC sous Windows avec
+[VitaSDK](https://vitasdk.org), [Rust](https://rustup.rs), CMake 3.24 ou plus et Ninja.
 
-From source: build once (`cmake -B build -G Ninja && cmake --build build`), which makes
-`clockwork` and the relay, plus any game whose code is generated. After that, **the launcher builds
-games for you**: add a dump (Browse, or put it in the dump folder) and it unpacks, recompiles and compiles
-that game's executable in the background, with progress on the Library tab and the tools' output in
-`build.log` in the data folder. Adding another version of a game that shares an executable
-rebuilds it with both.
+1. **Fabriquer le VPK** (20 à 30 minutes) :
 
-By hand: unpack each dump, then recompile it to C into the folder its executable is built from.
-For versions that share an executable, pass the other versions' unpacked folders too:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "D:\dumps\yw2.3ds" -VitaSdk "C:\vitasdk"
+   ```
 
-```sh
-cargo run --release -p ctrx -- dump/psychic-specters.3ds extracted/yw2
-cargo run --release -p recomp -- emit extracted/yw2 build/generated
+   Le script lit le dump sans le modifier, n'envoie rien, et écrit `yw2_eur.vpk` dans `clockwork-build`, dans votre dossier personnel.
+2. **L'installer** avec VitaShell.
+3. **Copier le dump** dans `ux0:data/clockwork/dump/`. Par Wi-Fi, avec le FTP de VitaShell ouvert, ce script l'envoie en morceaux et reprend s'il est coupé :
 
-cargo run --release -p ctrx -- dump/bony-spirits.3ds extracted/yw2-bony
-cargo run --release -p ctrx -- dump/fleshy-souls.3ds extracted/yw2-fleshy
-cargo run --release -p recomp -- emit extracted/yw2-bony build/generated-yw2bf extracted/yw2-fleshy
+   ```powershell
+   python vita\tools\send_dump.py <IP de la Vita> "D:\dumps\yw2.3ds" yw2_eur.3ds
+   ```
+4. **Lancer le jeu**, et choisir sa langue.
 
-cmake -B build -G Ninja && cmake --build build
+**Reprendre une sauvegarde de 3DS** (Checkpoint, JKSM) : jeu fermé, copier `head.yw`, `game1.yw`, `game2.yw` et `game3.yw` dans
+`ux0:data/clockwork/games/00040000001b2900/save/`. Gardez toujours une copie.
+
+## Langue du jeu
+
+Au premier lancement, un écran demande la langue ; celle de la console est déjà choisie. Haut / bas puis Rond, ou le doigt.
+
+- **Pour changer** : maintenez **SELECT** pendant le lancement, l'écran revient. Votre partie n'est pas touchée.
+- **Par fichier** : `ux0:data/clockwork/lang.txt` contient un seul mot :
+
+| `en` `fr` `de` `es` `it` `nl` `ru` | la langue |
+|---|---|
+| `auto` | celle de la PS Vita, relue à chaque lancement (anglais si le jeu ne l'a pas) |
+| `ask` | demander au prochain lancement |
+
+## Réglages
+
+Dans `ux0:data/clockwork/layouts.txt`, un par ligne :
+
+| Ligne | Effet |
+|---|---|
+| `clocks=full` | fréquences au maximum tout le temps (à essayer si le son grésille) ; consomme plus |
+| `detail=0` à `detail=4` | résolution fixe, de 400 x 240 à 960 x 544 |
+| `hud=off` | les écrans de la 3DS entiers, un à la fois |
+| `battle=bottom` | en combat, commencer par la roue entière |
+| `log=full` | un journal plus détaillé |
+
+Vos propres images pour l'écran d'accueil : `vita/tools/livearea_from.ps1`, `vita/tools/indexed_png.py`, puis `-Art <dossier>` dans `build_game.ps1`.
+
+## Pour aller plus loin
+
+- [PORT_NOTES.md](PORT_NOTES.md) : tout ce qui a été changé pour la Vita, les mesures et les essais.
+- [docs/CLOCKWORK_PC.md](docs/CLOCKWORK_PC.md) : le README d'origine de Clockwork, la version PC.
+
+Licence MIT ([LICENSE](LICENSE)), celle de Clockwork, dont tout le mérite revient à [watchmakerers](https://github.com/watchmakerers/clockwork).
+Les mots de l'écran de langue sont dessinés avec la police DejaVu Sans. *Yo-kai Watch* appartient à LEVEL-5.
+
+---
+
+<a name="english"></a>
+
+# Yo-kai Watch 2 on the PS Vita, open beta (a port of Clockwork)
+
+*Yo-kai Watch 2: Psychic Specters* (European 3DS release) running **natively** on the PS Vita. It is not an emulator: the game's code is translated to C by
+[Clockwork](https://github.com/watchmakerers/clockwork) and compiled for the Vita, with a display, controls and a renderer made for one screen.
+
+> **No file of the game is here, nor will be.** No ROM, picture, sound or save, and no ready-made VPK either: a VPK holds all of the game's code,
+> translated. You make your own, on your PC, from **your** cartridge. Share neither your dump nor your VPK. A fan project, not affiliated with LEVEL-5 or Nintendo.
+
+**Works**: the story, exploring (28 to 30 pictures a second), battles over one screen (25 to 30) with Soultimate, Target, Purify, Items, Model Zero and x2
+speed, the Yo-kai Lens, the Yo-kai Pad with both screens side by side, saves from a real 3DS as they are, and seven languages.
+
+**Known problems**: opening a menu or going elsewhere takes about half a second, on a still picture; the first start is longer; large battles lower the
+resolution and may drop to about 25 pictures a second; no multiplayer, StreetPass, camera or QR codes; only the European Psychic Specters has been tried
+on a Vita. If a screen looks wrong, **SELECT** shows the whole bottom screen. Reports: what you did, a photo, and `ux0:data/clockwork/log.txt`.
+
+| Controls | |
+|---|---|
+| A / B / X / Y | **Circle** / **Cross** / **Triangle** / **Square** |
+| Whole bottom screen, and back | **SELECT** |
+| Pause | **START** |
+| Exploring: Pad, Lens, radar, bike, map size | **Triangle**, **Square** or **Right**, **Up**, **Down**, **Left** |
+| Battle: pick an order, give it | **Up / Down** or the stick, **Circle** |
+| Battle: Model Zero (M0), x2 speed, turn the wheel | **Square**, **Triangle**, **L** and **R** |
+| Mini-games | a finger on the round at the left |
+
+**Install**: a Vita with HENkaku or Ensō, VitaShell and Sony's shader compiler (`libshacccg.suprx`, which the ShaRKBR33D homebrew installs from your own
+console); 4 GB free; your own decrypted dump; a Windows PC with VitaSDK, Rust, CMake 3.24+ and Ninja. Then:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "D:\dumps\yw2.3ds" -VitaSdk "C:\vitasdk"
 ```
 
-| Executable | Generated code goes in |
-|---|---|
-| `yw2` | `build/generated` |
-| every other one (`yw2bf`, `yw2_eur`, ...) | `build/generated-<executable>` |
+Install the `yw2_eur.vpk` it makes with VitaShell, and copy the dump to `ux0:data/clockwork/dump/` (`vita\tools\send_dump.py` sends it over Wi-Fi).
+Saves of a 3DS go in `ux0:data/clockwork/games/00040000001b2900/save/`.
 
-CMake builds whichever games have generated code (each folder is a cache variable, e.g.
-`-DYW3_GENERATED_DIR=...`), plus `clockwork-relay`. `extracted/<game>/info.txt` summarizes a dump's
-memory layout and the system modules it uses.
+**Language**: asked at the first start. Hold **SELECT** while the game starts to choose again, or write one of `en fr de es it nl ru auto ask` in
+`ux0:data/clockwork/lang.txt`. Changing it leaves your save alone.
 
-## Playing
-
-Run any built executable (`build/yw2`, ...). The launcher opens; choose a dump and press Play.
-`build/yw2 --play <dump>` skips the launcher; holding Shift at startup (or `--launcher`) brings it
-back if you turned it off.
-
-| | Keyboard | Controller |
-|---|---|---|
-| D-Pad | Arrows | D-Pad |
-| Circle Pad | WASD | Left stick |
-| A / B / X / Y | K / J / I / U | By position (east is A) |
-| L / R, ZL / ZR | Q / E, 1 / 3 | Shoulders, triggers |
-| Start / Select | Enter / Backspace | Start / Back |
-| Touch | Click the bottom screen | |
-
-Everything is rebindable on the Settings tab. In game: F5 changes the one-screen layout for the
-current kind of scene, F6 adaptive layout, F7 widescreen, F8 picture-in-picture, F9 one or two
-screens, F10 saves textures for HD packs, Tab (or the right stick) swaps screens, F11 fullscreen. F12 saves a capture (screenshot
-plus scene info) and Shift+F12 a 90-frame burst with draw logs, for bug reports.
-
-Saves, settings, mods, title images and captures live in your user data folder:
-`~/.local/share/yw2-recomp` on Linux, `~/Library/Application Support/yw2-recomp` on macOS,
-`%APPDATA%\yw2-recomp` on Windows.
-
-## Repository layout
-
-| Path | Contents |
-|---|---|
-| `tools/ctrx` | Unpacks a decrypted dump: exheader, ExeFS, decompressed `code.bin`, RomFS |
-| `tools/recomp` | The recompiler: ARM/Thumb decoder, function discovery, C emitter |
-| `tools/check_decoder.py`, `tools/difftest.py` | Check the decoder against `llvm-objdump`, and emitted C against real ARM under `qemu-arm` |
-| `runtime/` | The native runtime the generated code links against: kernel and HLE services, PICA200 renderer, DSP audio, launcher, mods, local wireless (`runtime/src/net`) |
-| `docs/` | Architecture, plan and per-phase notes |
-
-## License
-
-Clockwork's own code (the recompiler, runtime and tools) is released under the [MIT License](LICENSE).
-
-This licence covers only the code in this repository. It grants no rights to the Yo-kai Watch games or their data, which are not included here and must come from your own legally owned copy.
-
-Bundled third-party code keeps its own licence: [Dear ImGui](runtime/third_party/imgui/LICENSE.txt) (MIT).
+MIT license, as Clockwork, whose authors deserve the credit. *Yo-kai Watch* belongs to LEVEL-5.

@@ -4,11 +4,8 @@ name: release
 # as a release. Every push to master does the same for the "nightly" pre-release, which is replaced
 # each time, so fixes reach players without a new version. The packages hold no game code: the
 # launcher builds each game from the player's own dump, on their PC.
-on:
-  push:
-    branches: [master]
-    tags: ["v*"]
-  workflow_dispatch:
+# In this repository only by hand: it is about the Vita version, and nothing is to be published by a push.
+on: workflow_dispatch
 
 # one nightly at a time: a newer push cancels the build it replaces (tagged releases always finish)
 concurrency:
