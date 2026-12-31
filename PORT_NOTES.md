@@ -1029,6 +1029,7 @@ est tenue à jour par `mem::share_pages`, pour que le code du jeu lise la mémoi
 Installer demandait VitaSDK, Rust, les Build Tools de Visual Studio, CMake, Ninja, Python et cinq commandes. `vita/installer` fait tout en une fenêtre : la copie du jeu, comment joindre la Vita, « Installer ». Un seul
 `.exe` de 2,3 Mo, sans rien du jeu dedans.
 
+- **En anglais**, avec un lien « Français » en haut à droite, qui garde la copie choisie et l'adresse.
 - **Écrit en C# 5** pour le compilateur et les bibliothèques qui sont dans tout Windows 10 et 11 (`build.ps1`). Il contient l'application, `ctrx` et `recomp` (sans dépendance à Visual C++) et les quatre sources du module.
 - **Le compilateur** : la seule partie utile de VitaSDK, 61 Mo pris chez ses auteurs, à une version fixée et contrôlée par son SHA-256 avant de servir. `Xz.cs` l'ouvre : le `tar` de Windows 10 ne sait pas.
   105 Mo sur 500 sont gardés.

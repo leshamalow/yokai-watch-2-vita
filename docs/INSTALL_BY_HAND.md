@@ -1,3 +1,66 @@
+# Doing it all by hand
+
+*[Français plus bas](#tout-faire-à-la-main)*
+
+The [README](../README.md#install) offers a Windows tool that does all of this. This page is for those who prefer commands, or who want to change the port.
+
+**You need**: a PS Vita with HENkaku or Ensō, VitaShell and Sony's shader compiler (`libshacccg.suprx`, which the ShaRKBR33D homebrew installs from your own
+console); 4 GB free on the card; your cartridge, copied with GodMode9 and **decrypted** (`.3ds`); a Windows PC with
+[VitaSDK](https://vitasdk.org), [Rust](https://rustup.rs) (which asks for Visual Studio's Build Tools), CMake 3.24 or later and Ninja.
+
+On the console, everything of yours goes in one folder:
+
+```
+ux0:data/ykw2/
+    rom/
+        yw2_eur.3ds      your cartridge's copy, whole or in parts (.000, .001...); any name will do
+        yw2_eur.suprx    the code of that version, made on your PC from that copy
+        programs.bin     optional: graphics programs to prepare in advance
+    config.txt           your settings, the language among them
+    games/               your saves
+    log.txt              the log of the last session
+```
+
+1. **Install the application** (`yokai-watch-2-vita.vpk`, 1.2 MB) with VitaShell. It is the same for every version of the game. To make it yourself, without a dump, in two minutes:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -ApplicationOnly -VitaSdk "C:\vitasdk"
+   ```
+2. **Make the game's code** (20 to 30 minutes, once). The Vita has no compiler: this is done on a PC.
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "D:\dumps\yw2.3ds" -VitaSdk "C:\vitasdk"
+   ```
+
+   The script recognises the version, reads the dump without changing it, and sends nothing. It writes `ykw2\rom\yw2_eur.suprx` (or another name, depending on the version) in
+   `clockwork-build`, in your home folder, and makes the application again too.
+3. **Copy both files** to `ux0:data/ykw2/rom/`. Over Wi-Fi, with VitaShell's FTP open; the dump is sent in parts, and resumes if it is cut off:
+
+   ```powershell
+   python vita\tools\send_dump.py <the Vita's IP> "D:\dumps\yw2.3ds" yw2_eur.3ds
+   ```
+   ```powershell
+   python vita\tools\send_dump.py <the Vita's IP> "$HOME\clockwork-build\ykw2\rom\yw2_eur.suprx" yw2_eur.suprx
+   ```
+4. **Start the game.** It recognises your version and loads its code. If a file is missing, or the dump is encrypted, the screen says which and where it goes.
+
+| Version | Code file |
+|---|---|
+| Psychic Specters: Europe, USA, Japan, Korea | `yw2_eur`, `yw2`, `yw2_jpn`, `yw2_kor` |
+| Bony Spirits and Fleshy Souls: Europe, USA, Japan, Korea | `yw2bf_eur`, `yw2bf`, `yw2bf_jpn`, `yw2bf_kor` |
+
+Bony Spirits and Fleshy Souls of one region have nearly the same code. If you have both, give them together for a single file:
+`-Dump "bony.3ds" -Also "fleshy.3ds"`. With several copies on the card, the game takes the first one that has its code, or the one named by the `copy=` line of `config.txt`.
+
+**If you already had a version** that kept everything in `ux0:data/clockwork`: the dump and the saves are found there, don't move anything. All that is missing is
+`yw2_eur.suprx`, in `ux0:data/ykw2/rom/`.
+
+## The Windows tool itself
+
+`powershell -ExecutionPolicy Bypass -File vita\installer\build.ps1 -Vpk <the .vpk from -ApplicationOnly>` makes it, with the C# compiler that is in every Windows. `vita/tests/fake_vitashell.py` stands in for a Vita to try it.
+
+---
+
 # Tout faire à la main
 
 Le [README](../README.md#installer) propose un outil Windows qui fait tout ceci. Cette page est pour ceux qui préfèrent les commandes, ou qui veulent modifier le portage.
