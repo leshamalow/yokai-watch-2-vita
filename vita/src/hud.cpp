@@ -215,6 +215,8 @@ void Tracker::asks(const Flat &f) {
     // the map can be larger than the screen: it is no shade, nor is its frame a window
     if ((f.vertices == 6 || f.texture == WINDOWS) && near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(f.x1, 320) && near_to(f.y1, 240)) return veiled_ = true, a = {}, a.stopped = f.vertices == 24, void(a.dialog = f.vertices > 24);
     if (f.vertices == FRAME_VERTICES && w > 318 && h > 238) return veiled_ = false, void(a = {});
+    // with nothing else on that screen, as after a battle, there is no shade: the band comes first
+    if (!veiled_ && f.texture == WINDOWS && f.vertices == 18 && w > 318 && h > 60 && h < 230) veiled_ = true, a = {};
     if (!veiled_ || w <= 0 || h <= 0) return;
     auto join = [](compose::Box *to, float x0, float y0, float x1, float y1) {
         if (!to->w) return void(*to = {x0, y0, x1 - x0, y1 - y0});

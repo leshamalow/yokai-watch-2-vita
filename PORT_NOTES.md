@@ -556,8 +556,8 @@ Rejoué au doigt jusqu'à l'écran titre.
 Trouvé en laissant des pilotes se battre pendant une heure :
 - **Le combat qui ne démarre pas** : en touchant un ennemi, on tient encore le stick quand le combat s'ouvre. Il déplaçait le curseur des ordres, et Rond ne lançait plus « En avant ! ». Un stick
   penché depuis avant ne compte plus, et « En avant ! » est choisi d'office quand il apparaît.
-- **Questions après un combat** (surnom d'un nouvel ami) : restées invisibles. Rien d'autre que la fenêtre n'est alors dessiné en bas, sans carte ni roue, et le jeu y laisse parfois le brouillard allumé : ces
-  dessins étaient écartés comme du décor, et leur texture n'était pas demandée. L'écran du bas est maintenant relevé en entier dans les deux cas.
+- **Questions après un combat** (surnom d'un nouvel ami, « Oui / Non ») : restées invisibles. Rien d'autre n'est alors dessiné en bas, et cette fenêtre-là n'a **pas d'ombre** : sa bande (18 sommets, 320 x 148) vient
+  en premier, sans rien pour l'annoncer. Elle suffit maintenant. La texture de ces dessins est demandée aussi sans carte ni roue, et le brouillard que le jeu laisse parfois allumé n'écarte plus rien sur l'écran du bas.
 - Le noir de fin de combat, un triangle, passait pour un menu : le panneau d'objets apparaissait 0,1 s.
 
 **La barre de vie d'un boss** est verticale, le long du bord **gauche** de l'écran du haut (environ 15 à 21 en travers, 27 à 107 vers le bas, un visage au-dessus, d'après des images
