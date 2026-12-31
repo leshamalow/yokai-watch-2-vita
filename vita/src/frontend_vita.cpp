@@ -333,6 +333,9 @@ int ask_language(int first) {
         sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
         picker.finger(touch.reportNum > 0, float(touch.report[0].x) / 2, float(touch.report[0].y) / 2); // the panel reports 1920x1088
     }
+    picker.draw(px.data(), WIDTH); // it stays until there is a picture of the game's
+    std::memcpy(buffers[!side], px.data(), px.size() * 4);
+    show(!side), sceDisplayWaitVblankStart();
     return picker.at;
 }
 } // namespace

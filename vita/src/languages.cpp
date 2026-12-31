@@ -93,6 +93,10 @@ void Picker::draw(uint32_t *to, int stride) const {
         std::fill_n(to + y * stride, WIDTH, c);
     }
     Canvas c{to, stride};
+    if (done) { // what was chosen, alone, while the game loads
+        c.round((WIDTH - 300) / 2, (HEIGHT - ROW_H) / 2, 300, ROW_H, 14, SUN, 255);
+        return c.word(NAMES[at], (WIDTH - NAMES[at].w) / 2, (HEIGHT - NAMES[at].h) / 2 + 2, INK);
+    }
     c.word(TITLES[at], (WIDTH - TITLES[at].w) / 2, 34, PALE);
     for (int i = 0; i < COUNT; i++) {
         const int y = FIRST + STEP * i;

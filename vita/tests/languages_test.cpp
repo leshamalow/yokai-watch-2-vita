@@ -51,6 +51,12 @@ int main(int argc, char **argv) {
         check(light > 800, "a title");
         if (argc > 1) write_png(std::string(argv[1]) + "/language_" + ALL[i].code + ".png", tight.data(), WIDTH, HEIGHT);
     }
+    Picker chosen;
+    chosen.at = 1, chosen.done = true, chosen.draw(tight.data(), WIDTH);
+    int yellow = 0;
+    for (uint32_t p : tight) yellow += (p & 0xFFFFFF) == 0x3ED6FA;
+    check(yellow > 8000 && yellow < 300 * 46, "what was chosen stays while the game loads");
+    if (argc > 1) write_png(std::string(argv[1]) + "/language_chosen.png", tight.data(), WIDTH, HEIGHT);
     std::printf("languages: %d wrong\n", failures);
     return failures != 0;
 }
