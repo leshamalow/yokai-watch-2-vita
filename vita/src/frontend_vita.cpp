@@ -35,6 +35,7 @@
 #include <thread>
 #include <vector>
 
+#include <psp2/appmgr.h>
 #include <psp2/apputil.h>
 #include <psp2/audioout.h>
 #include <psp2/ctrl.h>
@@ -139,6 +140,7 @@ struct Frame {
 Frame pending[2];
 backend::Image *pending_cards = nullptr; // parts of the top screen, on their own (hud.cpp)
 bool fresh = false;
+std::atomic<bool> restarting{false};
 bool gpu_screen = false;          // the GPU fills the screen: display_loop_gpu
 std::atomic<bool> stopped{false}; // status_screen has the screen
 std::mutex frame_lock;
@@ -207,6 +209,8 @@ void show_gpu_picture(int screen, backend::Image *image) {
     frame_ready.notify_one();
 }
 
+void add_menu(hud::Arrangement *to, backend::Image **sources); // the port's own, over the game's title
+
 void display_loop_gpu() {
     perf_vita::set_priority(128);
     constexpr int TURNS = 4; // the GPU may still be reading the last ones
@@ -267,6 +271,7 @@ void display_loop_gpu() {
             arrangement.pieces[0].source = compose::BOTTOM, arrangement.pieces[0].from = {0, 0, 320, 240}, arrangement.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
         }
         if (int all = 0, left = menu ? gxm::programs_waiting(&all) : 0; left) hud::progress(&arrangement, float(all - left) / float(all));
+        add_menu(&arrangement, sources);
         shown_view = v, last = now, shown_count[0] = shown[0].count, shown_count[1] = shown[1].count;
         screen::show(arrangement.pieces, arrangement.piece_count, sources); // waits for the screen when it is ahead
     }
@@ -327,36 +332,54 @@ int system_language() { // as the Vita has it
     return l;
 }
 
-// Before anything else is drawn: the player's language, by the pad or a finger, for lang.txt. SELECT may still be held from before
-int ask_language(int first) {
-    languages::Picker picker;
-    picker.at = first;
-    SceCtrlData pad{};
-    sceCtrlPeekBufferPositive(0, &pad, 1);
-    uint32_t before = pad.buttons;
-    int lit = -1, side = 0;
-    std::vector<uint32_t> px(size_t(WIDTH) * HEIGHT); // what is on the screen is slow to read
-    while (!picker.done) {
-        if (picker.at != lit) {
-            lit = picker.at, side = !side;
-            picker.draw(px.data(), WIDTH);
-            std::memcpy(buffers[side], px.data(), px.size() * 4);
-            show(side);
-        }
-        sceDisplayWaitVblankStart();
-        sceCtrlPeekBufferPositive(0, &pad, 1);
-        auto stick = [](const SceCtrlData &p) { return (p.ly < 60 ? uint32_t(SCE_CTRL_UP) : 0u) | (p.ly > 195 ? uint32_t(SCE_CTRL_DOWN) : 0u); };
-        const uint32_t held = pad.buttons | stick(pad), pressed = held & ~before;
-        before = held;
-        picker.press(pressed & SCE_CTRL_UP, pressed & SCE_CTRL_DOWN, pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_CROSS | SCE_CTRL_START));
-        SceTouchData touch{};
-        sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
-        picker.finger(touch.reportNum > 0, float(touch.report[0].x) / 2, float(touch.report[0].y) / 2); // the panel reports 1920x1088
+// ---- the language of the game: a button on its title ----
+
+languages::Menu language_menu; // with director_lock
+bool on_title() { return director.overlay() == hud::TITLE; } // the same
+
+// Into config.txt, whose other lines stay as they are; then the game starts again, which is when it reads it. On its title nothing is lost by that
+void change_language(int to) {
+    const std::filesystem::path path = home::now / "config.txt";
+    std::string text;
+    if (std::ifstream in(path); in) text.assign(std::istreambuf_iterator<char>(in), {});
+    std::ofstream(path) << config::set(text, "language", languages::ALL[to].code);
+    LOG("language: %s from now on: the game starts again", languages::ALL[to].code);
+    std::thread([to] { // not the game's thread: the menu's last picture and the log are on their way
+        restarting = true;
+        sceKernelDelayThread(150000);
+        full_screen([to](const Canvas &c) { languages::soon(c, to); });
+        flush_log();
+        const int r = sceAppMgrLoadExec("app0:eboot.bin", nullptr, nullptr);
+        LOG("language: the console doesn't start it again (%#x)", unsigned(r)); // the player will
+        flush_log();
+        sceKernelExitProcess(0);
+    }).detach();
+}
+
+// Over the picture that is about to be shown: the button on the title, or the menu
+void add_menu(hud::Arrangement *to, backend::Image **sources) {
+    static backend::Image *const picture = backend::create(backend::Kind::Target, languages::WINDOW.w, languages::WINDOW.h);
+    static int drawn = 0;
+    if (!picture || to->piece_count >= compose::PIECES) return;
+    int look;
+    languages::Menu now;
+    {
+        std::lock_guard lk(director_lock);
+        look = language_menu.look(on_title()), now = language_menu;
     }
-    picker.draw(px.data(), WIDTH); // it stays until there is a picture of the game's
-    std::memcpy(buffers[!side], px.data(), px.size() * 4);
-    show(!side), sceDisplayWaitVblankStart();
-    return picker.at;
+    if (!look) return;
+    if (look != drawn) { // some milliseconds, now and then. Together before it goes where the GPU reads: that memory is slow
+        static std::vector<uint32_t> px(size_t(languages::WINDOW.w) * languages::WINDOW.h);
+        now.draw({px.data(), languages::WINDOW.w, languages::WINDOW.h, languages::WINDOW.w});
+        int stride;
+        uint32_t *p = backend::pixels(picture, &stride);
+        for (int y = 0; y < languages::WINDOW.h; y++) std::memcpy(p + y * stride, px.data() + y * languages::WINDOW.w, size_t(languages::WINDOW.w) * 4);
+        backend::written(picture), drawn = look;
+    }
+    const languages::Place &at = now.open() ? languages::WINDOW : languages::BUTTON;
+    compose::Piece &p = to->pieces[to->piece_count++] = {};
+    sources[p.source = compose::OWN] = picture;
+    p.from = {0, 0, float(at.w), float(at.h)}, p.to = {float(at.x), float(at.y), float(at.w), float(at.h)};
 }
 } // namespace
 
@@ -369,23 +392,16 @@ Settings &settings() {
 void Settings::reset_controls() {
     for (int i = 0; i < CONTROL_COUNT; i++) keys[i] = 0, pad[i] = PAD_NONE; // fixed controls: see input()
 }
-// lang.txt has the game's language (languages.h). Without it, or with SELECT held as the game starts, the player is asked
+// config.txt has it (languages.h), or the console: nobody is asked. lang.txt was the first version's
 void Settings::load() {
-    const auto path = home::place("lang.txt");
     const int system = system_language();
-    std::ifstream in(path);
-    int chosen = languages::from_file({std::istreambuf_iterator<char>(in), {}}, system);
-    in.close();
-    SceCtrlData pad{};
-    for (int i = 0; i < 3; i++) sceCtrlReadBufferPositive(0, &pad, 1); // the first ones may be from before the pad was on
-    const bool again = pad.buttons & SCE_CTRL_SELECT;
-    if (!game_code::linked()) chosen = std::max(chosen, 0); // the self-test
-    else if (chosen < 0 || again) {
-        chosen = ask_language(chosen < 0 ? languages::from_system(system) : chosen);
-        std::ofstream(path) << languages::to_file(chosen);
-    }
+    std::string word = config::get(home::wishes(), "language");
+    if (word.empty())
+        if (std::ifstream in(home::place("lang.txt")); in) in >> word;
+    const int chosen = languages::from_word(word, system);
+    language_menu = languages::Menu(chosen);
     language = languages::ALL[chosen].ctr;
-    LOG("language: %s (the console's is %d)%s", languages::ALL[chosen].code, system, again ? ", chosen again" : "");
+    LOG("language: %s (config.txt: %s; the console's is %d)", languages::ALL[chosen].code, word.empty() ? "nothing" : word.c_str(), system);
 }
 
 Input input() {
@@ -413,8 +429,9 @@ Input input() {
     sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
     layout::Finger finger;
     if (touch.reportNum > 0) finger = {true, touch.report[0].x / 2.0f, touch.report[0].y / 2.0f}; // the panel reports 1920x1088
-    // only what acts on what is shown
     std::lock_guard lk(director_lock);
+    if (language_menu.act(&in, &finger.down, finger.x, finger.y, on_title())) change_language(language_menu.taken());
+    // only what acts on what is shown
     if (director.act(&in, finger, seconds())) { // at once, without waiting for the game's next picture
         LOG("layout: SELECT or a finger, %s screen", layout::SCREEN_NAMES[director.shown()]);
         std::lock_guard frame(frame_lock);
@@ -518,6 +535,7 @@ void missing_screen(const home::Files &files) {
     full_screen([&](const Canvas &c) { notices::missing(c, files, french()); });
 }
 void stopped_screen(const char *why) {
+    if (restarting) return; // the game's threads don't expect to be
     full_screen([&](const Canvas &c) { notices::stopped(c, why, (home::now / "log.txt").string(), french()); });
 }
 

@@ -19,7 +19,7 @@ int build(const Piece *pieces, int count, const backend::Image *const pictures[S
         if (!draws || batches[draws - 1].source != p.source || batches[draws - 1].whole) batches[draws++] = {p.source, at, 0, whole};
         batches[draws - 1].flat &= p.radius == 0 && p.ring == 0 && p.rim == 0 && p.tint[0] == 1 && p.tint[1] == 1 && p.tint[2] == 1;
         // pieces are given for the game's 400 or 320 by 240, whatever size the picture was drawn at
-        float w = above ? 400 : below ? 320 : float(backend::width(image)), h = p.source == MARKS ? float(backend::height(image)) : 240;
+        float w = above ? 400 : below ? 320 : float(backend::width(image)), h = p.source == MARKS || p.source == OWN ? float(backend::height(image)) : 240;
         // The game's pictures lie on their side, unless they have been copied: the console's right is their first row, its upper edge their last column
         const bool on_side = (above || below) && backend::height(image) > backend::width(image);
         const float columns = float(on_side ? backend::height(image) : backend::width(image));

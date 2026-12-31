@@ -8,7 +8,7 @@ code du jeu, que votre PC fabrique en une commande ; le [README](../README.md#in
 ## Dans cette version
 - Combat entièrement sur un écran : ordres, Âmultime, purification, objets et pause par-dessus la scène. Le panneau est à gauche, et passe à droite contre un boss pour laisser voir sa barre de vie.
 - Questions, pause et écran de sauvegarde par-dessus la scène ou côte à côte, aux boutons comme au doigt.
-- Choix de la langue au premier lancement : anglais, français, allemand, espagnol, italien, néerlandais, russe.
+- Sept langues, au choix depuis l'écran titre (SELECT ou le bouton « Langue ») : anglais, français, allemand, espagnol, italien, néerlandais, russe.
 - Un écran qui dit quel fichier manque, et où le mettre.
 - Plus d'écran noir entre un choix et un menu ; programmes graphiques préparés à l'avance.
 - Fréquences de la console réglées selon la scène, pour la batterie.

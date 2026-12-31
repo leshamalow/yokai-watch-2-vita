@@ -42,6 +42,7 @@ Pour signaler un problème : ce que vous faisiez, une photo, et `ux0:data/ykw2/l
 | X et Y de la 3DS | **Triangle** et **Carré** |
 | Écran du bas entier, puis retour | **SELECT** |
 | Pause : reprendre, quitter vers l'écran titre | **START**, puis croix directionnelle et Rond, ou le doigt |
+| Langue du jeu, sur l'écran titre | **SELECT**, ou le bouton « Langue » en bas à droite |
 
 | Exploration | |
 |---|---|
@@ -112,15 +113,10 @@ ux0:data/ykw2/
 
 ## Langue du jeu
 
-Au premier lancement, un écran demande la langue ; celle de la console est déjà choisie. Haut / bas puis Rond, ou le doigt.
+Le jeu démarre dans la langue de la PS Vita (en anglais s'il ne l'a pas), sans rien demander.
 
-- **Pour changer** : maintenez **SELECT** pendant le lancement, l'écran revient. Votre partie n'est pas touchée.
-- **Par fichier** : `ux0:data/ykw2/lang.txt` contient un seul mot :
-
-| `en` `fr` `de` `es` `it` `nl` `ru` | la langue |
-|---|---|
-| `auto` | celle de la PS Vita, relue à chaque lancement (anglais si le jeu ne l'a pas) |
-| `ask` | demander au prochain lancement |
+- **Pour en changer** : sur l'écran titre, **SELECT** ou le bouton « Langue ». Le jeu redémarre dans la langue choisie, et la garde. Votre partie n'est pas touchée.
+- **Par fichier** : une ligne `language=fr` dans `ux0:data/ykw2/config.txt`, avec `en`, `fr`, `de`, `es`, `it`, `nl`, `ru`, ou `auto` pour celle de la console.
 
 ## Réglages
 
@@ -171,6 +167,7 @@ on a Vita. If a screen looks wrong, **SELECT** shows the whole bottom screen. Re
 | A / B / X / Y | **Circle** / **Cross** / **Triangle** / **Square** |
 | Whole bottom screen, and back | **SELECT** |
 | Pause | **START** |
+| Language of the game, on its title | **SELECT**, or the button in the lower right corner |
 | Exploring: Pad, Lens, radar, bike, map size | **Triangle**, **Square** or **Right**, **Up**, **Down**, **Left** |
 | Battle: pick an order, give it | **Up / Down** or the stick, **Circle** |
 | Battle: Model Zero (M0), x2 speed, turn the wheel | **Square**, **Triangle**, **L** and **R** |
@@ -194,7 +191,7 @@ ux0:data/ykw2/rom/yw2_eur.suprx    the game's code
 If one is missing, or the dump is encrypted, the first screen says which and where it goes. What an earlier version kept in `ux0:data/clockwork`, saves and dump, is
 used where it is. Saves of a 3DS go in `ux0:data/ykw2/games/00040000001b2900/save/`.
 
-**Language**: asked at the first start. Hold **SELECT** while the game starts to choose again, or write one of `en fr de es it nl ru auto ask` in
-`ux0:data/ykw2/lang.txt`. Changing it leaves your save alone.
+**Language**: the console's own. To choose another, press **SELECT** on the title screen, or its button: the game starts again with it, and keeps it. Or write
+`language=fr` in `ux0:data/ykw2/config.txt`: `en fr de es it nl ru auto`. Your save stays as it is.
 
 MIT license, as Clockwork, whose authors deserve the credit. *Yo-kai Watch* belongs to LEVEL-5.

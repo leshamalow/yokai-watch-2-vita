@@ -9,8 +9,8 @@ namespace compose {
 
 constexpr int WIDTH = 960, HEIGHT = 544;
 // the game's screens; marks.h; parts of the top screen, without what is behind. Then what is kept of a menu (observer.h's kept(), in this
-// order): what is behind on both screens, the pattern over that, and the bottom screen's bars
-enum Source : uint8_t { TOP, BOTTOM, MARKS, CARDS, UNDER_TOP, UNDER_BOTTOM, STARS, BARS, SOURCES };
+// order): what is behind on both screens, the pattern over that, and the bottom screen's bars. Then a picture of the port's own (canvas.h)
+enum Source : uint8_t { TOP, BOTTOM, MARKS, CARDS, UNDER_TOP, UNDER_BOTTOM, STARS, BARS, OWN, SOURCES };
 
 struct Box { // x to the right, y down
     float x = 0, y = 0, w = 0, h = 0;

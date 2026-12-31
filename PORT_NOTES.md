@@ -17,7 +17,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Combats | **Confirmé sur console** : combats lancés par la loupe, gagnés, résultats, retour dans la rue. 28 à 30 images par seconde (journal de 14 h 35) |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Fichiers du jeu | **Aucun dans le VPK** (1,2 Mo). Le dump et le code traduit sont dans `ux0:data/ykw2/rom/` : voir « Fichiers du jeu, hors du VPK » |
-| Langue | Choisie par le joueur au premier lancement, sept langues ; vérifiée sur PC |
+| Langue | Celle de la console, ou choisie sur l'écran titre (**SELECT**), sept langues ; vérifiée sur PC |
 | Multijoueur | Non porté |
 
 ## 1. Audit des projets existants
@@ -95,7 +95,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `frontend_vita.cpp` | `frontend/` | `sceDisplay`, `sceCtrl`, `sceTouch`, `sceAudioOut` (32 728 vers 48 000 Hz) |
 | `main_vita.cpp` | `main.cpp`, lanceur | Horloges, journal, démarrage ; auto-test si aucun jeu n'est choisi à la compilation |
 | `home.*`, `notices.*` | - | Où sont les fichiers du joueur ; ce qui manque, dit à l'écran |
-| `canvas.*`, `font.inc`, `config.h` | - | Les écrans de l'application : dessin et texte par le processeur ; `config.txt` |
+| `canvas.*`, `font.inc`, `languages.*`, `config.h` | - | Les écrans de l'application : dessin et texte par le processeur, menu de langue, `config.txt` |
 | `hud.*`, `layout.*` | - | Signes de l'écran du bas autour de l'image, choix de l'écran, tri des entrées |
 | `gxm/observer.h`, `gxm/compose.*`, `gxm/marks.*` | - | Suivi des dessins plats, montage de l'image, signes des touches |
 | `presses.h` | - | Garde un appui bref jusqu'à ce que le jeu l'ait vu, quand il est lent |
@@ -1000,11 +1000,13 @@ est tenue à jour par `mem::share_pages`, pour que le code du jeu lise la mémoi
 Le jeu lit la langue une seule fois, au démarrage, dans les réglages de la 3DS (`cfg:u`, bloc `000A0002`). Le port répondait la langue de la Vita, sans choix possible autrement que par
 `settings.ini`, et ne connaissait que cinq des sept langues du dump européen : le néerlandais (8) et le russe (10) manquaient dans `cfg.cpp`.
 
-- `languages.cpp` : la liste, la lecture de `lang.txt` (`en fr de es it nl ru`, `auto`, `ask`) et l'écran de choix, dessiné par le processeur avant que la puce ne serve. Rien n'y est propre à la Vita :
-  `vita/tests/run_languages_test.bat` le vérifie et l'écrit en images.
-- Les mots de cet écran sont des images de lettres (`language_names.inc`, faites par `tools/language_names.ps1` avec DejaVu Sans) : le port n'a pas de police.
-- `Settings::load` demande au premier lancement, ou quand SELECT est tenu. `language=` dans `settings.ini` ne sert plus.
-- Vérifié sur PC (`LANGUAGE=<n>`), par la longueur des textes de la rue : sept langues, sept résultats différents. L'écran lui-même n'a pas encore été vu sur la console.
+- **Touche : SELECT, sur l'écran titre seulement**, ou un doigt sur le bouton « Langue » en bas à droite. Il ouvre un petit menu : croix ou stick, Rond, Croix, ou le doigt. Rien ne s'ouvre plus tout seul.
+- La langue prise est écrite dans `ux0:data/ykw2/config.txt` (`language=fr`, les autres lignes sont gardées), puis l'application se relance (`sceAppMgrLoadExec`), puisque le jeu ne relit jamais sa langue.
+  Sur l'écran titre, rien n'est perdu. Sans cette ligne, c'est la langue de la console. `lang.txt`, de la première version, est encore lu.
+- `languages.cpp` : la liste, le menu et son dessin. Le menu est une image faite par le processeur seulement quand elle change, posée par la puce par-dessus la dernière image du jeu (`compose::OWN`).
+- Les lettres viennent de DejaVu Sans, en deux tailles (`font.inc`, fait par `tools/font.ps1`) : le port n'avait pas de police.
+- Vérifié sur PC : `run_languages_test.bat` (touches, doigt, ce qui va au jeu ou non, `config.txt`, images), et le bouton et le menu sur le vrai écran titre. Les sept langues donnent sept textes différents (`LANGUAGE=<n>`).
+  **Le redémarrage par la console n'a pas encore été vu.**
 
 ### Démarrage et mémoire des programmes
 

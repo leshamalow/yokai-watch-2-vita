@@ -1,35 +1,54 @@
 #pragma once
-// Which of the game's languages the player wants: asked once, before the game starts, on a screen of the console's own, and kept in lang.txt.
-// The game reads it from what it takes for a 3DS's settings, once, as it starts. Nothing here is the Vita's own, so that vita/tests can try it on a PC.
+// Which of the game's languages the player wants. The game reads it from what it takes for a 3DS's settings, once, as it starts: the console's own
+// language, or the one in config.txt. A button on the title screen opens a small menu to choose another, and the game starts again with that.
+// Nothing here is the Vita's own, so that vita/tests can try it on a PC.
+#include "canvas.h"
+#include "frontend/frontend.h"
+
 #include <cstdint>
 #include <string>
 
 namespace languages {
 
 struct Language {
-    const char *code; // in lang.txt
+    const char *code; // in config.txt
     int ctr, vita;    // what a 3DS calls it, and the Vita
+    const char *name, *word, *title, *note, *take, *leave, *soon; // all of them in that language
 };
 constexpr int COUNT = 7;
 extern const Language ALL[COUNT]; // those the European game has
 
 int from_system(int vita); // which of them the console itself is set to; else English
-// The first word of lang.txt: one of the codes, "auto" for the console's own, or "ask". -1: the player is to be asked
-int from_file(const std::string &text, int vita);
-std::string to_file(int language);
+int from_word(const std::string &word, int vita); // one of the codes; "auto", nothing or anything else is the console's own
 
-constexpr int WIDTH = 960, HEIGHT = 544;
-struct Picker {
-    int at = 0;        // the one that is lit
-    bool done = false;
-    void press(bool up, bool down, bool take); // each only when it is newly held
-    void finger(bool down, float x, float y);  // it lights what it is on, and takes that once it is lifted there
-    void draw(uint32_t *to, int stride) const; // 8 bits each: red lowest, then green, blue and the highest at 255
-    static int row(float x, float y);          // or -1
+struct Place { // on the console's screen
+    int x, y, w, h;
+    bool holds(float px, float py) const { return px >= float(x) && px < float(x + w) && py >= float(y) && py < float(y + h); }
+};
+constexpr Place WINDOW = {250, 46, 460, 452}, BUTTON = {698, 496, 252, 40};
+constexpr int PICTURE_W = 512, PICTURE_H = 512; // what draw() needs. The window or the button is in its upper left corner
+
+class Menu {
+public:
+    explicit Menu(int current = 0) : current_(current), at_(current) {}
+    // What the player does goes through here first. `title`: the game's title is on the screen, and so is the button. While the menu is open all of it
+    // is the menu's, and what is still held then never gets to the game. True: another language was taken, taken() has it
+    bool act(frontend::Input *in, bool *down, float x, float y, bool title);
+    bool open() const { return open_; }
+    int taken() const { return at_; }
+    // changes with what draw() would draw
+    int look(bool title) const { return open_ ? 16 + at_ : title ? 1 : 0; }
+    void draw(const Canvas &to) const; // the window, or the button
+    static int row(float x, float y);  // which language's place that is, or -1
 
 private:
+    int current_, at_;
+    bool open_ = false, done_ = false;
+    uint32_t held_ = 0, stale_ = 0;
+    bool was_down_ = false, finger_ours_ = false, idle_ = false; // it isn't the game's until it is lifted; nor the menu's, which it has opened
+    bool tilted_ = false;
     int on_ = -1;
-    bool down_ = false;
 };
+void soon(const Canvas &to, int language); // the whole screen, until the game is there again
 
 } // namespace languages

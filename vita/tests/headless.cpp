@@ -18,6 +18,7 @@
 // Says every 5 s whether the game still draws; when it stops, lists its threads and writes what they
 // last did to <data folder>\recent.txt.
 #include "game_module.h"
+#include "languages.h"
 #include "memory_paged.h"
 #include "frontend/frontend.h"
 #include "frontend/games.h"
@@ -152,6 +153,7 @@ void note_picture(int screen, const uint8_t *rgba, int width, int height) {
 // pictures=<folder> writes it there, for the one who plays to look at
 std::atomic<int> compose_wanted{0};
 std::string pictures_folder;
+languages::Menu language_menu(1); // with director_lock
 backend::Image *latest_image[2], *cards_image;
 void compose_now() {
     static backend::Image *sources[compose::SOURCES];
@@ -168,6 +170,24 @@ void compose_now() {
     }
     if (v.screen == layout::TOP || hud::is_menu(v.overlay)) hud::arrange(v.overlay, sight, v.player, &a, v.strength);
     else a.piece_count = 1, a.spot_count = 0, a.pieces[0] = {}, a.pieces[0].source = compose::BOTTOM, a.pieces[0].from = {0, 0, 320, 240}, a.pieces[0].to = {v.place.x, v.place.y, v.place.w, v.place.h};
+    { // as frontend_vita.cpp has it
+        static backend::Image *const picture = backend::create(backend::Kind::Target, languages::WINDOW.w, languages::WINDOW.h);
+        languages::Menu now = languages::Menu(0);
+        bool title;
+        {
+            std::lock_guard lk(director_lock);
+            now = language_menu, title = director.overlay() == hud::TITLE;
+        }
+        if (now.look(title)) {
+            int stride;
+            uint32_t *p = backend::pixels(picture, &stride);
+            now.draw({p, languages::WINDOW.w, languages::WINDOW.h, stride}), backend::written(picture);
+            const languages::Place &at = now.open() ? languages::WINDOW : languages::BUTTON;
+            compose::Piece &one = a.pieces[a.piece_count++] = {};
+            sources[one.source = compose::OWN] = picture, one.from = {0, 0, float(at.w), float(at.h)}, one.to = {float(at.x), float(at.y), float(at.w), float(at.h)};
+        }
+        LOG("language: %.1f s, %s", seconds(), now.open() ? "the menu" : now.look(title) ? "its button" : "nothing");
+    }
     std::vector<uint32_t> rows, below(320 * 240);
     int draws = compose_pc(a, sources, &rows);
     LOG("compose: %.1f s, %s screen, signs %s: %d pieces in %d draws; map %d at %.0f %.0f, title %.0f-%.0f, icons %x; orders %d ready %d chosen %d bars %x; results %d ok %d", seconds(), layout::SCREEN_NAMES[v.screen],
@@ -986,6 +1006,8 @@ Input input() {
         if (now != last) last = now, since = i.serial;
         else if (since && i.serial > since + 20) since = 0, LOG("scene at %.1f s: %s", s, now.c_str());
     }
+    if (uint32_t all = in.buttons | uint32_t(finger.down) << 31; language_menu.act(&in, &finger.down, finger.x, finger.y, director.overlay() == hud::TITLE)) LOG("language: %.1f s, %s is taken: the game would start again", s, languages::ALL[language_menu.taken()].code);
+    else if (static bool was = false; was != language_menu.open()) was = !was, LOG("language: %.1f s, the menu %s, with %x", s, was ? "opens" : "closes", all);
     uint32_t held = in.buttons;
     if (director.act(&in, finger, s)) LOG("layout: %.1f s, SELECT or a finger, %s screen", s, layout::SCREEN_NAMES[director.shown()]);
     if (director.opens(in)) tracker.expect();
