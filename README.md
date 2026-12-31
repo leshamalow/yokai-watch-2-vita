@@ -25,7 +25,7 @@ graphique refaits pour un seul écran.
 ## Bugs connus
 
 - **Ouvrir un menu ou changer de lieu** prend environ une demi-seconde : le jeu charge. L'image reste fixe pendant ce temps.
-- **Premier lancement** plus long : la console prépare près de 160 programmes graphiques. Quelques objets peuvent être simplifiés la première minute.
+- **Premières parties** : la console compile chaque programme graphique la première fois qu'elle le rencontre, puis le garde. D'ici là, un objet neuf peut paraître trop simple un instant.
 - **Gros combats** (boss, effets nombreux) : la résolution descend, et la vitesse peut passer vers 25 images par seconde.
 - Quelques à-coups d'un quinzième de seconde quand un nouveau décor se charge.
 - **Pas de multijoueur** (local, StreetPass, en ligne), pas de caméra ni de codes QR, pas de 3D stéréoscopique.
@@ -67,7 +67,7 @@ Tout ce qui est affiché peut aussi être touché.
 
 **Il faut** : une PS Vita avec HENkaku ou Ensō, VitaShell et le compilateur graphique de Sony (`libshacccg.suprx`, que l'application ShaRKBR33D installe
 depuis votre console) ; 4 Go libres sur la carte ; votre cartouche, copiée avec GodMode9 et **déchiffrée** (`.3ds`) ; un PC sous Windows avec
-[VitaSDK](https://vitasdk.org), [Rust](https://rustup.rs), CMake 3.24 ou plus et Ninja.
+[VitaSDK](https://vitasdk.org), [Rust](https://rustup.rs) (qui demande les Build Tools de Visual Studio), CMake 3.24 ou plus et Ninja.
 
 1. **Fabriquer le VPK** (20 à 30 minutes) :
 
@@ -137,7 +137,8 @@ Les mots de l'écran de langue sont dessinés avec la police DejaVu Sans. *Yo-ka
 **Works**: the story, exploring (28 to 30 pictures a second), battles over one screen (25 to 30) with Soultimate, Target, Purify, Items, Model Zero and x2
 speed, the Yo-kai Lens, the Yo-kai Pad with both screens side by side, saves from a real 3DS as they are, and seven languages.
 
-**Known problems**: opening a menu or going elsewhere takes about half a second, on a still picture; the first start is longer; large battles lower the
+**Known problems**: opening a menu or going elsewhere takes about half a second, on a still picture; at first new things may look too plain
+for a moment, while the console compiles a program for them, once; large battles lower the
 resolution and may drop to about 25 pictures a second; no multiplayer, StreetPass, camera or QR codes; only the European Psychic Specters has been tried
 on a Vita. If a screen looks wrong, **SELECT** shows the whole bottom screen. Reports: what you did, a photo, and `ux0:data/clockwork/log.txt`.
 
@@ -152,7 +153,7 @@ on a Vita. If a screen looks wrong, **SELECT** shows the whole bottom screen. Re
 | Mini-games | a finger on the round at the side |
 
 **Install**: a Vita with HENkaku or Ensō, VitaShell and Sony's shader compiler (`libshacccg.suprx`, which the ShaRKBR33D homebrew installs from your own
-console); 4 GB free; your own decrypted dump; a Windows PC with VitaSDK, Rust, CMake 3.24+ and Ninja. Then:
+console); 4 GB free; your own decrypted dump; a Windows PC with VitaSDK, Rust (with Visual Studio's Build Tools), CMake 3.24+ and Ninja. Then:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File vita\build_game.ps1 -Dump "D:\dumps\yw2.3ds" -VitaSdk "C:\vitasdk"

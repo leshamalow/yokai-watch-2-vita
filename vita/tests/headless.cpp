@@ -824,6 +824,9 @@ void battler(double s, uint32_t *buttons, layout::Finger *finger) {
         return;
     }
     out = s;
+    static double barred = 0; // with the bars of those in front gone it is won, or lost
+    if (t.bars || !t.orders) barred = s;
+    if (s > barred + 3) *buttons |= std::fmod(s, 1) < 0.2 ? frontend::BTN_A : 0;
     enum { WAIT, READY, ORDERS, CHOOSING, CHARGING, ELSE };
     static int state = WAIT, turn = 0;
     static double since = 0;
