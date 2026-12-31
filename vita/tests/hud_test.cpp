@@ -185,6 +185,9 @@ static void tracks() {
         check(s.zero, "and the Zero Button");
         check(s.unity[0] && s.unity[1], "and a Unity of three");
         check(std::fabs(s.turn[0] * 57.3f + 60) < 1 && std::fabs(s.turn[4] * 57.3f - 180) < 1, "and how the faces are turned");
+        std::vector<Flat> ends = wheel;
+        ends.push_back({1, 0, 3, 0, 0, 640, 480}), picture(1, ends);
+        check(!tracker.sight().task && !tracker.sight().busy, "black over a battle's end is no menu");
         picture(1, menu);
         check(!tracker.sight().orders && tracker.sight().task && !tracker.sight().begun, "a menu over them is seen");
         std::vector<Flat> choice = wheel;

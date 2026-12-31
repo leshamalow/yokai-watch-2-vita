@@ -85,7 +85,7 @@ Plan Tracker::battle(const Flat &f) {
     if (f.vertices == 186 && w > 318 && h > 238) return round_ = true, covered_ = corners_ >= 4, Plan{};
     if (f.vertices == 6 && near_to(f.y0, 8, 3) && f.x0 > 228 && f.x1 < 318 && w > 70 && h > 24 && h < 34) building_.told = true; // what to do in it
     if (near_to(w, 95) && near_to(h, 120) && (near_to(f.x0, 0) || near_to(f.x1, 320)) && (near_to(f.y0, 1) || near_to(f.y0, 121))) corners_++;
-    else if (corners_ >= 4 && w > 318 && h > 238) covered_ = true; // a menu over it all
+    else if (corners_ >= 4 && w > 318 && h > 238) covered_ |= f.vertices != 3; // a menu over it all, unless it is the black at the end of a battle
     else if (near_to(f.x0, 0) && near_to(f.y0, 193) && near_to(f.x1, 74) && near_to(f.y1, 239)) back_ = true; // a way back: an order is being given
     else if (near_to(f.x0, 83) && near_to(f.y0, 193) && near_to(f.x1, 237) && near_to(f.y1, 239)) pin_ = true;
     else if (corners_ >= 4 && near_to(w, 88) && near_to(h, 111) && std::fabs(x - 160) > 100) { // a line around it
