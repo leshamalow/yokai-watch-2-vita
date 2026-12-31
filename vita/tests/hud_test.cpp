@@ -177,7 +177,7 @@ static void tracks() {
     won = {{0, 0, 6, 0, 0, 400, 240}, {0, 3, 270, 16, 24, 384, 114}, {0, 3, 270, 16, 140.1f, 384, 232}};
     for (auto &c : WON) won.push_back({0, FACE, 6, c[0], c[1], c[0] + 64, c[1] + 64});
     // whatever the console shows, the same is seen: else what is shown and what is seen would chase each other
-    for (hud::Overlay o : {hud::NONE, hud::EXPLORING, hud::FIGHTING, hud::RESULTS, hud::AIMING, hud::TOUCHING, hud::LENS_OPEN, hud::FIGHTING, hud::NONE}) {
+    for (hud::Overlay o : {hud::NONE, hud::EXPLORING, hud::FIGHTING, hud::RESULTS, hud::AIMING, hud::TOUCHING, hud::PANEL, hud::LENS_OPEN, hud::FIGHTING, hud::NONE}) {
         tracker.show(o), picture(0, {}), picture(1, wheel);
         picture(0, bars), picture(1, wheel);
         hud::Sight s = tracker.sight();
@@ -192,9 +192,31 @@ static void tracks() {
         check(!tracker.sight().orders && !tracker.sight().aiming && tracker.sight().choosing, "an order that asks whom it is for");
         picture(1, {{1, 3, 186, 0, 0, 320, 240}, {1, 3, 192, 48, 8, 272, 232}, {1, 3, 6, 144, 14, 176, 46}, {1, UI, 36, 0, 193, 74, 239}, {1, 3, 6, 233, 8, 312, 35}});
         check(tracker.sight().charging && !tracker.sight().choosing && !tracker.sight().poking, "and then a game in the round of the watch");
+        for (bool leaving : {false, true}) { // it comes over the wheel, and leaves so: still the same game, never a menu
+            std::vector<Flat> both = leaving ? wheel : choice;
+            both.push_back({1, 3, 186, 0, 0, 320, 240}), both.push_back({1, 3, 192, 48, 8, 272, 232}), both.push_back({1, 3, 6, 0, 0, 320, 240}), both.push_back({1, UI, 36, 0, 193, 74, 239}), picture(1, both);
+            check(tracker.sight().charging && !tracker.sight().task && !tracker.sight().orders, "also while it comes over the wheel or leaves");
+        }
+        {
+            std::vector<Flat> stopped = wheel; // START: the shade and the band are one draw, and the first answer may be higher
+            stopped.push_back({1, 0x63740802, 24, 0, 0, 320, 240}), stopped.push_back({1, 0x7D447076, 6, 0, 40, 320, 184});
+            for (float y : {50.0f, 93.0f, 136.0f}) stopped.push_back({1, 0x63740802, 72, 78, y, 242, y + 41}), stopped.push_back({1, 9, 54, 121, y + 14, 199, y + 27});
+            picture(1, stopped);
+            check(tracker.sight().ask.there && tracker.sight().ask.count == 3 && !tracker.sight().orders, "a battle that is stopped asks how to go on: three answers");
+            static hud::Arrangement a;
+            hud::arrange(hud::ASKING, tracker.sight(), {}, &a);
+            const compose::Box &box = a.pieces[a.piece_count > 2 ? 2 : 0].to;
+            check(a.spot_count == 3 && std::fabs(box.x + box.w / 2 - compose::WIDTH / 2) < 2 && std::fabs(box.y + box.h / 2 - compose::HEIGHT / 2) < 2, "in the very middle, with a place for a finger on each");
+            std::vector<Flat> street = {{1, SIGNS, 6, 152, 112, 168, 128}, {1, FRAME, 54, 0, 0, 320, 240}, {1, 0x63740802, 24, 0, 0, 320, 240}, {1, 0x7D447076, 6, 0, 40, 320, 184}, {1, 0x63740802, 72, 78, 62, 242, 116}, {1, 0x63740802, 72, 78, 124, 242, 165}};
+            picture(1, street);
+            check(tracker.sight().ask.there && tracker.sight().ask.count == 2 && tracker.sight().ask.answers[0].h == 54, "and so does the street: two, the first one higher");
+        }
         std::vector<Flat> things = menu;
         things.push_back({1, UI, 72, 7, 0, 313, 45}), picture(1, things);
-        check(tracker.sight().task && !tracker.sight().choosing && !tracker.sight().charging, "but the things to use take the bottom screen");
+        check(tracker.sight().task && !tracker.sight().choosing && !tracker.sight().charging, "but the things to use take the bottom screen"), check(tracker.sight().busy, "which there is something on");
+        std::vector<Flat> over = {{1, UI, 240, 42, 2, 278, 238}};
+        for (int i = 0; i < 9; i++) over.push_back({1, UI, 72, 54, 45, 120, 111});
+        picture(1, over), check(!tracker.sight().busy && !tracker.sight().task, "a wheel without its orders, once a battle is over, has nothing to do");
         picture(1, {{1, 4, 6, 2, 208, 78, 240}});
         check(tracker.sight().lens_back && !tracker.sight().map, "the lens has a way back");
         picture(0, {{0, FACE, 42, 123, 62, 193, 132}, {0, FACE, 132, 112, 51, 204, 143}}), picture(1, {{1, 4, 6, 2, 208, 78, 240}});

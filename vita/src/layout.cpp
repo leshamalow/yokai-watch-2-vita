@@ -118,7 +118,7 @@ Screen Director::home() const {
     if (((scene_ == BATTLE && home_[BATTLE] == TOP) || scene_ == DUAL) && asked()) return TOP;
     // out of a menu: what comes next is above, whatever it is. Not the whole bottom screen until that is known
     if (scene_ == MENU && hud_ && seen_once_ && !hud::is_menu(sight_.menu) && candidate_ != MENU) return TOP;
-    if (scene_ == BATTLE && hud_ && seen_once_ && home_[BATTLE] == TOP) return battle_ != TASK ? TOP : BOTTOM;
+    if (scene_ == BATTLE && hud_ && seen_once_ && home_[BATTLE] == TOP) return TOP; // whatever is below comes over the fight: overlay()
     return scene_ == BATTLE ? BOTTOM : home_[scene_];
 }
 
@@ -126,7 +126,7 @@ hud::Overlay Director::overlay() const {
     if (scene_ == MENU && hud_ && shown() == BOTTOM) return sight_.menu; // or none yet
     if (shown() == TOP && asked()) return hud::ASKING;
     if (!hud_ || !seen_once_ || shown() != TOP || talking_) return hud::NONE;
-    if (scene_ == BATTLE) return battle_ == ORDERS ? hud::FIGHTING : battle_ == AIMING ? hud::AIMING : battle_ == TOUCHING ? hud::TOUCHING : hud::NONE;
+    if (scene_ == BATTLE) return battle_ == ORDERS ? hud::FIGHTING : battle_ == AIMING ? hud::AIMING : battle_ == TOUCHING ? hud::TOUCHING : sight_.busy ? hud::PANEL : hud::NONE;
     return scene_ == FIELD ? hud::EXPLORING : scene_ == LENS ? hud::LENS_OPEN : scene_ == RESULT && results_ ? hud::RESULTS : hud::NONE;
 }
 
@@ -136,7 +136,7 @@ View Director::view() const {
     return v;
 }
 
-bool Director::all_act() const { return shown() == ACTS_ON[scene_] || scene_ == QUESTION || overlay() == hud::ASKING || (scene_ == BATTLE && overlay() != hud::NONE); }
+bool Director::all_act() const { return shown() == ACTS_ON[scene_] || scene_ == QUESTION || overlay() == hud::ASKING || (scene_ == BATTLE && (overlay() != hud::NONE || (hud_ && battle_ == TASK && home_[BATTLE] == TOP))); }
 
 bool Director::opens(const frontend::Input &game) const { return scene_ == FIELD && !talking_ && !asked() && ((game.buttons & (frontend::BTN_X | frontend::BTN_START)) || game.touching); }
 

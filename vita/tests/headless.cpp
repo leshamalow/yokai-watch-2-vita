@@ -96,8 +96,10 @@ struct Tap { // of a finger on the Vita's screen, through the arrangement of the
 std::vector<Tap> taps, taps_after, taps_in_battle;
 bool list_scenes = false;
 layout::Director director;
+void note_part(const pica::gpu::Flat &f);
 struct Told : hud::Tracker { // TELL=<signs>: every flat draw while those are shown ("results"), and what becomes of it, for a few pictures
     pica::gpu::Plan draw(const pica::gpu::Flat &f) override;
+    pica::gpu::Picture done(int screen) override;
 } tracker;
 std::mutex director_lock;
 std::atomic<uint32_t> picture[2]; // a hash of each screen's latest picture
@@ -326,11 +328,47 @@ void shown(int screen, backend::Image *image) {
 
 pica::gpu::Plan Told::draw(const pica::gpu::Flat &f) {
     pica::gpu::Plan p = Tracker::draw(f);
+    note_part(f);
     static const char *const tell = std::getenv("TELL");
     static int left = 400;
     static const double from = std::getenv("TELL_FROM") ? std::atof(std::getenv("TELL_FROM")) : 0; // and from which second on
     if (tell && left > 0 && seconds() >= from && (!std::strcmp(tell, hud::OVERLAY_NAMES[director.overlay()]) || !std::strcmp(tell, layout::SCENE_NAMES[director.scene()])))
         left--, LOG("told: screen %d, %u vertices, %.0f,%.0f-%.0f,%.0f%s%s; %.0f %.0f, high %.2f", f.screen, f.vertices, f.x0, f.y0, f.x1, f.y1, p.skip ? ", skipped" : "", p.layer ? ", as a layer" : "", p.dx, p.dy, p.high);
+    return p;
+}
+
+// PARTS=<from>: from that second on, during battles: what each screen's flat draws are, whenever that is another set than any before
+std::string parts[2];
+void note_part(const pica::gpu::Flat &f) {
+    static const double from = std::getenv("PARTS") ? std::atof(std::getenv("PARTS")) : 1e9;
+    if (seconds() < from || f.fog || parts[f.screen].size() > 6000) return;
+    char line[96];
+    std::snprintf(line, sizeof line, " %u:%.0f,%.0f-%.0f,%.0f", f.vertices, f.x0, f.y0, f.x1, f.y1), parts[f.screen] += line;
+}
+pica::gpu::Picture Told::done(int screen) {
+    const bool below = screen == 1;
+    static std::map<std::string, int> known[2];
+    std::string now;
+    now.swap(parts[below]);
+    pica::gpu::Picture p = Tracker::done(screen);
+    if (now.empty() || director.scene() != layout::BATTLE) return p;
+    std::string kind; // places to 12 pixels: what moves a little is the same
+    std::map<std::string, int> once;
+    for (size_t at = 0; at < now.size();) {
+        unsigned v = 0;
+        float b[4] = {};
+        std::sscanf(now.c_str() + at, " %u:%f,%f-%f,%f", &v, b, b + 1, b + 2, b + 3);
+        char one[64];
+        std::snprintf(one, sizeof one, "%u:%d,%d;", v, int((b[2] - b[0]) / 12), int((b[3] - b[1]) / 12)), once[one]++;
+        at = now.find(' ', at + 1);
+        if (at == std::string::npos) break;
+    }
+    for (auto &[k, n] : once) kind += k;
+    if (known[below].size() < 400 && !known[below][kind]++) {
+        hud::Sight s = sight();
+        LOG("parts: %.2f s, %s, orders %d task %d begun %d bare %d aiming %d choosing %d charging %d poking %d covered-by %s:%s", seconds(), below ? "bottom" : "top", s.orders, s.task, s.begun, s.bare, s.aiming, s.choosing, s.charging, s.poking,
+            hud::OVERLAY_NAMES[director.overlay()], now.c_str());
+    }
     return p;
 }
 
@@ -585,7 +623,8 @@ void sweep() {
 // SHOPS: A every now and then on the way; what comes of it is recorded as by :quads, with A again up to four times, then left by B
 void look_into() {
     static double last = 0;
-    if (seconds() < last + 1.6) return;
+    static const double apart = std::max(std::atof(std::getenv("SHOPS")), 1.6); // SHOPS=<s>: how often
+    if (seconds() < last + apart || battle > 0) return;
     int before = heading;
     roam_buttons = 1, Sleep(150), roam_buttons = 0, Sleep(500);
     last = seconds();
@@ -622,6 +661,10 @@ void roam(unsigned seed) {
     int still = 0;
     while (true) {
         Sleep(200);
+        if (std::getenv("BATTLER") && battle > 0) { // that is the battler's
+            heading = -1, roam_buttons = 0;
+            continue;
+        }
         float nx = pica::gpu::eye[0], nz = pica::gpu::eye[2];
         float moved = std::hypot(nx - x, nz - z);
         if (moved > 400) { // another place: not straight back through the door
@@ -758,7 +801,54 @@ Settings &settings() {
     return s;
 }
 void Settings::reset_controls() {}
-void Settings::load() { language = 2; } // French, as on the console this was written for
+void Settings::load() { language = std::getenv("LANGUAGE") ? std::atoi(std::getenv("LANGUAGE")) : 2; } // LANGUAGE=<the 3DS's number>. French, as on the console this was written for
+// BATTLER=<orders>: fights by itself, with a finger on the console's screen: "2" purifies, "0" is the Soultimate, "P" stops the game, "02" both in turn
+void battler(double s, uint32_t *buttons, layout::Finger *finger) {
+    static const char *const what = std::getenv("BATTLER");
+    if (!what || (battle == 0 && director.scene() != layout::BATTLE)) return;
+    if (battle == 0) battle = s, LOG("battler: %.1f s, a battle", s);
+    const hud::Sight t = tracker.sight();
+    if (static double asked = 0; director.overlay() == hud::ASKING) { // the game is stopped: on with it, by a finger on the first answer
+        if (asked == 0) asked = s, compose_wanted++;
+        static hud::Arrangement a;
+        hud::arrange(hud::ASKING, t, {}, &a);
+        if (s > asked + 4 && s < asked + 4.15 && a.spot_count) *finger = {true, a.spots[0].place.x + a.spots[0].place.w / 2, a.spots[0].place.y + a.spots[0].place.h / 2};
+        if (s > asked + 6) asked = s;
+        return;
+    } else asked = 0;
+    if (director.scene() != layout::BATTLE) return;
+    enum { WAIT, READY, ORDERS, CHOOSING, CHARGING, ELSE };
+    static int state = WAIT, turn = 0;
+    static double since = 0;
+    const int now = t.ready ? READY : t.orders ? ORDERS : t.choosing ? CHOOSING : t.charging ? CHARGING : ELSE;
+    if (now != state) turn += state == ORDERS ? int((s - since) / 5) + 1 : 0, state = now, since = s;
+    const double in = s - since;
+    auto tap = [&](double at, double x, double y, double length = 0.15) { if (in >= at && in < at + length) *finger = {true, float(x), float(y)}; };
+    if (state == READY && std::fmod(in, 1.5) < 0.2 && in > 1) *buttons |= frontend::BTN_A;
+    if (state == ORDERS && in > 1) { // the wheel half around first, so that others are behind
+        const char order = what[size_t(turn + int(in / 5)) % std::strlen(what)];
+        const double phase = std::fmod(in, 5);
+        if (order == '2')
+            for (int i = 0; i < 3; i++) if (phase >= 1.0 + 0.6 * i && phase < 1.15 + 0.6 * i) *buttons |= frontend::BTN_L;
+        if (order == 'P') *buttons |= phase > 3.2 && phase < 3.4 ? frontend::BTN_START : 0; // it stops the game
+        else if (phase > 3.2 && phase < 3.35) {
+            const compose::Box p = hud::order_place(order - '0');
+            *finger = {true, p.x + p.w / 2, p.y + p.h / 2};
+        }
+    }
+    if (state == CHOOSING) {
+        static const float FACES[6][2] = {{86, 77}, {160, 34}, {234, 77}, {86, 163}, {160, 206}, {234, 163}};
+        for (int i = 0; i < 6; i++) tap(0.6 + 0.9 * i, 172 + (FACES[i][0] - 160) * 1.328, 174 + (FACES[i][1] - 120) * 1.328);
+        if (in > 6.5 && in < 6.7) *buttons |= frontend::BTN_B;
+        if (in > 8) since = s;
+    }
+    if (state == CHARGING) { // round and round, at two distances, lifted now and then: to trace, to turn and to touch
+        const double a = in * 9, r = 158 * (0.45 + 0.3 * std::sin(in * 1.7));
+        if (in > 0.7 && std::fmod(in, 0.5) < 0.42) *finger = {true, float(172 + r * std::cos(a)), float(174 + r * std::sin(a))};
+        if (in > 25 && std::fmod(in, 1) < 0.2) *buttons |= frontend::BTN_B;
+    }
+    if (state == ELSE && in > 6 && std::fmod(in, 2) < 0.2) *buttons |= frontend::BTN_B;
+}
 Input input() {
     Input in;
     double s = seconds();
@@ -787,6 +877,7 @@ Input input() {
         if (found > 0 && s >= found + t.at && s < found + t.at + t.length) finger = {true, t.x, t.y};
     for (auto &t : taps_in_battle)
         if (battle > 0 && s >= battle + t.at && s < battle + t.at + t.length) finger = {true, t.x, t.y};
+    battler(s, &in.buttons, &finger);
     std::lock_guard lk(director_lock);
     if (director.scene() == layout::DUAL) in_menus = true;
     if (director.scene() == layout::FIELD) explored = true;

@@ -278,7 +278,9 @@ int main() {
     play(h, 60, 37, 57, 7, 1);
     check(h.scene() == BATTLE && h.shown() == TOP, "a battle without its orders yet: the fight");
     sight = {}, see(2.8);
-    check(h.shown() == BOTTOM, "but if they don't come, the bottom screen");
+    check(h.shown() == TOP && h.overlay() == hud::NONE && buttons(h, BTN_A) == BTN_A && stick(h), "if they don't come, the fight all the same, with every button"), buttons(h, 0);
+    sight.busy = true, see(0.1);
+    check(h.shown() == TOP && h.overlay() == hud::PANEL, "and what else there is on the bottom screen in a window over it"), sight.busy = false;
     sight = {}, sight.orders = true, sight.bars = 7, see(0.3);
     check(h.shown() == TOP && h.overlay() == hud::FIGHTING && buttons(h, ALL) == (BTN_B | BTN_X | BTN_Y | BTN_L | BTN_R | BTN_START) && !stick(h), "with them: the fight, orders at its side. What picks and gives them isn't the game's");
     buttons(h, 0);
@@ -363,9 +365,17 @@ int main() {
 
     sight.orders = false, see(0.8);
     check(h.shown() == TOP, "what comes between two of them changes nothing");
-    sight.task = true, see(0.4);
-    check(h.shown() == BOTTOM && buttons(h, BTN_A) == BTN_A, "an order that takes the whole bottom screen opens it");
-    buttons(h, 0), sight.orders = true, sight.task = false, see(0.2);
+    sight.task = sight.busy = true, see(0.4);
+    check(h.shown() == TOP && h.overlay() == hud::PANEL && buttons(h, ALL) == ALL && stick(h), "an order that takes the whole bottom screen: all of it in a window over the fight, with every button");
+    buttons(h, 0), hud::arrange(hud::PANEL, sight, h.view().player, &a);
+    for (float x : {10.0f, 160.0f, 310.0f})
+        for (float y : {10.0f, 120.0f, 230.0f}) {
+            const compose::Box &p = a.spots[0].place;
+            t = touch(h, {true, p.x + x * p.w / 320, p.y + y * p.h / 240});
+            check(t.down && std::fabs(float(t.x) - x) <= 1 && std::fabs(float(t.y) - y) <= 1, "a finger touches what it is on"), touch(h, {});
+        }
+    check(!touch(h, {true, 900, 500}).down, "and nothing beside it"), touch(h, {});
+    sight.orders = true, sight.task = sight.busy = false, see(0.2);
     check(h.shown() == TOP, "and once it is given, the fight again");
     sight.orders = false, sight.task = sight.begun = true, see(0.4);
     check(h.shown() == TOP, "an order that has only just begun may be aiming");
@@ -383,14 +393,15 @@ int main() {
     check(h.shown() == TOP && h.overlay() == hud::AIMING && stick(h), "aiming a poke is the same"), hud::arrange(hud::AIMING, sight, h.view().player, &a);
     check(a.spot_count == 1, "with one button");
     play(h, 60, 37, 9, 3, 0.2), see(3);
-    check(h.shown() == BOTTOM, "but what has more to it needs the bottom screen"), sight.poking = false;
+    check(h.shown() == TOP && h.overlay() == hud::NONE, "but what has more to it isn't");
+    sight.busy = true, see(0.1), check(h.overlay() == hud::PANEL, "it has the window"), sight.poking = sight.busy = false;
     sight.orders = true, sight.aiming = false, see(0.2);
     select(h);
     check(h.shown() == BOTTOM, "SELECT: the whole wheel");
     sight.orders = false, sight.task = true, see(0.4), sight.orders = true, sight.task = false, see(0.2);
     check(h.shown() == BOTTOM, "for as long as the battle lasts");
-    select(h), sight.orders = false, see(2.7);
-    check(h.shown() == BOTTOM, "the fight chosen before an order doesn't hide it");
+    select(h), sight.orders = false, sight.busy = true, see(2.7);
+    check(h.shown() == TOP && h.overlay() == hud::PANEL, "the fight chosen before an order doesn't hide it"), sight.busy = false;
 
     // the Yo-kai Lens: the stick starts and stops softly, a finger anywhere on the picture takes the lens along
     Director l;
@@ -527,11 +538,11 @@ int main() {
         check(q.scene() == QUESTION && q.shown() == TOP && q.overlay() == hud::ASKING, "and stays there once the scene is a question");
         asks.shaded = false, asks.ask = {}, look(0.05), explore(q, 0.5);
         check(q.shown() == TOP && q.overlay() == hud::EXPLORING, "then the street again");
-        play(q, 41, 17, 57, 7, 1), asks.ask.there = true, asks.ask.count = 2, asks.task = true, look(1);
+        play(q, 41, 17, 57, 7, 1), asks.ask.there = true, asks.ask.count = 2, asks.task = asks.busy = true, look(1);
         check(q.scene() == BATTLE && q.shown() == TOP && q.overlay() == hud::ASKING, "in a battle too");
         asks.ask.count = 0, look(0.5);
-        check(q.shown() == BOTTOM, "but what a battle has without answers is a task for the bottom screen");
-        select(q), check(q.shown() == TOP, "SELECT is still the player's");
+        check(q.shown() == TOP && q.overlay() == hud::PANEL, "but what a battle has without answers is in the window");
+        select(q), check(q.shown() == BOTTOM, "SELECT is still the player's");
         Director flat;
         hud::Sight drawn;
         auto look_flat = [&](double seconds) {

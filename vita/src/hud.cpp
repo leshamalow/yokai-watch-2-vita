@@ -14,7 +14,7 @@ using compose::Piece;
 using pica::gpu::Flat;
 using pica::gpu::Plan;
 
-const char *const OVERLAY_NAMES[OVERLAYS] = {"none", "exploring", "fighting", "aiming", "touching", "results", "lens", "asking", "title", "menu"};
+const char *const OVERLAY_NAMES[OVERLAYS] = {"none", "exploring", "fighting", "aiming", "touching", "panel", "results", "lens", "asking", "title", "menu"};
 
 // ---- which draw is which ----
 
@@ -45,6 +45,7 @@ constexpr float BAR_STEP = 122, BAR_TOP = 186, LIFT = 22;
 // what the player is to do is written along the top screen's lower edge, from pixel 211 on. That band is made thinner
 constexpr float THIN = 0.8f;
 // a menu's bottom screen: the band of help, what is written on it, the buttons
+constexpr int BUSY = 6; // draws, besides the watch's dial: fewer are only its frame, as while something is seen above
 constexpr float BAND_TOP = 173, BAND_H = 43, TEXT_TOP = 182, BUTTONS_TOP = 208;
 
 Sight Tracker::sight() {
@@ -78,7 +79,8 @@ Plan Tracker::battle(const Flat &f) {
     float w = f.x1 - f.x0, h = f.y1 - f.y0, x = (f.x0 + f.x1) / 2, y = (f.y0 + f.y1) / 2;
     // the watch's dial, in six parts around the middle, there or not
     bool dial = !corners_ && f.vertices == 48 && f.x0 > 50 && f.x1 < 270 && f.y0 > 10 && f.y1 < 230;
-    dial_ += dial, below_ += !dial, frame_ |= !corners_ && f.vertices == 42 && w > 318 && h > 238;
+    dial_ += dial, below_ += !dial, wheel_ |= f.vertices == 240 && near_to(f.x0, 42, 3) && near_to(f.y0, 2, 3) && near_to(f.x1, 278, 3) && near_to(f.y1, 238, 3);
+    frame_ |= !corners_ && f.vertices == 42 && w > 318 && h > 238;
     if (near_to(w, 95) && near_to(h, 120) && (near_to(f.x0, 0) || near_to(f.x1, 320)) && (near_to(f.y0, 1) || near_to(f.y0, 121))) corners_++;
     else if (corners_ >= 4 && w > 318 && h > 238) covered_ = true; // a menu over it all
     else if (near_to(f.x0, 0) && near_to(f.y0, 193) && near_to(f.x1, 74) && near_to(f.y1, 239)) back_ = true; // a way back: an order is being given
@@ -87,7 +89,7 @@ Plan Tracker::battle(const Flat &f) {
         building_.chosen = (y > 120 ? 2 : 0) + (x > 160 ? 1 : 0);
         Plan plan;
         return plan.skip = now_[1] == FIGHTING, plan; // the player's own is shown
-    } else if (f.vertices > 90 && !corners_ && near_to(f.x0, 48) && near_to(f.y0, 8) && near_to(f.x1, 272) && near_to(f.y1, 232)) round_ = true;
+    } else if (f.vertices > 90 && (!corners_ || covered_ /* it comes over the wheel, and leaves so */) && near_to(f.x0, 48) && near_to(f.y0, 8) && near_to(f.x1, 272) && near_to(f.y1, 232)) round_ = true;
     else if (near_to(f.x0, 2) && near_to(f.y0, 208) && near_to(f.x1, 78) && near_to(f.y1, 240)) building_.lens_back = !corners_;
     else if (near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(w, 120) && near_to(h, 78)) building_.ready = true;
     else if (corners_ >= 4 && near_to(f.x0, 110) && near_to(f.y0, 70) && near_to(f.x1, 210) && near_to(f.y1, 170)) building_.zero = true;
@@ -200,13 +202,14 @@ Plan Tracker::draw(const Flat &f) {
     return is_menu(now_[f.screen]) ? menu(f) : plan;
 }
 
-// A window: a shade over all that is there, a band from side to side, and on it what there is to say and the answers, each 164 by 41
+// A window: a shade over all that is there, a band from side to side, and on it what there is to say and the answers, each 164 by 41, or 54
+// high for the first one of a game that is stopped, whose shade and the band's edges are one draw of four rectangles
 void Tracker::asks(const Flat &f) {
     const float x0 = std::max(f.x0, 0.0f), y0 = std::max(f.y0, 0.0f), x1 = std::min(f.x1, 320.0f), y1 = std::min(f.y1, 240.0f), w = x1 - x0, h = y1 - y0;
     Ask &a = building_.ask;
     if (is_ == BLACK) return;
     // the map can be larger than the screen: it is no shade, nor is its frame a window
-    if (f.vertices == 6 && near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(f.x1, 320) && near_to(f.y1, 240)) return veiled_ = true, void(a = {});
+    if ((f.vertices == 6 || (f.vertices == 24 && f.texture == WINDOWS)) && near_to(f.x0, 0) && near_to(f.y0, 0) && near_to(f.x1, 320) && near_to(f.y1, 240)) return veiled_ = true, a = {}, void(a.stopped = f.vertices == 24);
     if (f.vertices == FRAME_VERTICES && w > 318 && h > 238) return veiled_ = false, void(a = {});
     if (!veiled_ || w <= 0 || h <= 0) return;
     auto join = [](compose::Box *to, float x0, float y0, float x1, float y1) {
@@ -218,7 +221,7 @@ void Tracker::asks(const Flat &f) {
         if (a.loose) a.content = {}, a.loose = false; // the band comes first; what was there before is under it
         return join(&a.window, x0, y0, x1, y1);
     }
-    if (f.vertices == 72 && near_to(w, 164, 5) && near_to(h, 41, 4) && a.count < Ask::MOST) a.answers[a.count++] = {x0, y0, w, h};
+    if (f.vertices == 72 && near_to(w, 164, 5) && h > 36 && h < 60 && a.count < Ask::MOST) a.answers[a.count++] = {x0, y0, w, h};
     a.loose = !a.window.w;
     if (a.loose || (y0 >= a.window.y - 2 && y1 <= a.window.y + a.window.h + 2)) join(&a.content, x0, y0, x1, y1);
     // without a band it can be the face of someone who talks on the top screen, 120 wide at most: that is no window
@@ -243,7 +246,7 @@ Plan Tracker::signs(const Flat &f) {
         if (f.vertices == 24 && near_to(f.x0, 0) && near_to(f.x1, 400) && near_to(f.y0, 211) && near_to(f.y1, 243)) objective_ = true;
         if (objective_ && f.y0 > 209) return plan.high = THIN, plan.foot = 240, plan.skip = talked_, plan; // and what is written on it; never over what someone says
         if (now_[0] == RESULTS) return results(f);
-        if (now_[0] != FIGHTING && now_[0] != AIMING && now_[0] != TOUCHING) return plan;
+        if (now_[0] != FIGHTING && now_[0] != AIMING && now_[0] != TOUCHING && now_[0] != PANEL) return plan;
         if (fast) return plan.skip = now_[0] == FIGHTING, plan; // the HUD's own tells it there
         // the three bars, and whatever else goes with them. A message has its text there
         if (above_.message || f.y0 < BAR_TOP || f.y0 >= 240 || w > 125 || h > 46) return plan; // they leave by the lower edge now and then
@@ -329,8 +332,9 @@ pica::gpu::Picture Tracker::done(int screen) {
     building_.layer = layer;
     building_.orders = corners_ == 4 && faces_ == 6 && !covered_ && !back_;
     building_.aiming = !corners_ && back_ && pin_, building_.poking = back_ && frame_ && below_ == 2 && dial_ <= 6;
-    building_.choosing = corners_ == 4 && faces_ == 6 && back_ && !covered_, building_.charging = round_ && !corners_;
-    building_.task = covered_ || (back_ && !building_.aiming && !building_.poking), building_.begun = building_.task && !covered_, building_.bare = building_.begun && !corners_;
+    building_.choosing = corners_ == 4 && faces_ == 6 && back_ && !covered_, building_.charging = round_;
+    building_.task = (covered_ && !round_) || (back_ && !round_ && !building_.aiming && !building_.poking), building_.begun = building_.task && !covered_, building_.bare = building_.begun && !corners_;
+    building_.busy = !building_.orders && (building_.task || back_ || (below_ >= BUSY && !wheel_)); // the wheel alone is a battle that ends
     building_.diaries = rows_ == 3;
     if (menu || (leads_[1] && published_.leads && !published_.scenery)) building_.ask = {}; // it has windows of its own
     veiled_ = false;
@@ -347,7 +351,7 @@ pica::gpu::Picture Tracker::done(int screen) {
         published_ = building_;
     }
     building_ = {}, building_.title[0] = 320, building_.title[1] = 0;
-    framed_ = covered_ = back_ = pin_ = frame_ = round_ = false, corners_ = faces_ = below_ = dial_ = leads_[1] = rows_ = choices_ = 0, header_ = buttons_ = false, bars_now_ = 0;
+    framed_ = covered_ = back_ = pin_ = frame_ = round_ = wheel_ = false, corners_ = faces_ = below_ = dial_ = leads_[1] = rows_ = choices_ = 0, header_ = buttons_ = false, bars_now_ = 0;
     Picture is{layer};
     is.hold = hold;
     return menu ? of_menu : is;
@@ -492,7 +496,7 @@ void asking(const Sight &s, Builder b) {
     from.x = std::max(from.x, 0.0f), from.y = std::max(from.y, a.window.y), from.w = right - from.x, from.h = low - from.y;
     if (from.w < 40 || from.h < 20) return;
     const float times = std::min({1.95f, HIGHEST / from.h, WIDEST / from.w});
-    const Box to = {std::round(compose::WIDTH / 2.0f - from.w * times / 2), std::round(std::max(MIDDLE - from.h * times / 2, 26.0f)), std::round(from.w * times), std::round(from.h * times)};
+    const Box to = {std::round(compose::WIDTH / 2.0f - from.w * times / 2), std::round(std::max((a.stopped ? compose::HEIGHT / 2.0f : MIDDLE) - from.h * times / 2, 26.0f)), std::round(from.w * times), std::round(from.h * times)};
     b.band({to.x - 4, to.y + 5, to.w + 8, to.h + 6}, 24, 0, 0, 0, 0.35f);
     b.framed(compose::BOTTOM, from, to, 20)->alpha = 1;
     b.mark(marks::CIRCLE, to.x + to.w - 26, to.y + to.h + 1, 30);
@@ -639,6 +643,17 @@ void touching(const Sight &s, Builder b) {
     b.framed(compose::BOTTOM, {0, 193, 74, 46}, BACK, 14), b.mark(marks::CROSS, BACK.x + 3, BACK.y + 3);
     b.spot(BACK, {8, 200, 58, 32});
     b.spot({X - R, Y - R, 2 * R, 2 * R}, {160 - r, 120 - r, 2 * r, 2 * r});
+}
+
+// Whatever else a battle has on the bottom screen, all of it in a window over the fight, as large as the round above and where that is:
+// the things to use, what is new and what nobody has seen yet. The console never leaves the fight for it
+void panel(const Sight &s, Builder b) {
+    if (!s.busy) return;
+    constexpr float TIMES = 1.4f;
+    constexpr Box PLACE = {MARGIN, MARGIN, 320 * TIMES, 240 * TIMES};
+    in_front(s, b);
+    b.framed(compose::BOTTOM, {0, 0, 320, 240}, PLACE, 16)->alpha = 1;
+    b.spot(PLACE, {0, 0, 320, 240});
 }
 
 // What a battle brought. The title above on the left and the sum below on the right stay where the top screen has them
@@ -790,6 +805,8 @@ Box touched(int i) {
     return {CORNERS[i].x - 14, CORNERS[i].y - 7, 28, 14};
 }
 
+Box order_place(int i) { return order_box({}, i); }
+
 void progress(Arrangement *to, float share) {
     Builder b{*to};
     constexpr float HIGH = 5;
@@ -809,6 +826,7 @@ void arrange(Overlay overlay, const Sight &sight, const Player &player, Arrangem
     if (overlay == FIGHTING) fighting(sight, player, b);
     if (overlay == AIMING) aiming(sight, b);
     if (overlay == TOUCHING) touching(sight, b);
+    if (overlay == PANEL) panel(sight, b);
     if (overlay == RESULTS) results(sight, b);
     for (int i = 1; i < to->piece_count && strength < 1; i++) to->pieces[i].alpha *= strength;
 }

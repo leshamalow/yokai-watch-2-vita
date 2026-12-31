@@ -12,7 +12,7 @@
 namespace hud {
 
 // The last two are menus: both screens side by side, taken apart and put together again on one ground
-enum Overlay { NONE, EXPLORING, FIGHTING, AIMING, TOUCHING, RESULTS, LENS_OPEN, ASKING, TITLE, SHEET, OVERLAYS };
+enum Overlay { NONE, EXPLORING, FIGHTING, AIMING, TOUCHING, PANEL, RESULTS, LENS_OPEN, ASKING, TITLE, SHEET, OVERLAYS };
 constexpr bool is_menu(Overlay o) { return o >= TITLE && o <= SHEET; }
 extern const char *const OVERLAY_NAMES[OVERLAYS];
 
@@ -45,6 +45,7 @@ struct Ask {
     compose::Box answers[MOST]; // these, from the top down
     int count = 0;
     bool loose = false;         // there is no band, only things over the shade: a window of another kind
+    bool stopped = false;       // START: nobody says anything below
 };
 struct Sight : Above { // and that of the bottom one
     Ask ask;
@@ -63,7 +64,8 @@ struct Sight : Above { // and that of the bottom one
     bool bare = false;       // and the four orders are gone, as when aiming
     bool aiming = false;     // at an enemy, on the top screen, with two buttons below and no wheel
     bool choosing = false;   // whom an order is for, on the wheel, with a way back
-    bool charging = false;   // a game for the finger, in the round of the watch
+    bool charging = false;   // a game for the finger, in the round of the watch: the Soultimate's, or to purify. Also while it comes over the wheel and leaves
+    bool busy = false;       // there is something else to see or to touch, whatever it is
     bool lens_back = false;  // the way back from the lens
     bool poking = false;     // the same with Model Zero: a frame and the way back, nothing else but the watch's dial
     bool ready = false;      // before it starts: FIGHT! in the place of the first
@@ -100,7 +102,7 @@ public:
     bool wants(int screen) override;
     bool wants_texture(int screen, uint32_t vertices) override {
         if (leads_[screen] ? screen == 1 && (vertices == 6 || vertices == 60) : is_menu(now_[screen])) return true; // a menu's ground, a shade over it
-        return screen == 1 && !corners_ && (framed_ || vertices == 6 || vertices == 54); // the map's
+        return screen == 1 && (corners_ ? corners_ >= 4 && vertices == 24 /* what comes over a battle that is stopped */ : framed_ || vertices == 6 || vertices == 54); // the map's
     }
     // What is seen must never depend on what is shown, or the two would chase each other
     bool wants_draw(int screen, uint32_t vertices, bool fog = false) override { return vertices <= (screen == 0 && !fog ? 4096u : 240u) || is_menu(now_[screen]); }
@@ -123,7 +125,7 @@ private:
     int corners_ = 0, faces_ = 0, cards_ = 0, below_ = 0, dial_ = 0;
     Above above_; // of the top screen's picture: the two may be drawn in any order
     bool objective_ = false, talked_ = false; // what the player is to do is along its lower edge; there was a box of text in the last one
-    bool covered_ = false, back_ = false, pin_ = false, frame_ = false, round_ = false;
+    bool covered_ = false, back_ = false, pin_ = false, frame_ = false, round_ = false, wheel_ = false;
     bool apart_ = false, begun_ = false; // results: this picture has the cards, the next one what is behind them; it has a draw
     // Menus. Most pictures have all but what is behind; that comes on its own, a part in each of the first ones and again when it changes
     enum Part { CONTENT, GROUND, STARS, BARS };
@@ -171,6 +173,7 @@ struct Arrangement {
     int piece_count = 0, spot_count = 0;
 };
 compose::Box touched(int order); // where an order is, on the bottom screen
+compose::Box order_place(int order); // and on the console's
 // for the picture of the top screen under everything else, `overlay` over it: all there at `strength` 1, nothing at 0
 void arrange(Overlay overlay, const Sight &sight, const Player &player, Arrangement *to, float strength = 1);
 void progress(Arrangement *to, float share); // over that, along the lower edge: how far something has come
