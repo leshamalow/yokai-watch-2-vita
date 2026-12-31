@@ -331,6 +331,7 @@ pica::gpu::Picture Tracker::done(int screen) {
         above_.results = cards_ >= 5, cards_ = 0;
         talked_ = above_.talking, objective_ = false;
         static_cast<Above &>(published_) = above_, above_ = {};
+        if (++alone_ > 4) published_.ask = {}; // nothing is drawn on the bottom screen any more: what it asked has been answered
         bool cards = now_[0] == RESULTS && apart_ && begun_;
         apart_ = now_[0] == RESULTS && !apart_, begun_ = false;
         Picture is{cards};
@@ -338,6 +339,7 @@ pica::gpu::Picture Tracker::done(int screen) {
         return menu ? of_menu : is;
     }
     bool layer = now_[1] == EXPLORING && framed_;
+    alone_ = 0;
     building_.layer = layer;
     building_.orders = corners_ == 4 && faces_ == 6 && !covered_ && !back_;
     building_.aiming = !corners_ && back_ && pin_, building_.poking = back_ && frame_ && below_ == 2 && dial_ <= 6;

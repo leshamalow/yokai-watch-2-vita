@@ -226,6 +226,10 @@ static void tracks() {
             // after a battle, whether a new friend gets a name: a band and two answers, without any shade. As the game has it
             picture(1, {{1, 0x63740802, 18, 0, 38, 320, 186}, {1, 0x7D447076, 6, 0, 40, 320, 184}, {1, 0x63740802, 72, 78, 71, 242, 112}, {1, 9, 18, 147, 83, 173, 96}, {1, 0x63740802, 72, 78, 114, 242, 155}, {1, 9, 18, 145, 126, 175, 139}});
             check(tracker.sight().ask.there && tracker.sight().ask.count == 2 && !tracker.sight().ask.loose && tracker.sight().ask.window.h > 140, "and what is asked after a battle, where there is no shade");
+            for (int i = 0; i < 3; i++) picture(0, bars);
+            check(tracker.sight().ask.there, "it stays between two pictures of that screen");
+            for (int i = 0; i < 3; i++) picture(0, bars);
+            check(!tracker.sight().ask.there, "but not once nothing is drawn there any more");
             for (bool fight : {false, true}) { // whether the player is sure: a frame and its paper, with something written on it
                 std::vector<Flat> sure = fight ? wheel : std::vector<Flat>{{1, SIGNS, 6, 152, 112, 168, 128}, {1, FRAME, 54, 0, 0, 320, 240}};
                 for (const Flat &f : {Flat{1, 0x63740802, 60, 0, 0, 320, 240}, Flat{1, 0x7D447076, 864, 8, 48, 312, 176}, Flat{1, 0x63740802, 162, 13, 52, 252, 173}, Flat{1, 9, 426, 34, 66, 287, 120}}) sure.push_back(f);

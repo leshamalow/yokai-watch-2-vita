@@ -156,6 +156,7 @@ private:
     bool lit_ = false; // and what comes then doesn't fade in
     int lit_left_ = 0;
     bool holds(int screen);
+    int alone_ = 0;       // the top screen's pictures since the bottom one's latest
     bool veiled_ = false; // there has been a shade over all of the bottom screen, which comes under a window
     pica::gpu::Plan results(const pica::gpu::Flat &flat);
     pica::gpu::Plan battle(const pica::gpu::Flat &flat);
