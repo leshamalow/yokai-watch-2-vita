@@ -81,6 +81,9 @@ Plan Tracker::battle(const Flat &f) {
     bool dial = !corners_ && f.vertices == 48 && f.x0 > 50 && f.x1 < 270 && f.y0 > 10 && f.y1 < 230;
     dial_ += dial, below_ += !dial, wheel_ |= f.vertices == 240 && near_to(f.x0, 42, 3) && near_to(f.y0, 2, 3) && near_to(f.x1, 278, 3) && near_to(f.y1, 238, 3);
     frame_ |= !corners_ && f.vertices == 42 && w > 318 && h > 238;
+    // what is behind a game for the finger, from when it comes over the wheel until what it did has been told, which takes three seconds after purifying
+    if (f.vertices == 186 && w > 318 && h > 238) return round_ = true, covered_ = corners_ >= 4, Plan{};
+    if (f.vertices == 6 && near_to(f.y0, 8, 3) && f.x0 > 228 && f.x1 < 318 && w > 70 && h > 24 && h < 34) building_.told = true; // what to do in it
     if (near_to(w, 95) && near_to(h, 120) && (near_to(f.x0, 0) || near_to(f.x1, 320)) && (near_to(f.y0, 1) || near_to(f.y0, 121))) corners_++;
     else if (corners_ >= 4 && w > 318 && h > 238) covered_ = true; // a menu over it all
     else if (near_to(f.x0, 0) && near_to(f.y0, 193) && near_to(f.x1, 74) && near_to(f.y1, 239)) back_ = true; // a way back: an order is being given
@@ -510,9 +513,11 @@ void asking(const Sight &s, Builder b) {
 
 // ---- a battle ----
 
-// The orders at the side, one below the other, each a pill cut out of the corner that has its name; the Zero Button below them
+// The orders at the side, one below the other, each a pill cut out of the corner that has its name; the Zero Button below them, between what
+// stops the battle and what makes it faster. All of it is on the left: on the right is the gauge of whoever is fought
 constexpr Box DOCK = {MARGIN, 92, 133, 44}; // the first
-constexpr float DOCK_STEP = 49, ZERO_R = 27;
+constexpr float DOCK_STEP = 49, ZERO_R = 27, LAST_ROW = DOCK.y + 4 * DOCK_STEP + 3 + ZERO_R, SMALL_R = 19;
+constexpr float PAUSE_X = DOCK.x + 13, FAST_X = DOCK.x + DOCK.w - 14;
 
 Box order_box(const Sight &s, int i) {
     if (i == ZERO) return {DOCK.x + DOCK.w / 2 - ZERO_R, DOCK.y + 4 * DOCK_STEP + 3, 2 * ZERO_R, 2 * ZERO_R};
@@ -535,8 +540,8 @@ struct Dock {
         return i == pick ? Box{p.x + (i == ZERO ? -3 : 5), p.y - 2, p.w + (i == ZERO ? 6 : 8), p.h + 4} : p;
     }
     void ground(Builder b) const {
-        const Box first = order_box(s, 0), last = order_box(s, count - 1), chosen = place(pick);
-        b.band({first.x - 7, first.y - 7, DOCK.w + 14, last.y + last.h - first.y + 14}, 20, GLASS[0], GLASS[1], GLASS[2], 0.36f);
+        const Box first = order_box(s, 0), chosen = place(pick);
+        b.band({first.x - 7, first.y - 7, DOCK.w + 14, LAST_ROW + ZERO_R - first.y + 14}, 20, GLASS[0], GLASS[1], GLASS[2], 0.36f);
         b.band({chosen.x - 6, chosen.y - 6, chosen.w + 12, chosen.h + 12}, (pick == ZERO ? chosen.h / 2 : 17) + 6, 1, 0.93f, 0.55f, 0.85f);
     }
     void orders(Builder b) const {
@@ -553,7 +558,7 @@ struct Dock {
     void keys(Builder b) const {
         const Box chosen = place(pick), last = order_box(s, count - 1);
         b.mark(marks::CIRCLE, chosen.x + chosen.w + 1, chosen.y + chosen.h / 2);
-        if (s.zero) b.mark(marks::SQUARE, last.x - 2, last.y + 8);
+        if (s.zero) b.mark(marks::SQUARE, last.x + 5, last.y + 5);
     }
 };
 
@@ -585,17 +590,14 @@ void fighting(const Sight &s, const Player &player, Builder b) {
     const float row = s.message ? 162 * DOWN - HIGH / 2 - 10 : LOW - HIGH / 2, wide = STEP * float(all ? 6 : 3) + (all ? 26 : 10), left = compose::WIDTH / 2.0f - wide / 2;
     b.glass({left, row - HIGH / 2, wide, HIGH}, HIGH / 2);
     if (all) b.band({compose::WIDTH / 2.0f - 1, row - 12, 2, 24}, 1, 0.9f, 0.9f, 0.96f, 0.5f);
-    // the two in the upper corner: they go below a line of text
-    constexpr float H = 32, FAST_W = 74, PAUSE_W = 84;
-    const float up = MARGIN + player.drop;
-    const Box fast = {RIGHT - FAST_W, up, FAST_W, H}, pause = {s.ready ? RIGHT - PAUSE_W : fast.x - 8 - PAUSE_W, up, PAUSE_W, H};
-    if (!s.ready) {
-        if (s.fast) b.band({fast.x - 4, fast.y - 4, fast.w + 8, fast.h + 8}, H / 2 + 4, 1, 0.55f, 0.2f, 0.9f);
-        b.glass(fast, H / 2);
-    }
-    b.glass(pause, H / 2, 0.8f);
     const Dock dock(s, player);
     dock.ground(b);
+    auto small = [&](float x, float r) { return Box{x - r, LAST_ROW - r, 2 * r, 2 * r}; };
+    if (!s.ready) {
+        if (s.fast) b.band(small(FAST_X, SMALL_R + 4), SMALL_R + 4, 1, 0.55f, 0.2f, 0.9f);
+        b.glass(small(FAST_X, SMALL_R), SMALL_R);
+    }
+    b.glass(small(PAUSE_X, SMALL_R), SMALL_R);
 
     in_front(s, b, true);
     auto x_of = [&](int place) { return left + (all ? 13 : 5) + STEP * (float(all ? place : place - 3) + 0.5f) + (all ? place < 3 ? -4 : 4 : 0); };
@@ -611,11 +613,11 @@ void fighting(const Sight &s, const Player &player, Builder b) {
     b.mark(marks::KEY_L, left - 17, row), b.key({left - 42, row - 26, 41, 50}, frontend::BTN_L);
     b.mark(marks::KEY_R, left + wide + 17, row), b.key({left + wide + 1, row - 26, 41, 50}, frontend::BTN_R);
     if (!s.ready) {
-        b.mark(marks::TRIANGLE, fast.x + 17, up + H / 2), b.mark(marks::FAST, fast.x + 48, up + H / 2, 26);
-        b.key({fast.x - 3, up - 10, fast.w + 6, H + 20}, frontend::BTN_X);
+        b.mark(marks::FAST, FAST_X + 1, LAST_ROW + 1, 24), b.mark(marks::TRIANGLE, FAST_X + 12, LAST_ROW - 17, 22);
+        b.key({FAST_X - 22, LAST_ROW - 29, 50, 58}, frontend::BTN_X);
     }
-    b.mark(marks::KEY_START, pause.x + 30, up + H / 2, 22), b.mark(marks::PAUSE, pause.x + pause.w - 17, up + H / 2, 24, 0.9f);
-    b.key({pause.x - 3, up - 10, pause.w + 5, H + 20}, frontend::BTN_START);
+    b.mark(marks::PAUSE, PAUSE_X, LAST_ROW + 1, 22, 0.95f), b.mark(marks::KEY_START, PAUSE_X, LAST_ROW - 20, 17);
+    b.key({0, LAST_ROW - 29, 50, 58}, frontend::BTN_START);
 }
 
 // Aiming at an enemy: the sight and whom it is on are the top screen's. The bottom one's two buttons, below the gauges. A finger
@@ -639,7 +641,7 @@ void touching(const Sight &s, Builder b) {
     b.disc({160 - r, 120 - r, 2 * r, 2 * r}, X, Y, R, 4)->alpha = 1;
     constexpr float TIMES = 1.2f;
     constexpr Box BACK = {X + R - 34, Y + R - 46 * TIMES, 74 * TIMES, 46 * TIMES}, LABEL = {X + R - 46, 16, 86 * TIMES, 32 * TIMES};
-    if (s.charging) b.framed(compose::BOTTOM, {231, 6, 86, 32}, LABEL, 12); // what to do
+    if (s.charging && s.told) b.framed(compose::BOTTOM, {231, 6, 86, 32}, LABEL, 12); // what to do
     b.framed(compose::BOTTOM, {0, 193, 74, 46}, BACK, 14), b.mark(marks::CROSS, BACK.x + 3, BACK.y + 3);
     b.spot(BACK, {8, 200, 58, 32});
     b.spot({X - R, Y - R, 2 * R, 2 * R}, {160 - r, 120 - r, 2 * r, 2 * r});

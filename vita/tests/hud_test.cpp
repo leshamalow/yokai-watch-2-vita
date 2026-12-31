@@ -191,11 +191,17 @@ static void tracks() {
         choice.push_back({1, UI, 36, 0, 193, 74, 239}), picture(1, choice);
         check(!tracker.sight().orders && !tracker.sight().aiming && tracker.sight().choosing, "an order that asks whom it is for");
         picture(1, {{1, 3, 186, 0, 0, 320, 240}, {1, 3, 192, 48, 8, 272, 232}, {1, 3, 6, 144, 14, 176, 46}, {1, UI, 36, 0, 193, 74, 239}, {1, 3, 6, 233, 8, 312, 35}});
-        check(tracker.sight().charging && !tracker.sight().choosing && !tracker.sight().poking, "and then a game in the round of the watch");
+        check(tracker.sight().charging && !tracker.sight().choosing && !tracker.sight().poking, "and then a game in the round of the watch"), check(tracker.sight().told, "and what to do in it");
         for (bool leaving : {false, true}) { // it comes over the wheel, and leaves so: still the same game, never a menu
             std::vector<Flat> both = leaving ? wheel : choice;
             both.push_back({1, 3, 186, 0, 0, 320, 240}), both.push_back({1, 3, 192, 48, 8, 272, 232}), both.push_back({1, 3, 6, 0, 0, 320, 240}), both.push_back({1, UI, 36, 0, 193, 74, 239}), picture(1, both);
             check(tracker.sight().charging && !tracker.sight().task && !tracker.sight().orders, "also while it comes over the wheel or leaves");
+        }
+        check(!tracker.sight().told, "with nothing left to do");
+        { // purified: the rings go away outwards, then there is what came of it, over the wheel, for three seconds
+            std::vector<Flat> end = wheel;
+            end.push_back({1, UI, 36, 0, 193, 74, 239}), end.push_back({1, 3, 186, 0, 0, 320, 240}), end.push_back({1, UI, 54, 0, 193, 74, 239}), end.push_back({1, 3, 6, 74, 130, 249, 178}), picture(1, end);
+            check(tracker.sight().charging && !tracker.sight().task && !tracker.sight().choosing, "and for as long as it tells what came of it");
         }
         {
             std::vector<Flat> stopped = wheel; // START: the shade and the band are one draw, and the first answer may be higher
@@ -767,7 +773,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < a.piece_count; i++) check(a.pieces[i].to.y + a.pieces[i].to.h < 367, "nor over a message");
     battle.ready = battle.message = false, battle.bars = 7;
     for (int game = 0; game < 2; game++) {
-        battle.choosing = !game, battle.charging = game, hud::arrange(hud::TOUCHING, battle, player, &a), compose_pc(a, pictures, &rows);
+        battle.choosing = !game, battle.charging = battle.told = game, hud::arrange(hud::TOUCHING, battle, player, &a), compose_pc(a, pictures, &rows);
         write_png(folder + (game ? "/hud_charging.png" : "/hud_choosing.png"), rows.data(), compose::WIDTH, compose::HEIGHT);
         const hud::Spot &round_ = a.spots[a.spot_count - 1];
         check(round_.place.w == round_.place.h && round_.touches.w == round_.touches.h && std::fabs(round_.touches.x + round_.touches.w / 2 - 160) < 0.01f, "the round of the watch, in proportion");

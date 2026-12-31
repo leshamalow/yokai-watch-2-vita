@@ -66,6 +66,7 @@ struct Sight : Above { // and that of the bottom one
     bool choosing = false;   // whom an order is for, on the wheel, with a way back
     bool charging = false;   // a game for the finger, in the round of the watch: the Soultimate's, or to purify. Also while it comes over the wheel and leaves
     bool busy = false;       // there is something else to see or to touch, whatever it is
+    bool told = false;       // and what to do in it, in its corner
     bool lens_back = false;  // the way back from the lens
     bool poking = false;     // the same with Model Zero: a frame and the way back, nothing else but the watch's dial
     bool ready = false;      // before it starts: FIGHT! in the place of the first
