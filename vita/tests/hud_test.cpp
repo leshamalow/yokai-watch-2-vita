@@ -223,7 +223,8 @@ static void tracks() {
                 check(tracker.sight().ask.there && tracker.sight().ask.dialog && !tracker.sight().ask.count, "and then whether they are sure");
                 hud::Sight whole = tracker.sight();
                 whole.layer = false, hud::arrange(hud::ASKING, whole, {}, &a);
-                check(a.spot_count == 2 && a.spots[0].button == 1 && a.spots[1].button == 2 && a.spots[0].place.x > 480 && a.spots[1].place.x + a.spots[1].place.w < 480, "yes only where CIRCLE is, no where CROSS is");
+                const compose::Box &p = a.spots[0].place, &t = a.spots[0].touches;
+                check(a.spot_count == 1 && !a.spots[0].button && t.y == 48 && t.y + t.h == 176 && t.x <= 8 && std::fabs(p.w / t.w - p.h / t.h) < 0.01f && p.w / t.w > 1.6f, "a finger touches what it is on there, and says nothing by itself");
             }
         }
         std::vector<Flat> things = menu;

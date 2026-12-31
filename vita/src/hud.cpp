@@ -510,7 +510,7 @@ void asking(const Sight &s, Builder b) {
     b.framed(compose::BOTTOM, from, to, 20)->alpha = 1;
     b.mark(marks::CIRCLE, to.x + to.w - 26, to.y + to.h + 1, 30);
     if (a.count > 1 || a.dialog) b.mark(marks::CROSS, to.x + 26, to.y + to.h + 1, 30);
-    if (a.dialog && !a.count) return b.key({to.x + to.w - 70, to.y + to.h - 44, 92, 80}, frontend::BTN_A), b.key({to.x - 22, to.y + to.h - 44, 92, 80}, frontend::BTN_B);
+    if (a.dialog && !a.count) return void(b.spot(to, from)); // the game knows what is there
     for (int i = 0; i < a.count; i++) {
         const Box &k = a.answers[i];
         b.spot({to.x + (k.x - from.x) * times, to.y + (k.y - from.y) * times, k.w * times, k.h * times}, {k.x + 12, k.y + 8, k.w - 24, k.h - 16});

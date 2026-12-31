@@ -48,7 +48,7 @@ struct Ask {
     int count = 0;
     bool loose = false;         // there is no band, only things over the shade: a window of another kind
     bool stopped = false;       // START: nobody says anything below
-    bool dialog = false;        // yes and no are the buttons' alone, A and B: a finger anywhere must not say yes
+    bool dialog = false;        // it has two buttons of its own, side by side, "no" lit first: a finger has to be on one of them
 };
 struct Sight : Above { // and that of the bottom one
     Ask ask;
