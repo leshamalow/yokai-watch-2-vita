@@ -30,6 +30,8 @@ bool for_right_eye(uint32_t in_h, uint32_t out, uint32_t flags);
 
 // a screen's picture has changed; called by present_lcd (set by the frontend)
 extern void (*show_picture)(int screen, backend::Image *image);
+// whether that one is still in the hands of whoever got it so, however long ago: then it isn't destroyed yet
+extern bool (*still_shown)(const backend::Image *image);
 // Each new program's source as the console has it, for a list of them (headless.cpp)
 extern void (*new_program)(const std::string &cg, bool vertex);
 // Each draw whose vertices the GPU does: its target's width, whether it has a stencil test, and its constants (headless.cpp)

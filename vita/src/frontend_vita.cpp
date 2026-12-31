@@ -209,6 +209,14 @@ void show_gpu_picture(int screen, backend::Image *image) {
     frame_ready.notify_one();
 }
 
+// What the display thread puts together at the moment, and what it will next. The renderer doesn't destroy any of that: the GPU would read from memory that is
+// something else by then, and never come back (on the console, 31 December: a battle's results, with the cards of a menu from 90 s before)
+backend::Image *held[compose::SOURCES] = {}; // with frame_lock
+bool still_shown(const backend::Image *image) {
+    std::lock_guard lk(frame_lock);
+    return image == pending_cards || image == pending[0].image || image == pending[1].image || std::find(std::begin(held), std::end(held), image) != std::end(held);
+}
+
 void add_menu(hud::Arrangement *to, backend::Image **sources); // the port's own, over the game's title
 
 void display_loop_gpu() {
@@ -224,6 +232,7 @@ void display_loop_gpu() {
     layout::View shown_view;
     double last = 0;
     layout::Waiting waiting;
+    const backend::Image *not_its_own = nullptr;
     for (;;) {
         {
             std::unique_lock lk(frame_lock);
@@ -234,10 +243,15 @@ void display_loop_gpu() {
                 shown[s].image = pending[s].image, shown[s].count = pending[s].count;
                 if (!pending[s].image && pending[s].serial != shown[s].serial) shown[s] = pending[s];
             }
+            held[compose::TOP] = shown[0].image, held[compose::BOTTOM] = shown[1].image, held[compose::CARDS] = pending_cards;
         }
         if (stopped) return;
         hud::Sight sight = tracker.sight();
         layout::View v = arrange(&sight);
+        // What a battle brought begins with the latest parts of a picture there are: those of a menu, or of the battle before. Nothing until its own are there
+        if (director.scene() != layout::RESULT) not_its_own = sources[compose::CARDS];
+        else if (sources[compose::CARDS] != not_its_own) not_its_own = nullptr;
+        if (v.overlay == hud::RESULTS && sources[compose::CARDS] == not_its_own) sources[compose::CARDS] = nullptr;
         size_pictures(director.scene(), shown[0].count);
         save_power(director.scene(), sight);
         double now = seconds();
@@ -246,6 +260,10 @@ void display_loop_gpu() {
         if (same && !news[v.screen] && !(v.overlay && news[1] && now - last > 0.03)) continue;
         const bool menu = hud::is_menu(v.overlay);
         for (int k = 0; menu && k < pica::gpu::KEPT; k++) sources[compose::UNDER_TOP + k] = pica::gpu::kept(k);
+        {
+            std::lock_guard lk(frame_lock);
+            for (int k = 0; k < pica::gpu::KEPT; k++) held[compose::UNDER_TOP + k] = menu ? sources[compose::UNDER_TOP + k] : nullptr;
+        }
         const bool layers[2] = {shown[0].image && pica::gpu::is_layer(shown[0].image), shown[1].image && pica::gpu::is_layer(shown[1].image)};
         if (waiting.wait(v, sight, layers, sources[compose::CARDS], shown[0].image, now)) continue;
         for (int s = 0; s < 2; s++) {
@@ -528,7 +546,7 @@ void init() {
         LOG("gpu: %s", gpu_screen ? "ready" : "not available, the processor draws");
     }
     if (!gpu_screen) show(0), back = 1; // else the launch picture stays until there is one of the game's
-    pica::gpu::show_picture = show_gpu_picture;
+    pica::gpu::show_picture = show_gpu_picture, pica::gpu::still_shown = still_shown;
     if (gpu_screen) pica::gpu::observer = &tracker;
     std::thread(gpu_screen ? display_loop_gpu : display_loop).detach();
     std::thread(audio_loop).detach();

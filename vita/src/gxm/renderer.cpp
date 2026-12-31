@@ -36,6 +36,7 @@ extern uint32_t vs_version, vs_length; // pica.cpp
 namespace pica::gpu {
 Costs costs;
 void (*show_picture)(int, backend::Image *) = nullptr;
+bool (*still_shown)(const backend::Image *) = nullptr;
 void (*new_program)(const std::string &, bool) = nullptr;
 void (*new_draw)(uint32_t, bool, const float (*)[4]) = nullptr;
 void (*new_triangle)(uint32_t, uint32_t, const float *, const float *, const float *) = nullptr;
@@ -247,6 +248,8 @@ void fill_around(uint32_t p, uint32_t size) {
     }
 }
 
+bool needed(const Image *image); // to be shown, below
+
 // room for a new image: drops what hasn't been used for longest
 bool make_room() {
     end_scene();
@@ -259,7 +262,7 @@ bool make_room() {
         return true;
     }
     for (auto it = surfaces.begin(); it != surfaces.end(); ++it)
-        if (!(*it)->drawn && (*it)->used + 200 < list) {
+        if (!(*it)->drawn && (*it)->used + 200 < list && !needed((*it)->image)) {
             backend::destroy((*it)->image);
             surfaces.erase(it);
             return true;
@@ -981,6 +984,18 @@ Lcd set_apart[KEPT]; // for kept()
 Image *last_shown[2] = {};
 std::mutex lcd_lock;
 
+// It may be shown again long after it was made: the screen stands still, or SELECT brings back what was there
+bool needed(const Image *image) {
+    if (!image) return false;
+    {
+        std::lock_guard lk(lcd_lock);
+        if (image == last_shown[0] || image == last_shown[1]) return true;
+        for (auto &[address, l] : lcds)
+            if (image == l.same) return true;
+    }
+    return still_shown && still_shown(image);
+}
+
 } // namespace
 
 // ---- video/gpu/gpu.h ----
@@ -1036,12 +1051,14 @@ static struct {
 static void retire(Image *image) {
     if (image) retired.images.emplace_back(image, list);
 }
+// That moment counts from when they are no longer needed
 static void drop_retired() {
-    auto drop = [](auto &all) {
-        std::erase_if(all, [](auto &r) { return r.second + 12 < list && (backend::destroy(r.first), true); });
-    };
-    if (!retired.images.empty()) drop(retired.images);
-    if (!retired.depths.empty()) drop(retired.depths);
+    std::erase_if(retired.images, [](auto &r) {
+        if (r.second + 12 >= list) return false;
+        if (needed(r.first)) return r.second = list, false;
+        return backend::destroy(r.first), true;
+    });
+    if (!retired.depths.empty()) std::erase_if(retired.depths, [](auto &r) { return r.second + 12 < list && (backend::destroy(r.first), true); });
 }
 
 // Other sizes for a screen's pictures, once the last one is on its way: what they hold isn't needed any more, each begins with a fill

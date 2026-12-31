@@ -155,6 +155,11 @@ std::atomic<int> compose_wanted{0};
 std::string pictures_folder;
 languages::Menu language_menu(1); // with director_lock
 backend::Image *latest_image[2], *cards_image;
+} // namespace
+namespace backend {
+bool alive(const Image *i); // backend_d3d11.cpp
+}
+namespace {
 void compose_now() {
     static backend::Image *sources[compose::SOURCES];
     sources[0] = latest_image[0], sources[1] = latest_image[1], sources[2] = marks::picture(), sources[3] = cards_image;
@@ -796,6 +801,8 @@ void game_main() {
         if (!good.stencil || std::getenv("NO_STENCIL")) pica::gpu::leave_stencil(); // NO_STENCIL: as before it was drawn
         if (!good.shapes || std::getenv("NO_SHAPES")) pica::gpu::leave_shapes();
     }
+    if (!std::getenv("FORGETS")) // FORGETS: as before, pictures are destroyed that the console may still show
+        pica::gpu::still_shown = [](const backend::Image *i) { return i == latest_image[0] || i == latest_image[1] || i == cards_image; };
     pica::gpu::show_picture = shown, pica::gpu::new_draw = watch_lens, pica::gpu::new_triangle = note_triangle;
     if (!std::getenv("NO_HUD")) pica::gpu::observer = &tracker; // NO_HUD: whole screens only
     backend::camera = pica::gpu::eye;
@@ -905,13 +912,20 @@ void battler(double s, uint32_t *buttons, layout::Finger *finger) {
         if (s > asked + 6) asked = s;
         return;
     } else asked = 0;
-    static double out = 0; // once it is over: on, and to the next one
+    static double out = 0, results = 0; // once it is over: on, and to the next one
     if (director.scene() != layout::BATTLE) {
+        // TOGGLE: SELECT over and over on what the battle has brought, before going on
+        if (static const bool toggle = std::getenv("TOGGLE"); toggle && director.scene() == layout::RESULT && (results = results ? results : s, s - results < 12)) {
+            out = s;
+            if (s - results > 1.5) *buttons |= std::fmod(s - results, 0.8) < 0.15 ? frontend::BTN_SELECT : 0;
+            return;
+        }
         if (director.scene() != layout::FIELD) out = s, *buttons |= std::fmod(s, 1.2) < 0.2 ? frontend::BTN_A : 0;
         else if (s > out + 2) battle = 0, LOG("battler: %.1f s, over", s);
         return;
     }
     out = s;
+    results = 0;
     static double barred = 0; // with the bars of those in front gone it is won, or lost
     if (t.bars || !t.orders) barred = s;
     if (s > barred + 3) *buttons |= std::fmod(s, 1) < 0.2 ? frontend::BTN_A : 0;
@@ -1017,6 +1031,12 @@ Input input() {
     }
     if (uint32_t all = in.buttons | uint32_t(finger.down) << 31; language_menu.act(&in, &finger.down, finger.x, finger.y, director.overlay() == hud::TITLE)) LOG("language: %.1f s, %s is taken: the game would start again", s, languages::ALL[language_menu.taken()].code);
     else if (static bool was = false; was != language_menu.open()) was = !was, LOG("language: %.1f s, the menu %s, with %x", s, was ? "opens" : "closes", all);
+    { // what the console would put on its screen: it must not have been destroyed meanwhile
+        static bool lost[3] = {};
+        const backend::Image *const now[3] = {latest_image[0], latest_image[1], cards_image};
+        for (int i = 0; i < 3; i++)
+            if (const bool gone = !backend::alive(now[i]); gone != lost[i]) lost[i] = gone, LOG("pictures: %.2f s, %s %s, in a %s scene with %s", s, i == 2 ? "the cards" : i ? "the bottom one" : "the top one", gone ? "DESTROYED while they may be shown" : "there again", layout::SCENE_NAMES[director.scene()], hud::OVERLAY_NAMES[director.overlay()]);
+    }
     uint32_t held = in.buttons;
     if (director.act(&in, finger, s)) LOG("layout: %.1f s, SELECT or a finger, %s screen", s, layout::SCREEN_NAMES[director.shown()]);
     if (director.opens(in)) tracker.expect();

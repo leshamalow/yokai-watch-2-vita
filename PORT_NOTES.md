@@ -944,6 +944,22 @@ au processeur.
   attrapé (4 fois sur 4 à vitesse normale), dialogue, transition, **combat lancé** et suivi 50 secondes.
 - `vita/tests/run_presses_test.bat` : 87 appuis brefs perdus sur 129 à 3,3 images par seconde, 0 avec `presses.h`.
 
+### Blocage à l'arrivée des résultats d'un combat
+
+**Symptôme** (console, 31 décembre, 12 h 37) : l'écran de résultats s'affiche et plus rien ne bouge. Le journal continue : `the game has drawn nothing for 10 s or more`, `gpu: busy 1000 ms a second: ... the console's screen 1000`.
+
+**Quand.** Les SELECT notés juste avant n'y sont pour rien. Il manque 5 s d'images dans la mesure de 92 à 122 s, et la puce y a passé 5 s de trop sur l'écran de la console : elle s'est arrêtée à 117 s, avec la première image des résultats.
+
+**Cause.** Les résultats sont composés de morceaux, dont les six cartes, prises dans la dernière image « à part » de l'écran du haut (`pending_cards`). Avant que le jeu ait dessiné les siennes, c'était encore celle du dernier menu
+ouvert, ici l'écran titre, 90 s plus tôt. Entre-temps la résolution avait changé : cette image avait été détruite. La puce lisait donc une adresse quelconque. Le défaut existait depuis l'écran de résultats ; il fallait que la mémoire
+ait resservi pour qu'il se voie.
+
+**Reproduit sur PC** : `DETAIL_DANCE=4 FORGETS=1 headless.exe ...` change la taille des images toutes les 4 s, comme avant la correction. Le journal dit `pictures: 28.63 s, the cards DESTROYED while they may be shown`. Sans `FORGETS`,
+plus une seule fois.
+
+**Corrections.** Le rendu demande avant de détruire une image si quelqu'un peut encore la montrer (`still_shown`, `needed` dans `renderer.cpp`), et attend 12 listes de plus après. Et les résultats commencent sans cartes, pas avec celles
+d'un menu (`not_its_own`, `frontend_vita.cpp`). **La correction n'a pas encore tourné sur la console.**
+
 ### Programmes compilés en arrière-plan
 
 Un nouvel objet demandait jusqu'à 1,3 s d'arrêt pour compiler son programme de sommets. Un fil à part s'en charge, et le processeur

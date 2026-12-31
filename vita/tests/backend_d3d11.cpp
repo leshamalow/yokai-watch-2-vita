@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -204,6 +205,11 @@ static long long pool() {
 }
 static long long bytes_of(Kind kind, int w, int h) { return kind == Kind::Etc1 ? w * h / 2 : (kind == Kind::Target ? (w + 63) & ~63 : w) * h * 4; }
 
+static std::set<const Image *> living;
+bool alive(const Image *i) { // for headless.cpp: whether what the console would show is still there
+    std::lock_guard lk(gpu_lock);
+    return !i || living.count(i);
+}
 Image *create(Kind kind, int w, int h) {
     std::lock_guard lk(gpu_lock);
     const long long bytes = bytes_of(kind, w, h);
@@ -216,12 +222,14 @@ Image *create(Kind kind, int w, int h) {
     device->CreateTexture2D(&d, nullptr, &i->texture);
     device->CreateShaderResourceView(i->texture, nullptr, &i->view);
     device->CreateRenderTargetView(i->texture, nullptr, &i->target);
+    living.insert(i);
     return i;
 }
 void destroy(Image *i) {
     std::lock_guard lk(gpu_lock);
     i->target->Release(), i->view->Release(), i->texture->Release();
     used_in_all -= bytes_of(i->kind, i->width, i->height);
+    living.erase(i);
     delete i;
 }
 void is_of_screen(Image *, int) {}
