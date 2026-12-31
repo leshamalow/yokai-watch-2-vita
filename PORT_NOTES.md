@@ -5,6 +5,13 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 
 ## État au 31 décembre 2026
 
+| En bref | |
+|---|---|
+| La copie de la cartouche | `ux0:data/ykw2/rom/yw2_eur.3ds`, entière ou en morceaux (`.000`, `.001`...) |
+| Le code du jeu, fait sur PC par `vita\build_game.ps1` | `ux0:data/ykw2/rom/yw2_eur.suprx` |
+| Changer de langue | **SELECT** sur l'écran titre, ou le bouton « Langue » ; gardée dans `ux0:data/ykw2/config.txt` |
+| Purification | s'affiche en 30 à 50 ms, au lieu de 1 000 ms |
+
 | Élément | État |
 |---|---|
 | Exécution sur une vraie Vita | Le jeu démarre, charge une partie et se joue dans la rue (essai du joueur, 28 décembre, 23 h 19) |
@@ -589,7 +596,7 @@ d'abord que « Retour » : la même chose que le début d'une visée. Le port at
   là « Retour » vient vraiment en premier.
 - Le cadran reste en place entre le choix du Yo-kai et le mini-jeu, avec ce que le jeu y montre déjà.
 - **Écartés, d'après le journal de la console** (boss du 31 décembre au matin, une dizaine de purifications) : aucun programme graphique compilé pendant le combat, aucun remplaçant, moins de 45 ms de lecture du dump.
-  Aucune surface n'est créée non plus : le panneau est un morceau de l'écran du bas, déjà dessiné. Il n'y avait donc rien à précharger, sauf trois petits programmes absents de `programs.bin`, ajoutés.
+  Aucune surface n'est créée non plus : le panneau est un morceau de l'écran du bas, déjà dessiné. Il n'y avait donc rien à précharger, sauf huit programmes vus pendant ces combats et absents de `programs.bin` : ils y sont.
 - Le journal donne maintenant l'attente à chaque changement (`layout: ... signs: panel, after 33 ms, cover 0`).
 
 La barre du boss a été **reconnue sur console** le même matin (16 par 127, en 9, 7) : les ordres sont passés à droite.
@@ -993,7 +1000,8 @@ est tenue à jour par `mem::share_pages`, pour que le code du jeu lise la mémoi
 - **S'il manque quelque chose**, un écran dit quoi, où le mettre, et pourquoi le fichier trouvé ne va pas : dump chiffré ou incomplet, autre version du jeu, code fait pour une autre version de l'application (`GAME_MODULE_VERSION`).
 - **Il faut toujours un PC pour faire `yw2_eur.suprx`** : la Vita n'a pas de compilateur C. L'application, elle, se compile sans dump (`-ApplicationOnly`).
 - Vérifié sur PC : `vita/tests/run_home_test.bat` (dossiers, anciens et nouveaux, fichiers manquants, écrans en images) ; le vrai jeu avec son code dans une bibliothèque séparée, faite des mêmes sources
-  (`run_module.bat`, puis `GAME_FILE=game.dll`) ; le fichier de la Vita relu comme le fait son noyau (250 282 adresses à corriger, toutes dans le module). **Le chargement sur la console n'a pas encore été vu.**
+  (`run_module.bat`, puis `GAME_FILE=game.dll`) ; le fichier de la Vita relu comme le fait son noyau (250 282 adresses à corriger, toutes dans le module) ;
+  le VPK comparé au code du jeu, traduit et d'origine, par morceaux de 32 octets : aucun des 376 000 essayés ne s'y trouve ; `build_game.ps1` en entier, depuis un clone neuf, sur un programme d'essai sans rien du jeu (`make_demo.py`). **Le chargement sur la console n'a pas encore été vu.**
 
 ### Langue du jeu
 

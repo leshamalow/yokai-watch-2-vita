@@ -11,6 +11,7 @@ Nuit du 30 au 31 décembre 2026.
 - **Choix de la langue au premier lancement**, sept langues.
 - **Le dépôt GitHub est prêt mais pas créé** : GitHub CLI n'est pas installé sur ton PC. Quatre commandes suffisent, plus bas.
 - **Le VPK n'est pas dans la Release, exprès** : il contient le code du jeu. L'explication est plus bas.
+  **Dépassé depuis le 31 décembre au matin** : le VPK ne contient plus rien du jeu et peut être joint. La commande du point 4 est à jour.
 - **Rien de cette nuit n'a encore tourné sur ta Vita.** Vérifié sur PC, avec une copie de ta sauvegarde d'hier.
 
 ## À faire ce matin
@@ -95,12 +96,12 @@ gh auth login
 cd C:\Users\malo\yokai-watch-2-vita; gh repo create yokai-watch-2-vita --private --source . --remote origin --push
 ```
 ```powershell
-gh release create beta-1 --draft --prerelease --title "Bêta 1" --notes-file vita\RELEASE_NOTES.md --target main
+gh release create beta-1 --draft --prerelease --title "Bêta 1" --notes-file vita\RELEASE_NOTES.md --target main "$HOME\clockwork-build\yw2_eur.vpk"
 ```
 
 Le dépôt sera **privé** et la Release en brouillon. Rien n'est public tant que tu ne le changes pas toi-même.
 
-**Pourquoi le VPK n'y est pas.** Il contient tout le code de *Yo-kai Watch 2*, traduit, et l'image de LEVEL-5. Le joindre à une bêta que tu veux ouvrir, ce serait distribuer le jeu : le
+**Pourquoi le VPK n'y était pas cette nuit-là.** Il contenait tout le code de *Yo-kai Watch 2*, traduit, et l'image de LEVEL-5. Le joindre à une bêta que tu veux ouvrir, ce serait distribuer le jeu : le
 contraire de ta consigne « aucun élément protégé », et la meilleure façon de faire fermer le dépôt. Clockwork procède de la même manière. À la place, chaque testeur fabrique le sien
 avec sa cartouche, en une commande (`vita\build_game.ps1`). Vérifié cette nuit : un VPK complet a été fabriqué à partir du dépôt et de ton dump. J'y ai ajouté trois fichiers facultatifs que les testeurs n'auront pas : tes visuels, la liste des programmes graphiques et l'ordre des fonctions. Sans eux le jeu marche, mais les premières parties peuvent être moins fluides.
 
