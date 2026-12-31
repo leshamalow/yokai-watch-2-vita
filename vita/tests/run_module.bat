@@ -8,5 +8,5 @@ if not defined VS echo Visual Studio Build Tools not found & exit /b 1
 call "%VS%\VC\Auxiliary\Build\vcvarsall.bat" x86 >nul || exit /b 1
 cd /d "%~f1" || exit /b 1
 if not exist module mkdir module
-cl /nologo /O2 /std:c17 /W3 /DRECOMP_PAGED_MEMORY /DGAME_BINARY=\"yw2_eur\" /I"%HERE%..\src" /I"%HERE%..\..\runtime\include" /Fomodule\ /c "%HERE%..\module\module.c" "%HERE%..\..\runtime\src\arm_ops.c" || exit /b 1
+cl /nologo /O2 /std:c17 /W3 /DRECOMP_PAGED_MEMORY /DGAME_BINARY=\"yw2_eur\" /DGAME_PROGRAMS=0x00040000001B2900ULL /I"%HERE%..\src" /I"%HERE%..\..\runtime\include" /Fomodule\ /c "%HERE%..\module\module.c" "%HERE%..\..\runtime\src\arm_ops.c" || exit /b 1
 link /nologo /dll /out:game.dll /export:module_start /dynamicbase:no /base:0x60000000 game\*.obj module\*.obj || exit /b 1

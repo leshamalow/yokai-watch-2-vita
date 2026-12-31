@@ -182,7 +182,7 @@ void compose_now() {
             int stride;
             uint32_t *p = backend::pixels(picture, &stride);
             now.draw({p, languages::WINDOW.w, languages::WINDOW.h, stride}), backend::written(picture);
-            const languages::Place &at = now.open() ? languages::WINDOW : languages::BUTTON;
+            const languages::Place at = now.open() ? now.window() : languages::BUTTON;
             compose::Piece &one = a.pieces[a.piece_count++] = {};
             sources[one.source = compose::OWN] = picture, one.from = {0, 0, float(at.w), float(at.h)}, one.to = {float(at.x), float(at.y), float(at.w), float(at.h)};
         }
@@ -776,6 +776,14 @@ void game_main() {
     open_dump(dump_path);
     const frontend::KnownDump *known = frontend::find_dump(dump().program_id());
     if (!known) fatal("not a game Clockwork knows");
+    {
+        const languages::Set there = languages::in_game([](uint64_t at, void *to, uint32_t size) { return dump().read_romfs(at, to, size) == size; }) & languages::of_console(known->region);
+        std::string all;
+        for (int i = 0; i < languages::COUNT; i++) all += there >> i & 1 ? std::string(" ") + languages::ALL[i].code : "";
+        LOG("language: %s has%s", known->binary, all.c_str());
+        std::lock_guard lk(director_lock);
+        language_menu = languages::Menu(languages::within(there, language_menu.taken()), there);
+    }
     mods::apply(dump(), known->game, dump().program_id());
     mem::init();
     static GameImage game = load_game();
@@ -807,11 +815,12 @@ const GameModule &from_file() {
     static const GameModule game = [] {
         static const GameHost host = {GAME_MODULE_VERSION, recomp_svc, recomp_call_indirect, recomp_unhandled, recomp_coproc};
         GameModule found{};
+        found.count = GAME_MODULE_HAS_ROOM;
         GameHandshake with = {&host, &found};
         const HMODULE file = LoadLibraryA(std::getenv("GAME_FILE"));
         auto start = file ? reinterpret_cast<int (*)(unsigned, const void *)>(reinterpret_cast<void *>(GetProcAddress(file, "module_start"))) : nullptr;
         if (!start || start(sizeof with, &with) != 0 || found.magic != GAME_MODULE_MAGIC || !found.functions) fatal("GAME_FILE: it doesn't load");
-        LOG("game code: from a file of its own, for %s, %u functions", found.binary, found.count);
+        LOG("game code: from a file of its own, for %s, made from %016llx, %u functions", found.binary, (unsigned long long)found.programs[0], found.count);
         mem::share_pages(found.page);
         return found;
     }();

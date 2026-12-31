@@ -31,20 +31,31 @@ int file(const Canvas &c, int y, bool there, const std::string &what, const std:
 }
 } // namespace
 
+// "Spectres Psychiques (Europe)"
+static std::string name_of(const frontend::KnownDump &d, bool french) {
+    if (!french) return std::string(d.version) + " (" + frontend::region_name(d.region) + ")";
+    const std::string v = d.version;
+    const char *const region = d.region == frontend::Region::USA ? "États-Unis" : d.region == frontend::Region::JPN ? "Japon" : d.region == frontend::Region::KOR ? "Corée" : "Europe";
+    return (v == "Psychic Specters" ? "Spectres Psychiques" : v == "Bony Spirits" ? "Esprits farceurs" : v == "Fleshy Souls" ? "Fantômes bouffis" : v) + " (" + region + ")";
+}
+
 void missing(const Canvas &c, const home::Files &f, bool french) {
     using F = home::Files;
     int y = top(c, french ? "Il manque des fichiers du jeu" : "Some files of the game are missing");
     y = c.paragraph(Font::SMALL, LEFT, float(y), WIDE, french ? "Cette application ne contient aucun fichier du jeu : chacun apporte les siens, faits à partir de sa propre cartouche."
                                                               : "Nothing of the game is in this application: you bring your own files, made from your own cartridge.", DIM) + 12;
     // where they go: said in full, as VitaShell shows it
-    const std::string parts = f.dump.extension() == ".000" ? "" : french ? "   (ou en morceaux : .000, .001...)" : "   (or in parts: .000, .001...)";
-    std::string how = french ? "La cartouche copiée avec GodMode9 et déchiffrée." : "The cartridge, copied with GodMode9 and decrypted.";
+    std::string how = french ? "La cartouche copiée avec GodMode9 et déchiffrée : n'importe quelle version de Yo-kai Watch 2, sous le nom que vous voulez."
+                             : "The cartridge, copied with GodMode9 and decrypted: any version of Yo-kai Watch 2, under any name.";
     if (f.state == F::UNREADABLE) how = f.about + (french ? " est chiffré, incomplet, ou d'un autre type : déchiffrez-le avec GodMode9." : " is encrypted, cut short or something else: decrypt it with GodMode9.");
-    if (f.state == F::OTHER) how = f.about + (french ? ". Il faut Psychic Specters, version européenne." : ". This needs Psychic Specters, the European version.");
-    y = file(c, y, f.has_dump, french ? "La copie de votre cartouche" : "The copy of your cartridge", f.dump.generic_string() + (f.has_dump ? "" : parts), how, f.state == F::UNREADABLE || f.state == F::OTHER);
+    if (f.state == F::OTHER) how = f.about + (french ? ". Il faut une version de Yo-kai Watch 2." : ". This needs a version of Yo-kai Watch 2.");
+    y = file(c, y, f.has_dump, (french ? "La copie de votre cartouche" : "The copy of your cartridge") + (f.version ? (french ? " : " : ": ") + name_of(*f.version, french) : std::string()),
+             f.has_dump ? f.dump.generic_string() : f.dump.generic_string() + (french ? "jeu.3ds   (ou en morceaux : .000, .001...)" : "game.3ds   (or in parts: .000, .001...)"), how, f.state == F::UNREADABLE || f.state == F::OTHER);
     how = french ? "Fait sur votre PC, depuis cette copie, par vita\\build_game.ps1 (voir le README)." : "Made on your PC, from that copy, by vita\\build_game.ps1 (see the README).";
-    if (f.state == F::BAD_CODE) how = (french ? "Il ne se charge pas : copie incomplète, ou fichier fait pour une autre version de l'application. Refaites-le. (" : "It doesn't load: cut short, or made for another version of this application. Make it again. (") + f.about + ")";
-    file(c, y, f.has_code && f.state != F::BAD_CODE, french ? "Le code du jeu" : "The code of the game", f.code.generic_string(), how, f.state == F::BAD_CODE);
+    if (!f.version) how = french ? "Fait sur votre PC, depuis cette copie, par vita\\build_game.ps1, qui lui donne son nom." : "Made on your PC, from that copy, by vita\\build_game.ps1, which gives it its name.";
+    if (f.state == F::BAD_CODE) how = (french ? "Il ne se charge pas : copie incomplète, ou fichier fait pour une autre version. Refaites-le. (" : "It doesn't load: cut short, or made for another version. Make it again. (") + f.about + ")";
+    const bool nameless = !f.version && !f.has_code;
+    file(c, y, f.has_code && f.state != F::BAD_CODE, french ? "Le code de cette version du jeu" : "The code of that version of the game", f.code.generic_string() + (nameless ? "yw2....suprx" : ""), how, f.state == F::BAD_CODE);
     leave(c, french, french ? "Puis relancez le jeu." : "Then start the game again.");
 }
 

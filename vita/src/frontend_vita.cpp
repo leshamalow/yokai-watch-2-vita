@@ -376,7 +376,7 @@ void add_menu(hud::Arrangement *to, backend::Image **sources) {
         for (int y = 0; y < languages::WINDOW.h; y++) std::memcpy(p + y * stride, px.data() + y * languages::WINDOW.w, size_t(languages::WINDOW.w) * 4);
         backend::written(picture), drawn = look;
     }
-    const languages::Place &at = now.open() ? languages::WINDOW : languages::BUTTON;
+    const languages::Place at = now.open() ? now.window() : languages::BUTTON;
     compose::Piece &p = to->pieces[to->piece_count++] = {};
     sources[p.source = compose::OWN] = picture;
     p.from = {0, 0, float(at.w), float(at.h)}, p.to = {float(at.x), float(at.y), float(at.w), float(at.h)};
@@ -474,6 +474,17 @@ void play_audio(const int16_t *samples, int frames) {
 } // namespace frontend
 
 namespace frontend_vita {
+
+void languages_are(languages::Set there) {
+    std::lock_guard lk(director_lock);
+    const int wanted = language_menu.taken(), have = languages::within(there, wanted);
+    language_menu = languages::Menu(have, there); // with one or none there is no button
+    if (there) frontend::settings().language = languages::ALL[have].ctr;
+    std::string all;
+    for (int i = 0; i < languages::COUNT; i++)
+        if (there >> i & 1) all += std::string(" ") + languages::ALL[i].code;
+    LOG("language: the game has%s; it starts in %s", all.empty() ? " one of its own" : all.c_str(), there ? languages::ALL[have].code : "that");
+}
 
 static pica::gpu::Mode read_gpu_mode() {
     SceCtrlData pad{};

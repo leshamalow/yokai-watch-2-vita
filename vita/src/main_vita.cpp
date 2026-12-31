@@ -1,5 +1,5 @@
-// The Vita's entry point: replaces runtime/src/main.cpp and the launcher. It plays the player's copy of the game it was built for, with the code the
-// player has made from it, both in ux0:data/ykw2/rom (home.h); without them it says what is missing. Built for no game, it runs the self-tests.
+// The Vita's entry point: replaces runtime/src/main.cpp and the launcher. It plays the player's copy of the game, whatever version that is, with the code
+// the player has made from it, both in ux0:data/ykw2/rom (home.h); without them it says what is missing. Built for no game, it runs the self-tests.
 // The log is ux0:data/ykw2/log.txt.
 #include "frontend_vita.h"
 #include "gxm/device.h"
@@ -12,6 +12,7 @@
 #include "frontend/games.h"
 #include "game_code_vita.h"
 #include "home.h"
+#include "languages.h"
 #include "kernel/kernel.h"
 #include "loader.h"
 #include "log.h"
@@ -38,7 +39,7 @@ extern "C" {
 int _newlib_heap_size_user = 96 * 1024 * 1024;
 unsigned int sceUserMainThreadStackSize = 1024 * 1024;
 unsigned int _pthread_stack_default_user = 512 * 1024; // every std::thread, guest threads included
-extern const char *const clockwork_binary;
+extern const char *const clockwork_plays; // CMakeLists.txt: a game, as frontend/games.h has it; or nothing, for the self-tests
 }
 
 namespace {
@@ -84,7 +85,8 @@ pica::gpu::Check checked_gpu() {
 void *game_main(void *) {
     perf_vita::join_game_core();
     open_dump(files.dump);
-    const frontend::KnownDump *known = frontend::find_dump(dump().program_id());
+    frontend_vita::languages_are(languages::in_game([](uint64_t at, void *to, uint32_t size) { return dump().read_romfs(at, to, size) == size; }) & languages::of_console(files.version->region));
+    const frontend::KnownDump *known = files.version;
     mods::apply(dump(), known->game, dump().program_id());
     mem::init();
     static GameImage game = load_game();
@@ -113,13 +115,13 @@ int main() {
     std::setvbuf(stderr, nullptr, _IOLBF, 1024);
     setenv("YW2_NO_RECENT", "1", 1); // the in-memory log takes 32 MiB
     log_cfg::init();
-    LOG("Clockwork for PS Vita: %s", clockwork_binary);
+    LOG("Clockwork for PS Vita: %s", *clockwork_plays ? clockwork_plays : "self-tests");
 
-    const bool testing = std::strcmp(clockwork_binary, "clockwork") == 0;
+    const bool testing = !*clockwork_plays;
     if (!testing) {
-        files = home::find(clockwork_binary);
+        files = home::find(clockwork_plays);
         std::string why; // before all else: it takes 18 MB in one piece
-        if (files.state == home::Files::GOOD && !(game_code::is_at(files.code), game_code::load_module(clockwork_binary, &why))) files.state = home::Files::BAD_CODE, files.about = why;
+        if (files.state == home::Files::GOOD && !game_code::load(files.code, *files.version, &why)) files.state = home::Files::BAD_CODE, files.about = why;
     }
     start_log_writer();
     frontend_vita::init();

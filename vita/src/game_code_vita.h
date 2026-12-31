@@ -1,6 +1,8 @@
 #pragma once
+#include "frontend/games.h"
 #include "game_code.h"
 
 namespace game_code {
-void is_at(const std::filesystem::path &path); // where load_module() finds the file: beside the dump (home.h)
+// from the file beside the dump (home.h), for that version of the game; false: `why` says what is wrong
+bool load(const std::filesystem::path &path, const frontend::KnownDump &version, std::string *why);
 }

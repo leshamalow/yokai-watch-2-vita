@@ -9,12 +9,18 @@ int module_start(unsigned size, const void *args) {
     GameHandshake with;
     if (size != sizeof with) return 1; /* SCE_KERNEL_START_NO_RESIDENT */
     memcpy(&with, args, sizeof with);
-    with.module->magic = GAME_MODULE_MAGIC, with.module->version = GAME_MODULE_VERSION;
+    const int room = with.module->count == GAME_MODULE_HAS_ROOM;
+    with.module->magic = GAME_MODULE_MAGIC, with.module->version = GAME_MODULE_VERSION, with.module->count = 0;
     if (with.host->version != GAME_MODULE_VERSION) return 0; /* the runtime says so */
     host = *with.host;
     static const char binary[] = GAME_BINARY;
     memcpy(with.module->binary, binary, sizeof binary);
     with.module->functions = recomp_functions, with.module->count = (uint32_t)recomp_function_count, with.module->page = recomp_page;
+#ifndef GAME_PROGRAMS /* vita/CMakeLists.txt has them from what `recomp` was given */
+#define GAME_PROGRAMS 0
+#endif
+    static const uint64_t programs[GAME_MODULE_PROGRAMS] = {GAME_PROGRAMS};
+    if (room) memcpy(with.module->programs, programs, sizeof programs);
     return 0; /* SCE_KERNEL_START_SUCCESS */
 }
 int module_stop(unsigned size, const void *args) { (void)size, (void)args; return 0; }

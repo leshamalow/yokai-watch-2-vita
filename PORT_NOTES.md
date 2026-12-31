@@ -7,8 +7,9 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 
 | En bref | |
 |---|---|
-| La copie de la cartouche | `ux0:data/ykw2/rom/yw2_eur.3ds`, entière ou en morceaux (`.000`, `.001`...) |
-| Le code du jeu, fait sur PC par `vita\build_game.ps1` | `ux0:data/ykw2/rom/yw2_eur.suprx` |
+| La copie de la cartouche | `ux0:data/ykw2/rom/yw2_eur.3ds`, entière ou en morceaux (`.000`, `.001`...) ; le nom est libre |
+| Le code du jeu, fait sur PC par `vita\build_game.ps1` | `ux0:data/ykw2/rom/yw2_eur.suprx` ; un nom par version |
+| L'application | `yokai-watch-2-vita.vpk`, une seule pour toutes les versions de Yo-kai Watch 2 |
 | Changer de langue | **SELECT** sur l'écran titre, ou le bouton « Langue » ; gardée dans `ux0:data/ykw2/config.txt` |
 | Purification | s'affiche en 30 à 50 ms, au lieu de 1 000 ms |
 
@@ -987,7 +988,7 @@ joueur, une illustration de LEVEL-5 en icône. Ouvert le 31 décembre :
 
 | | Avant | Maintenant |
 |---|---|---|
-| `yw2_eur.vpk` | 11 629 756 octets | **1,24 Mo** |
+| Le VPK | 11 629 756 octets | **1,25 Mo** |
 | Dedans | `eboot.bin` avec tout le code du jeu, `programs.bin`, images | `eboot.bin` (le moteur seul), `param.sfo`, quatre images dessinées par `livearea.ps1`, `template.xml` |
 | Dans `ux0:data/ykw2/rom/` | - | `yw2_eur.3ds` (ou `.000`, `.001`...), **`yw2_eur.suprx`** (10 Mo), `programs.bin` (facultatif) |
 
@@ -1003,6 +1004,21 @@ est tenue à jour par `mem::share_pages`, pour que le code du jeu lise la mémoi
   (`run_module.bat`, puis `GAME_FILE=game.dll`) ; le fichier de la Vita relu comme le fait son noyau (250 282 adresses à corriger, toutes dans le module) ;
   le VPK comparé au code du jeu, traduit et d'origine, par morceaux de 32 octets : aucun des 376 000 essayés ne s'y trouve ; `build_game.ps1` en entier, depuis un clone neuf, sur un programme d'essai sans rien du jeu (`make_demo.py`). **Le chargement sur la console n'a pas encore été vu.**
 
+### Une application pour toutes les versions
+
+Le VPK ne contenait plus rien du jeu, mais restait réglé pour Spectres Psychiques Europe. Il sert maintenant pour les 12 versions de Yo-kai Watch 2 que Clockwork connaît (trois jeux, quatre régions).
+
+- **Reconnaître** : `home::find("yw2")` lit l'identifiant de programme dans chaque copie de `rom/`, quel que soit le nom du fichier, et cherche le code qui va avec (`games.h`). Avec plusieurs copies, celle qui a son
+  code, puis celle que nomme `copy=` dans `config.txt`, puis la première.
+- **Charger le bon code** : Esprits farceurs et Fantômes bouffis partagent un nom de code, mais diffèrent de quelques instructions. Un fichier fait à partir d'un seul planterait avec l'autre. Il
+  porte donc les identifiants des copies dont il vient (`GameModule::programs`), et l'application refuse les autres avec une explication (`home::wrong_code`). `build_game.ps1 -Dump <l'un> -Also <l'autre>` fait un
+  fichier pour les deux. Le contrat n'a pas changé : les `.suprx` du 31 décembre au matin servent toujours, et les nouveaux marchent avec l'application du matin.
+- **Ses langues** : chaque langue a son archive à la racine du jeu (`yw2_lg_fr.fa`, `yw2_lg_engb.fa`...). `languages::in_game` les lit dans la copie (une vingtaine de petites lectures) et ne garde que celles qu'une 3DS de cette région peut
+  avoir (`cfg.cpp`). Le menu n'a que ces lignes-là ; avec une seule langue, pas de bouton.
+- **Vérifié sur PC** : les 12 versions reconnues, chacune avec son code et aucun autre, avec des copies factices (`run_home_test.bat`) ; trois langues comme aux États-Unis, une seule comme au Japon (`run_languages_test.bat`) ; sept langues
+  lues dans la vraie copie européenne, et le jeu rejoué avec l'ancien et le nouveau fichier de code. **Aucune autre version que l'européenne n'a jamais tourné ici** : il faut pour cela quelqu'un qui la possède. Ce
+  qui pourrait manquer : l'affichage reconnaît les écrans à leurs dessins et à quelques textures, relevés sur Spectres Psychiques Europe.
+
 ### Langue du jeu
 
 Le jeu lit la langue une seule fois, au démarrage, dans les réglages de la 3DS (`cfg:u`, bloc `000A0002`). Le port répondait la langue de la Vita, sans choix possible autrement que par
@@ -1011,7 +1027,7 @@ Le jeu lit la langue une seule fois, au démarrage, dans les réglages de la 3DS
 - **Touche : SELECT, sur l'écran titre seulement**, ou un doigt sur le bouton « Langue » en bas à droite. Il ouvre un petit menu : croix ou stick, Rond, Croix, ou le doigt. Rien ne s'ouvre plus tout seul.
 - La langue prise est écrite dans `ux0:data/ykw2/config.txt` (`language=fr`, les autres lignes sont gardées), puis l'application se relance (`sceAppMgrLoadExec`), puisque le jeu ne relit jamais sa langue.
   Sur l'écran titre, rien n'est perdu. Sans cette ligne, c'est la langue de la console. `lang.txt`, de la première version, est encore lu.
-- `languages.cpp` : la liste, le menu et son dessin. Le menu est une image faite par le processeur seulement quand elle change, posée par la puce par-dessus la dernière image du jeu (`compose::OWN`).
+- `languages.cpp` : la liste, celles de la copie, le menu et son dessin. Le menu est une image faite par le processeur seulement quand elle change, posée par la puce par-dessus la dernière image du jeu (`compose::OWN`).
 - Les lettres viennent de DejaVu Sans, en deux tailles (`font.inc`, fait par `tools/font.ps1`) : le port n'avait pas de police.
 - Vérifié sur PC : `run_languages_test.bat` (touches, doigt, ce qui va au jeu ou non, `config.txt`, images), et le bouton et le menu sur le vrai écran titre. Les sept langues donnent sept textes différents (`LANGUAGE=<n>`).
   **Le redémarrage par la console n'a pas encore été vu.**

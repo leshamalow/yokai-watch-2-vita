@@ -28,6 +28,38 @@ int from_word(const std::string &word, int vita) {
     return from_system(vita);
 }
 
+int within(Set there, int wanted) {
+    if (there >> wanted & 1) return wanted;
+    for (int i = 0; i < COUNT; i++) // English is the first
+        if (there >> i & 1) return i;
+    return wanted;
+}
+
+Set in_game(const std::function<bool(uint64_t, void *, uint32_t)> &read) {
+    // the header: where the directories' and the files' tables are. The root is the first directory, and has its files in a chain
+    uint32_t header[10], root[6], file[8];
+    uint16_t name[32];
+    if (!read(0, header, sizeof header) || header[0] != sizeof header || !read(header[3], root, sizeof root)) return 0;
+    Set found = 0;
+    uint32_t at = root[3];
+    for (int guard = 0; at != ~0u && guard < 1000; guard++, at = file[1]) {
+        if (at > header[8] || !read(uint64_t(header[7]) + at, file, sizeof file)) break;
+        const uint32_t letters = std::min<uint32_t>(file[7] / 2, 32);
+        if (!letters || !read(uint64_t(header[7]) + at + sizeof file, name, letters * 2)) continue;
+        std::string s;
+        for (uint32_t i = 0; i < letters; i++) s += name[i] < 128 ? char(name[i] >= 'A' && name[i] <= 'Z' ? name[i] + 32 : name[i]) : '?';
+        const size_t mark = s.find("_lg_"); // "engb", too, is English
+        for (int i = 0; mark != std::string::npos && i < COUNT; i++)
+            if (s.compare(mark + 4, 2, ALL[i].code) == 0) found |= 1u << i;
+    }
+    return found;
+}
+
+Set of_console(frontend::Region region) {
+    constexpr Set AMERICA = 1u << 0 | 1u << 1 | 1u << 3; // English, French, Spanish
+    return region == frontend::Region::EUR ? EVERY : region == frontend::Region::USA ? AMERICA : 0;
+}
+
 // ---- the menu ----
 
 namespace {
@@ -47,9 +79,23 @@ void globe(const Canvas &c, float x, float y, float r, Ink ink) {
 void cross(const Canvas &c, float x, float y, float r, Ink ink) { c.line(x - r, y - r, x + r, y + r, 3, ink), c.line(x - r, y + r, x + r, y - r, 3, ink); }
 } // namespace
 
-int Menu::row(float x, float y) {
-    const int i = int(std::floor((y - float(WINDOW.y + FIRST - (STEP - ROW_H) / 2)) / float(STEP)));
-    return x >= float(WINDOW.x + ROW_X) && x < float(WINDOW.x + ROW_X + ROW_W) && i >= 0 && i < COUNT ? i : -1;
+Place Menu::window() const {
+    const int less = STEP * (COUNT - size(there_));
+    return {WINDOW.x, WINDOW.y + less / 2, WINDOW.w, WINDOW.h - less};
+}
+
+int Menu::row(float x, float y) const {
+    const Place w = window();
+    int n = int(std::floor((y - float(w.y + FIRST - (STEP - ROW_H) / 2)) / float(STEP)));
+    if (x < float(w.x + ROW_X) || x >= float(w.x + ROW_X + ROW_W) || n < 0) return -1;
+    for (int i = 0; i < COUNT; i++)
+        if ((there_ >> i & 1) && n-- == 0) return i;
+    return -1;
+}
+
+void Menu::step(int by) {
+    do at_ = (at_ + by + COUNT) % COUNT;
+    while (!(there_ >> at_ & 1));
 }
 
 bool Menu::act(frontend::Input *in, bool *down, float x, float y, bool title) {
@@ -63,14 +109,14 @@ bool Menu::act(frontend::Input *in, bool *down, float x, float y, bool title) {
     bool ours = open_ || done_, take = false;
     if (done_) ; // the game is about to start again
     else if (!open_) {
-        if (title && ((pressed & BTN_SELECT) || (lands && BUTTON.holds(x, y)))) open_ = ours = true, at_ = current_, on_ = -1, idle_ = *down;
+        if (title && size(there_) > 1 && ((pressed & BTN_SELECT) || (lands && BUTTON.holds(x, y)))) open_ = ours = true, at_ = current_, on_ = -1, idle_ = *down;
     } else {
-        if ((pressed | by_stick) & BTN_UP) at_ = (at_ + COUNT - 1) % COUNT;
-        if ((pressed | by_stick) & BTN_DOWN) at_ = (at_ + 1) % COUNT;
+        if ((pressed | by_stick) & BTN_UP) step(-1);
+        if ((pressed | by_stick) & BTN_DOWN) step(1);
         if (*down && !idle_) {
             on_ = row(x, y);
             if (on_ >= 0) at_ = on_;
-            else if (lands && !WINDOW.holds(x, y)) open_ = false; // beside it
+            else if (lands && !window().holds(x, y)) open_ = false; // beside it
         } else if (lifts && !idle_ && on_ >= 0) take = true;
         take |= (pressed & BTN_A) != 0;
         if (pressed & (BTN_B | BTN_SELECT)) open_ = false;
@@ -103,13 +149,15 @@ void Menu::draw(const Canvas &c) const {
         globe(c, left - 21, h / 2, 10.5f, SUN);
         return c.write(Font::SMALL, left, 7, now.word, PALE);
     }
-    const float w = float(WINDOW.w), h = float(WINDOW.h);
+    const float w = float(window().w), h = float(window().h);
     c.round(0, 0, w, h, 22, PALE), c.round(3, 3, w - 6, h - 6, 19, NIGHT);
     globe(c, 46, 34, 13, SUN);
     c.write(Font::BIG, 72, 17, l.title, PALE);
     c.write(Font::SMALL, ROW_X, 54, l.note, DIM);
+    int rows = 0;
     for (int i = 0; i < COUNT; i++) {
-        const float y = float(FIRST + STEP * i);
+        if (!(there_ >> i & 1)) continue;
+        const float y = float(FIRST + STEP * rows++);
         const bool lit = i == at_;
         c.round(ROW_X, y, ROW_W, ROW_H, 12, lit ? SUN : GLASS);
         c.write(Font::BIG, ROW_X + 22, y + 5, ALL[i].name, lit ? DARK : PALE);
@@ -118,7 +166,7 @@ void Menu::draw(const Canvas &c) const {
             c.line(x - 8, m, x - 2, m + 6, 3.4f, lit ? DARK : SUN), c.line(x - 2, m + 6, x + 9, m - 7, 3.4f, lit ? DARK : SUN);
         }
     }
-    const float low = float(FIRST + STEP * COUNT) + 8;
+    const float low = float(FIRST + STEP * rows) + 8;
     c.ring(ROW_X + 12, low + 13, 8, 2.8f, RED), c.write(Font::SMALL, ROW_X + 30, low, l.take, PALE);
     const float x = w - ROW_X - Canvas::measure(Font::SMALL, l.leave);
     cross(c, x - 18, low + 13, 6.5f, BLUE), c.write(Font::SMALL, x, low, l.leave, PALE);
