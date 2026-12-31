@@ -63,3 +63,6 @@ eboot.bin
 *.pdb
 *.exe
 __pycache__/
+
+# what vita/tests/languages_test draws
+/language_*.png

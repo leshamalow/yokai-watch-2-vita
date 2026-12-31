@@ -118,6 +118,8 @@ Le jeu démarre dans la langue de la PS Vita (en anglais s'il ne l'a pas), sans 
 *Spectres Psychiques* en Europe. S'il n'y en a qu'une, il n'y a pas de bouton.
 
 - **Pour en changer** : sur l'écran titre, **SELECT** ou le bouton « Langue ». Le jeu redémarre dans la langue choisie, et la garde. Votre partie n'est pas touchée.
+<img src="docs/captures/langue.png" width="260" alt="Le menu des langues, sur l'écran titre">
+
 - **Par fichier** : une ligne `language=fr` dans `ux0:data/ykw2/config.txt`, avec `en`, `fr`, `de`, `es`, `it`, `nl`, `ru` si votre version l'a, ou `auto` pour celle de la console.
 
 ## Réglages
