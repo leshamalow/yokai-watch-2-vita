@@ -223,6 +223,10 @@ static void tracks() {
         std::vector<Flat> over = {{1, UI, 240, 42, 2, 278, 238}};
         for (int i = 0; i < 9; i++) over.push_back({1, UI, 72, 54, 45, 120, 111});
         picture(1, over), check(!tracker.sight().busy && !tracker.sight().task, "a wheel without its orders, once a battle is over, has nothing to do");
+        picture(0, {{0, FACE, 6, 14, 22, 23, 108}, {0, 9, 6, 22, 229, 127, 238}}), picture(1, wheel);
+        check(tracker.sight().boss, "the gauge of a large one, upright on the left");
+        picture(0, bars), picture(1, wheel);
+        check(!tracker.sight().boss, "which isn't there otherwise");
         picture(1, {{1, 4, 6, 2, 208, 78, 240}});
         check(tracker.sight().lens_back && !tracker.sight().map, "the lens has a way back");
         picture(0, {{0, FACE, 42, 123, 62, 193, 132}, {0, FACE, 132, 112, 51, 204, 143}}), picture(1, {{1, 4, 6, 2, 208, 78, 240}});
@@ -757,13 +761,37 @@ int main(int argc, char **argv) {
     for (int y = 60; y < 400; y++)
         for (int x = 180; x < 940; x++) covered += rows[size_t(y) * compose::WIDTH + x] != bare[size_t(y) * compose::WIDTH + x];
     check(!covered, "a battle's middle and right side are the game's alone");
+    { // with a large one's gauge on the left all of it goes to the right, in the fight, in a game and with a window over it
+        hud::Arrangement left = {}, right = {};
+        for (hud::Overlay o : {hud::FIGHTING, hud::TOUCHING, hud::PANEL}) {
+            hud::Sight s = battle;
+            s.choosing = o == hud::TOUCHING, s.busy = o == hud::PANEL;
+            player.right = false, hud::arrange(o, s, player, &left), player.right = true, hud::arrange(o, s, player, &right);
+            check(left.piece_count == right.piece_count && left.spot_count == right.spot_count, "the same things on either side");
+            bool same = true, clear = true;
+            int moved = 0;
+            for (int i = 0; i < left.piece_count; i++) {
+                const compose::Box &l = left.pieces[i].to, &r = right.pieces[i].to;
+                const bool stays = l.x == r.x, over = std::fabs(r.x + r.w - (compose::WIDTH - l.x)) < 0.01f;
+                same &= (stays || over) && l.y == r.y && l.w == r.w && l.h == r.h, moved += !stays;
+                clear &= i == 0 || r.x > 62 || r.y > 250 || r.x + r.w < 24;
+            }
+            for (int i = 0; i < left.spot_count; i++) same &= left.spots[i].touches.x == right.spots[i].touches.x && left.spots[i].order == right.spots[i].order && left.spots[i].button == right.spots[i].button;
+            check(same && moved > 0, "as far from that edge as from the other");
+            check(clear, "and nothing over the gauge");
+            if (a = right; o == hud::FIGHTING) apart();
+            compose_pc(a, pictures, &rows);
+            write_png(folder + "/hud_right_" + hud::OVERLAY_NAMES[o] + ".png", rows.data(), compose::WIDTH, compose::HEIGHT);
+        }
+        player.right = false;
+    }
     for (int i = 0; i < hud::ORDERS; i++) { // the one picked is told from the others
         player.pick = i, hud::arrange(hud::FIGHTING, battle, player, &a), apart();
         int rings = 0;
         for (int k = 0; k < a.piece_count; k++) rings += a.pieces[k].ring == 3.5f;
         check(rings == 1, "one of the orders is picked");
     }
-    player.pick = hud::TARGET, battle.fast = battle.banner = true, player.drop = 62;
+    player.pick = hud::TARGET, battle.fast = battle.banner = true;
     hud::arrange(hud::FIGHTING, battle, player, &a), apart(), compose_pc(a, pictures, &rows);
     write_png(folder + "/hud_fast.png", rows.data(), compose::WIDTH, compose::HEIGHT);
     for (int i = 1; i < a.piece_count; i++) check(a.pieces[i].to.y >= 68 || a.pieces[i].to.x < 160 || a.pieces[i].alpha == 0, "nothing over a line of text above");

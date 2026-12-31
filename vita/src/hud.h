@@ -28,6 +28,8 @@ struct Above { // what the latest picture of the top screen has shown
     bool fast = false;    // the game's sign that the battle goes faster
     bool results = false; // of a battle: six friends around a sign
     uint32_t bars = 0;    // the names and gauges of those in front, one bit each
+    bool boss = false;    // the gauge of a large one, upright along the left edge
+    compose::Box edge;    // the highest thing there is there, for the log
     bool gauge = false;   // around the lens: how far something hidden has been found
     compose::Box gauge_box;
     int leads = 0;        // how many draws all over the screen come first, up to two: a ground and a pattern on it
@@ -90,7 +92,7 @@ struct Sight : Above { // and that of the bottom one
 struct Player { // what is the player's alone, and the game doesn't know of
     int pick = SOULTIMATE; // in the orders at the side
     float zoom = 1.3f;     // of the map: how large one of its pixels is
-    float drop = 0;        // how far the signs in the upper corner make way for a line of text
+    bool right = false;    // what a battle has at the side is on the right: the gauge of a large one is on the left
     float gauge = 0;       // how much of the lens's gauge is there, as it comes and goes; and where it was last
     compose::Box gauge_box;
     float drift = 0;       // how far a menu's pattern has come, in its own pixels
@@ -174,7 +176,6 @@ struct Arrangement {
     int piece_count = 0, spot_count = 0;
 };
 compose::Box touched(int order); // where an order is, on the bottom screen
-compose::Box order_place(int order); // and on the console's
 // for the picture of the top screen under everything else, `overlay` over it: all there at `strength` 1, nothing at 0
 void arrange(Overlay overlay, const Sight &sight, const Player &player, Arrangement *to, float strength = 1);
 void progress(Arrangement *to, float share); // over that, along the lower edge: how far something has come

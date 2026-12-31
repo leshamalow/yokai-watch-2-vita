@@ -245,6 +245,9 @@ Plan Tracker::signs(const Flat &f) {
         }
         bool fast = f.vertices == 6 && near_to(f.x0, 350) && near_to(f.y0, 26) && near_to(f.x1, 385) && near_to(f.y1, 46);
         above_.fast |= fast;
+        // nothing else in a battle is upright: 15 to 21 across and 27 to 107 down, with a face over it
+        if (f.vertices <= 54 && w >= 3 && w < 26 && h >= 50 && h < 160 && f.x0 >= 0 && f.x1 < 60 && f.y0 >= 0 && f.y0 < 70) above_.boss = true;
+        if (f.x1 < 80 && w < 40 && h > above_.edge.h && h < 230) above_.edge = {f.x0, f.y0, w, h};
         if (f.vertices >= 96 && f.vertices <= 180 && near_to(w, 92, 1) && near_to(h, 92, 1)) above_.gauge = true, above_.gauge_box = {f.x0, f.y0, w, h}; // 96, and six for each part that is lit
         if (f.vertices == 24 && near_to(f.x0, 0) && near_to(f.x1, 400) && near_to(f.y0, 211) && near_to(f.y1, 243)) objective_ = true;
         if (objective_ && f.y0 > 209) return plan.high = THIN, plan.foot = 240, plan.skip = talked_, plan; // and what is written on it; never over what someone says
@@ -373,11 +376,13 @@ constexpr float ACROSS = 2.4f, DOWN = 544.0f / 240; // from the top screen's pix
 
 struct Builder {
     Arrangement &a;
+    bool right = false; // each thing as far from the right edge as it would be from the left one, but not itself turned around
+    Box side(Box to) const { return right ? Box{compose::WIDTH - to.x - to.w, to.y, to.w, to.h} : to; }
     Piece *piece(compose::Source source, Box from, Box to, float radius = 0, float alpha = STRENGTH) {
         if (a.piece_count >= compose::PIECES) return &a.pieces[compose::PIECES - 1];
         Piece &p = a.pieces[a.piece_count++];
         p = {};
-        p.source = source, p.from = from, p.to = to, p.radius = radius, p.alpha = alpha;
+        p.source = source, p.from = from, p.to = side(to), p.radius = radius, p.alpha = alpha;
         return &p;
     }
     // with the lines around it, the dark one outside of `to`
@@ -404,7 +409,7 @@ struct Builder {
     }
     Spot *spot(Box place, Box touches) {
         if (a.spot_count >= int(std::size(a.spots))) return &a.spots[std::size(a.spots) - 1];
-        a.spots[a.spot_count] = {place, touches};
+        a.spots[a.spot_count] = {side(place), touches};
         return &a.spots[a.spot_count++];
     }
     void key(Box place, uint32_t button) { spot(place, {})->button = button; }
@@ -514,7 +519,7 @@ void asking(const Sight &s, Builder b) {
 // ---- a battle ----
 
 // The orders at the side, one below the other, each a pill cut out of the corner that has its name; the Zero Button below them, between what
-// stops the battle and what makes it faster. All of it is on the left: on the right is the gauge of whoever is fought
+// stops the battle and what makes it faster. All of it is on one side: on the right while a large one's gauge is on the left (Player::right)
 constexpr Box DOCK = {MARGIN, 92, 133, 44}; // the first
 constexpr float DOCK_STEP = 49, ZERO_R = 27, LAST_ROW = DOCK.y + 4 * DOCK_STEP + 3 + ZERO_R, SMALL_R = 19;
 constexpr float PAUSE_X = DOCK.x + 13, FAST_X = DOCK.x + DOCK.w - 14;
@@ -591,13 +596,15 @@ void fighting(const Sight &s, const Player &player, Builder b) {
     b.glass({left, row - HIGH / 2, wide, HIGH}, HIGH / 2);
     if (all) b.band({compose::WIDTH / 2.0f - 1, row - 12, 2, 24}, 1, 0.9f, 0.9f, 0.96f, 0.5f);
     const Dock dock(s, player);
-    dock.ground(b);
+    Builder d = b;
+    d.right = player.right;
+    dock.ground(d);
     auto small = [&](float x, float r) { return Box{x - r, LAST_ROW - r, 2 * r, 2 * r}; };
     if (!s.ready) {
-        if (s.fast) b.band(small(FAST_X, SMALL_R + 4), SMALL_R + 4, 1, 0.55f, 0.2f, 0.9f);
-        b.glass(small(FAST_X, SMALL_R), SMALL_R);
+        if (s.fast) d.band(small(FAST_X, SMALL_R + 4), SMALL_R + 4, 1, 0.55f, 0.2f, 0.9f);
+        d.glass(small(FAST_X, SMALL_R), SMALL_R);
     }
-    b.glass(small(PAUSE_X, SMALL_R), SMALL_R);
+    d.glass(small(PAUSE_X, SMALL_R), SMALL_R);
 
     in_front(s, b, true);
     auto x_of = [&](int place) { return left + (all ? 13 : 5) + STEP * (float(all ? place : place - 3) + 0.5f) + (all ? place < 3 ? -4 : 4 : 0); };
@@ -606,18 +613,18 @@ void fighting(const Sight &s, const Player &player, Builder b) {
         const Point &p = SOULS[i];
         b.piece(compose::BOTTOM, {p.x - 11, p.y - 11, 22, 22}, {x_of(i) - 24, row + 1, 18, 18}, 9);
     }
-    dock.orders(b);
+    dock.orders(d);
 
-    dock.keys(b);
+    dock.keys(d);
 
     b.mark(marks::KEY_L, left - 17, row), b.key({left - 42, row - 26, 41, 50}, frontend::BTN_L);
     b.mark(marks::KEY_R, left + wide + 17, row), b.key({left + wide + 1, row - 26, 41, 50}, frontend::BTN_R);
     if (!s.ready) {
-        b.mark(marks::FAST, FAST_X + 1, LAST_ROW + 1, 24), b.mark(marks::TRIANGLE, FAST_X + 12, LAST_ROW - 17, 22);
-        b.key({FAST_X - 22, LAST_ROW - 29, 50, 58}, frontend::BTN_X);
+        d.mark(marks::FAST, FAST_X + 1, LAST_ROW + 1, 24), d.mark(marks::TRIANGLE, FAST_X + 12, LAST_ROW - 17, 22);
+        d.key({FAST_X - 22, LAST_ROW - 29, 50, 58}, frontend::BTN_X);
     }
-    b.mark(marks::PAUSE, PAUSE_X, LAST_ROW + 1, 22, 0.95f), b.mark(marks::KEY_START, PAUSE_X, LAST_ROW - 20, 17);
-    b.key({0, LAST_ROW - 29, 50, 58}, frontend::BTN_START);
+    d.mark(marks::PAUSE, PAUSE_X, LAST_ROW + 1, 22, 0.95f), d.mark(marks::KEY_START, PAUSE_X, LAST_ROW - 20, 17);
+    d.key({0, LAST_ROW - 29, 50, 58}, frontend::BTN_START);
 }
 
 // Aiming at an enemy: the sight and whom it is on are the top screen's. The bottom one's two buttons, below the gauges. A finger
@@ -633,11 +640,12 @@ void aiming(const Sight &s, Builder b) {
 
 // What an order asks of the finger, at the side over the fight: the round of the watch, cut out of the bottom screen. Whom it is for, on the
 // wheel, or a game: to trace, to turn, to touch
-void touching(const Sight &s, Builder b) {
+void touching(const Sight &s, const Player &player, Builder b) {
     if (!s.choosing && !s.charging) return;
     constexpr float R = 158, X = MARGIN + R, Y = 16 + R; // down to where the first gauge begins
     float r = s.charging ? 113.0f : 119.0f;
     in_front(s, b);
+    b.right = player.right;
     b.disc({160 - r, 120 - r, 2 * r, 2 * r}, X, Y, R, 4)->alpha = 1;
     constexpr float TIMES = 1.2f;
     constexpr Box BACK = {X + R - 34, Y + R - 46 * TIMES, 74 * TIMES, 46 * TIMES}, LABEL = {X + R - 46, 16, 86 * TIMES, 32 * TIMES};
@@ -649,11 +657,12 @@ void touching(const Sight &s, Builder b) {
 
 // Whatever else a battle has on the bottom screen, all of it in a window over the fight, as large as the round above and where that is:
 // the things to use, what is new and what nobody has seen yet. The console never leaves the fight for it
-void panel(const Sight &s, Builder b) {
+void panel(const Sight &s, const Player &player, Builder b) {
     if (!s.busy) return;
     constexpr float TIMES = 1.4f;
     constexpr Box PLACE = {MARGIN, MARGIN, 320 * TIMES, 240 * TIMES};
     in_front(s, b);
+    b.right = player.right;
     b.framed(compose::BOTTOM, {0, 0, 320, 240}, PLACE, 16)->alpha = 1;
     b.spot(PLACE, {0, 0, 320, 240});
 }
@@ -807,8 +816,6 @@ Box touched(int i) {
     return {CORNERS[i].x - 14, CORNERS[i].y - 7, 28, 14};
 }
 
-Box order_place(int i) { return order_box({}, i); }
-
 void progress(Arrangement *to, float share) {
     Builder b{*to};
     constexpr float HIGH = 5;
@@ -827,8 +834,8 @@ void arrange(Overlay overlay, const Sight &sight, const Player &player, Arrangem
     if (overlay == ASKING) asking(sight, b);
     if (overlay == FIGHTING) fighting(sight, player, b);
     if (overlay == AIMING) aiming(sight, b);
-    if (overlay == TOUCHING) touching(sight, b);
-    if (overlay == PANEL) panel(sight, b);
+    if (overlay == TOUCHING) touching(sight, player, b);
+    if (overlay == PANEL) panel(sight, player, b);
     if (overlay == RESULTS) results(sight, b);
     for (int i = 1; i < to->piece_count && strength < 1; i++) to->pieces[i].alpha *= strength;
 }

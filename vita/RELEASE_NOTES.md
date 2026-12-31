@@ -6,7 +6,7 @@ Première bêta ouverte du portage PS Vita de *Yo-kai Watch 2 : Spectres Psychiq
 Vous fabriquez le vôtre avec votre cartouche, en une commande ; le [README](../README.md) explique comment (20 à 30 minutes, sans rien envoyer).
 
 ## Dans cette version
-- Combat entièrement sur un écran : ordres, Âmultime, purification, objets et pause par-dessus la scène, tout à gauche ; la droite reste libre.
+- Combat entièrement sur un écran : ordres, Âmultime, purification, objets et pause par-dessus la scène. Le panneau est à gauche, et passe à droite contre un boss pour laisser voir sa barre de vie.
 - Questions, pause et écran de sauvegarde par-dessus la scène ou côte à côte, aux boutons comme au doigt.
 - Choix de la langue au premier lancement : anglais, français, allemand, espagnol, italien, néerlandais, russe.
 - Plus d'écran noir entre un choix et un menu ; programmes graphiques préparés à l'avance.

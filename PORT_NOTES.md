@@ -3,7 +3,7 @@
 Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), commit `118cdca`
 (13 décembre 2026), licence MIT. Travail sur la branche `vita-port` ; `master` est intacte.
 
-## État au 29 décembre 2026
+## État au 31 décembre 2026
 
 | Élément | État |
 |---|---|
@@ -16,6 +16,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Loupe Yo-kai | Marche sur console (29 décembre, 11 h 30) : stencil conforme, Yo-kai attrapé. **Fluide, 28,6 à 30 images par seconde** (journal de 17 h 28), contre 17 à 19 avant la correction : voir « Lenteur de la loupe » |
 | Combats | **Confirmé sur console** : combats lancés par la loupe, gagnés, résultats, retour dans la rue. 28 à 30 images par seconde (journal de 14 h 35) |
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
+| Langue | Choisie par le joueur au premier lancement, sept langues ; vérifiée sur PC |
 | Multijoueur | Non porté |
 
 ## 1. Audit des projets existants
@@ -426,6 +427,8 @@ puis mises en 256 couleurs par `indexed_png.py`. Le bas droite du fond est laiss
 - `TITLE_ID` : **`CLKW00002`**, gardé tel quel. Il est valide (quatre majuscules, cinq chiffres, vérifié par CMake), n'est à aucune autre application de la console, et en changer ferait une deuxième bulle à côté de la première. `CLKW00003` est l'auto-test de la puce.
 - `TITLE` : « Yo-kai Watch 2 ». `APP_VER` : 01.00. `ATTRIBUTE2=12` : budget de mémoire étendu, comme avant, dont le jeu a besoin.
 - `CMakeLists.txt` embarque ces fichiers pour les jeux `yw2_*`. Le VPK a été relu : archive intacte, formats et sommes de contrôle des images, `param.sfo`, et chaque image citée par le modèle est présente.
+- **Les images du joueur** : `livearea_from.ps1` tire les quatre visuels d'une seule image (celle fournie le 31 décembre), `indexed_png.py` les met en 256 couleurs, et `-DCLOCKWORK_ART=<dossier>`
+  les met dans le VPK à la place de ceux du dépôt. Cette image est celle de LEVEL-5 : elle reste sur le PC du joueur, dans `clockwork-build/visuels`.
 - L'image de lancement reste à l'écran jusqu'à la première image du jeu. Une barre jaune en bas de l'écran titre et des menus montre l'avancement des programmes de la puce que la console compile après une mise à jour.
 
 ### Batterie
@@ -481,13 +484,12 @@ autre cœur. Désactivé d'origine sur PC.
 L'image du haut remplit **toute la Vita** (960 x 544, soit 6 % plus large que sur 3DS). Les signes utiles de l'écran du bas sont repris un
 par un et ancrés **sur les côtés et les bords**, avec leur propre transparence. Le centre n'est jamais couvert. La disposition s'inspire du
 mode à un seul écran de *Yo-kai Watch 3* sur PC (ordres empilés à gauche, mini-jeux découpés à gauche, petite carte en bas à gauche), avec les éléments
-de *Yo-kai Watch 2*. Les menus en plein écran mettent les deux écrans **côte à côte** (voir « Menus côte à côte »). L'écran du bas entier ne sert plus qu'à la liste d'objets
-en combat, et sur demande avec **SELECT**.
+de *Yo-kai Watch 2*. Les menus en plein écran mettent les deux écrans **côte à côte** (voir « Menus côte à côte »). L'écran du bas entier ne sert plus que sur demande, avec **SELECT**.
 
 | Le jeu montre | Affiché d'office |
 |---|---|
 | Exploration | Haut, avec la carte compacte en bas à gauche et quatre raccourcis sous le radar |
-| Combat | Haut : ordres à gauche, Yo-kai et réserve en bas, pause et vitesse en haut à droite |
+| Combat | Haut : ordres, bouton M0, pause et vitesse dans un seul panneau à gauche ; Yo-kai et réserve en bas ; rien à droite |
 | Avant le combat, avec un message | Le même ; les six Yo-kai passent au-dessus du message |
 | Choix d'un Yo-kai, mini-jeu (Âmultime, Âmultime M, Purifier) | Haut, avec le **cadran de la montre découpé** à gauche, sa consigne et Retour. Le combat reste visible |
 | Target, et Poke en mode Modèle Zéro | Haut, où se trouve le viseur, avec les boutons du bas : Retour, et épingle pour Target |
@@ -500,7 +502,8 @@ en combat, et sur demande avec **SELECT**.
 | Écran titre, choix du journal, Yo-kai Pad et toutes ses pages, carte des trains | Les deux, **côte à côte** |
 | Question pendant l'exploration, un dialogue ou un combat (Télémir, boutique, oui / non) | Haut, avec la **fenêtre de la question seule**, centrée au-dessus du texte |
 | Message à fermer (loupe) | Haut, où il est écrit. Rond, Croix ou un doigt n'importe où le ferme |
-| Objets en combat | **Bas** |
+| Objets en combat, et tout écran inconnu | Haut, avec l'écran du bas dans un **panneau** à gauche (`PANEL`), à la même échelle que le cadran |
+| Pause (START), dans la rue et en combat | Haut, avec ses réponses au milieu de l'écran |
 
 **Ce qui vient de l'écran du haut** : le radar, le jour ou la nuit, le bandeau « Objectif » (il apparaît quand on s'arrête), les noms, la vie
 et l'âme des trois Yo-kai de devant, le titre et le total des résultats. *Yo-kai Watch 2* les y dessine déjà. Trois retouches : en combat,
@@ -528,6 +531,28 @@ Une question par-dessus deux images plates (scène `DUAL`) s'affiche aussi par-d
 Contrôlé sur PC avec la vraie boutique (sauvegarde du joueur) : ouverture, croix, Rond, Croix, et un doigt sur la deuxième et la troisième
 réponse. Fenêtres inventées à deux, trois et cinq réponses, sans réponse et sans bandeau dans `hud_test`. **Télémir, l'arrêt d'une
 quête et le train n'ont pas été rejoués** ; le jeu emploie la même fenêtre dans la vidéo de Télémir.
+
+#### Combat sans l'écran du bas (nuit du 30 au 31 décembre)
+
+Le journal de la console du 30 décembre au soir montrait 17 passages `battle scene, bottom screen`. Rejoué sur PC à partir de la même sauvegarde,
+avec un pilote qui se bat tout seul (`BATTLER=<ordres>` : `0` Âmultime, `2` purifier, `3` objets, `P` pause) et un relevé de chaque écran nouveau
+(`PARTS=<s>`) :
+
+| Ce que le jeu fait | Ce que le port en faisait | Maintenant |
+|---|---|---|
+| Après le choix d'un Yo-kai, le mini-jeu arrive **par-dessus** la roue ; il repart de même | « un menu inconnu couvre la roue » : écran du bas entier au bout de 0,3 s | Le cadran, sans interruption |
+| Purification réussie : l'anneau s'élargit et disparaît, le résultat reste **3 secondes** sur la roue | L'anneau était le seul signe du mini-jeu : écran du bas entier | Reconnu au fond du mini-jeu (186 sommets, tout l'écran), présent du début à la fin |
+| Fin de combat, gagné ou perdu : la roue reste sans ses quatre ordres | Écran du bas entier au bout de 2,5 s | Le combat seul |
+| Liste d'objets | Écran du bas entier | Panneau sur le combat, 1,4 fois sa taille, tout y est tactile |
+| START : ombre et bandeau en **un seul** dessin de 24 sommets, première réponse haute de 54 au lieu de 41 | Pas reconnu : écran du bas en combat, **rien du tout** dans la rue | Fenêtre au milieu, trois réponses en combat, deux dans la rue |
+
+`Director::home()` ne rend donc plus jamais l'écran du bas en combat, sauf avec SELECT ou `battle=bottom`. `Sight::busy` dit s'il y a quelque chose à montrer dans le panneau.
+
+**La barre de vie d'un boss** est verticale, le long du bord **gauche** de l'écran du haut (environ 15 à 21 en travers, 27 à 107 vers le bas, un visage au-dessus, d'après des images
+du jeu sur 3DS) : la colonne d'ordres la couvrait. Les combats ordinaires n'ont aucun dessin de cette forme (36 relevés). Quand elle est là depuis 0,1 s, **tout ce que le HUD pose sur le côté
+passe à droite** jusqu'à la fin du combat : ordres, M0, pause, vitesse, cadran des mini-jeux, panneau d'objets, zones tactiles comprises (`Builder::right`, `Player::right`). `orders=left` ou
+`orders=right` dans `layouts.txt` fixe un côté. Pause et vitesse, qui étaient en haut à droite, sont de part et d'autre du bouton M0. **Aucun pilote n'est arrivé à un boss** : la
+reconnaissance est vérifiée sur un dessin inventé à ces dimensions. Le journal écrit ce qu'il voit (`layout: along the left edge ...`).
 
 #### Du choix au menu, sans noir
 
@@ -903,6 +928,17 @@ Contrôlé sur PC avec une mémoire réduite (`POOL=30` à `44`) : mêmes écart
 
 **Trace des images en retard.** Toutes les 5 s, le journal donne les images arrivées plus de 50 ms après la précédente, avec ce qui a pris
 ce temps : listes de commandes, programmes, textures, attente de la puce, lecture du dump (`late:` dans `perf_vita.cpp`).
+
+### Langue du jeu
+
+Le jeu lit la langue une seule fois, au démarrage, dans les réglages de la 3DS (`cfg:u`, bloc `000A0002`). Le port répondait la langue de la Vita, sans choix possible autrement que par
+`settings.ini`, et ne connaissait que cinq des sept langues du dump européen : le néerlandais (8) et le russe (10) manquaient dans `cfg.cpp`.
+
+- `languages.cpp` : la liste, la lecture de `lang.txt` (`en fr de es it nl ru`, `auto`, `ask`) et l'écran de choix, dessiné par le processeur avant que la puce ne serve. Rien n'y est propre à la Vita :
+  `vita/tests/run_languages_test.bat` le vérifie et l'écrit en images.
+- Les mots de cet écran sont des images de lettres (`language_names.inc`, faites par `tools/language_names.ps1` avec DejaVu Sans) : le port n'a pas de police.
+- `Settings::load` demande au premier lancement, ou quand SELECT est tenu. `language=` dans `settings.ini` ne sert plus.
+- Vérifié sur PC (`LANGUAGE=<n>`), par la longueur des textes de la rue : sept langues, sept résultats différents. L'écran lui-même n'a pas encore été vu sur la console.
 
 ### Démarrage et mémoire des programmes
 

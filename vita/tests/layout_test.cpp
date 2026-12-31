@@ -363,6 +363,15 @@ int main() {
     sight.charging = sight.begun = sight.task = false, sight.orders = true, see(0.2);
     check(h.overlay() == hud::FIGHTING, "then the orders again");
 
+    // a large one's gauge along the left edge: the orders go to the right, and stay there until the battle is over
+    check(!h.view().player.right, "the orders are on the left");
+    sight.boss = true, see(0.05), check(!h.view().player.right, "for one picture nothing moves"), see(0.3);
+    check(h.view().player.right, "but for the gauge of a large one they make way");
+    hud::arrange(hud::FIGHTING, sight, h.view().player, &a);
+    for (int i = 0; i < a.spot_count; i++)
+        if (a.spots[i].order == hud::PURIFY) t = touch(h, {true, a.spots[i].place.x + 60, a.spots[i].place.y + 20}), check(a.spots[i].place.x > 780 && t.down && t.x < 60 && t.y > 210, "a finger finds them there"), touch(h, {});
+    sight.boss = false, see(2), check(h.view().player.right, "also while the gauge is hidden"), sight.boss = false;
+
     sight.orders = false, see(0.8);
     check(h.shown() == TOP, "what comes between two of them changes nothing");
     sight.task = sight.busy = true, see(0.4);
@@ -509,7 +518,7 @@ int main() {
     explore(other, 1);
     check(other.shown() == TOP, "older versions' choices are ignored");
     Director whole;
-    whole.choose("battle=bottom");
+    whole.choose("battle=bottom\norders=right");
     sight.orders = true;
     for (int i = 0; i < 30; i++) whole.see(sight, now += 1.0 / 60);
     play(whole, 41, 17, 57, 7, 1);

@@ -99,10 +99,16 @@ void Director::see(const hud::Sight &sight, double now) {
     talking_ = now - talked_ < 0.4; // from one line to the next the box may be gone for a moment
     if (overlay() == hud::NONE || (overlay() == hud::EXPLORING && (!sight.map || sight.shaded))) without_ = now;
     strength_ = float(std::clamp((now - without_) / 0.15, 0.0, 1.0));
-    // the map's size and the signs that make way go there in a fifth of a second
+    // the map's size goes there in a fifth of a second
     float share = 1 - std::exp(-float(std::clamp(now - eased_, 0.0, 0.1)) / 0.06f);
     eased_ = now;
-    player_.zoom += (ZOOMS[zoom_] - player_.zoom) * share, player_.drop += ((sight.banner ? 62.0f : 0.0f) - player_.drop) * share;
+    player_.zoom += (ZOOMS[zoom_] - player_.zoom) * share;
+    // Away from a large one's gauge, from when it is there until the battle is over, whatever hides it meanwhile
+    if (scene_ != BATTLE || !sight.boss) upright_ = -1;
+    else if (upright_ < 0) upright_ = now;
+    if (side_ != AUTO) player_.right = side_ == RIGHT;
+    else if (upright_ >= 0 && now - upright_ > 0.1 && finger_ != GAME) player_.right = true;
+    else if (scene_ == FIELD || scene_ == MENU || scene_ == RESULT) player_.right = false;
     player_.gauge += ((sight.gauge ? 1.0f : 0.0f) - player_.gauge) * share;
     if (sight.gauge) player_.gauge_box = sight.gauge_box;
     player_.drift = float(std::fmod(now * 6.2, 128)); // as fast as the game has it
@@ -269,6 +275,7 @@ void Director::choose(const std::string &lines) {
             for (int k = 0; k < 2; k++)
                 if (line == std::string(SCENE_NAMES[i]) + "=" + SCREEN_NAMES[k]) home_[i] = Screen(k);
         if (line == "hud=off") hud_ = false;
+        if (line == "orders=left" || line == "orders=right") side_ = line == "orders=left" ? LEFT : RIGHT;
     }
 }
 

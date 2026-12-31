@@ -111,6 +111,9 @@ void save_power(layout::Scene scene, const hud::Sight &sight) {
     const bool menu = scene == MENU || scene == BACKDROP || scene == DUAL, talk = scene == QUESTION || (scene == FIELD && (sight.talking || sight.ask.there));
     const bool plain = (scene == CUTSCENE || scene == OTHER) && !sight.scenery; // a film, a title
     perf_vita::now_showing(menu || plain ? power::STILL : talk ? power::TALK : power::PLAY);
+    static int told = 0; // once a battle, and again for a gauge: what is upright along its left edge
+    if (scene != BATTLE) told = 0;
+    else if (const int now = sight.boss ? 2 : sight.edge.h > 45; now > told) told = now, LOG("layout: along the left edge %.0f by %.0f at %.0f, %.0f: %s", sight.edge.w, sight.edge.h, sight.edge.x, sight.edge.y, sight.boss ? "a gauge, the orders go to the right" : "not taken for a gauge");
     static Scene before = SCENES;
     if (scene != before) before = scene, perf_vita::hurry(1.5);
 }

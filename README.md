@@ -51,14 +51,14 @@ Pour signaler un problème : ce que vous faisiez, une photo, et `ux0:data/clockw
 | Radar / vélo | **Croix haut** / **Croix bas** |
 | Zoom de la mini-carte | **Croix gauche** |
 
-| Combat (panneau de gauche) | |
+| Combat (panneau à gauche ; à droite contre un boss, dont la barre de vie est à gauche) | |
 |---|---|
 | Choisir Âmultime, Cible, Purifier ou Objet | **Croix haut / bas** ou stick, puis **Rond** |
 | **M0** (montre Modèle Zéro, quand on l'a) | **Carré** |
 | **Vitesse x2** | **Triangle** |
 | Pause | **START** |
 | Tourner la roue des Yo-kai | **L** et **R** |
-| Mini-jeux, choix d'un Yo-kai | au doigt, sur le cadran à gauche |
+| Mini-jeux, choix d'un Yo-kai | au doigt, sur le cadran |
 | Viser (Cible) | stick ou glisser le doigt, puis Rond |
 
 Tout ce qui est affiché peut aussi être touché.
@@ -109,6 +109,7 @@ Dans `ux0:data/clockwork/layouts.txt`, un par ligne :
 | `detail=0` à `detail=4` | résolution fixe, de 400 x 240 à 960 x 544 |
 | `hud=off` | les écrans de la 3DS entiers, un à la fois |
 | `battle=bottom` | en combat, commencer par la roue entière |
+| `orders=left` ou `orders=right` | le panneau de combat toujours du même côté |
 | `log=full` | un journal plus détaillé |
 
 Vos propres images pour l'écran d'accueil : `vita/tools/livearea_from.ps1`, `vita/tools/indexed_png.py`, puis `-Art <dossier>` dans `build_game.ps1`.
@@ -148,7 +149,7 @@ on a Vita. If a screen looks wrong, **SELECT** shows the whole bottom screen. Re
 | Exploring: Pad, Lens, radar, bike, map size | **Triangle**, **Square** or **Right**, **Up**, **Down**, **Left** |
 | Battle: pick an order, give it | **Up / Down** or the stick, **Circle** |
 | Battle: Model Zero (M0), x2 speed, turn the wheel | **Square**, **Triangle**, **L** and **R** |
-| Mini-games | a finger on the round at the left |
+| Mini-games | a finger on the round at the side |
 
 **Install**: a Vita with HENkaku or Ensō, VitaShell and Sony's shader compiler (`libshacccg.suprx`, which the ShaRKBR33D homebrew installs from your own
 console); 4 GB free; your own decrypted dump; a Windows PC with VitaSDK, Rust, CMake 3.24+ and Ninja. Then:

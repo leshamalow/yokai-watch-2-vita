@@ -832,8 +832,10 @@ void battler(double s, uint32_t *buttons, layout::Finger *finger) {
             for (int i = 0; i < 3; i++) if (phase >= 1.0 + 0.6 * i && phase < 1.15 + 0.6 * i) *buttons |= frontend::BTN_L;
         if (order == 'P') *buttons |= phase > 3.2 && phase < 3.4 ? frontend::BTN_START : 0; // it stops the game
         else if (phase > 3.2 && phase < 3.35) {
-            const compose::Box p = hud::order_place(order - '0');
-            *finger = {true, p.x + p.w / 2, p.y + p.h / 2};
+            static hud::Arrangement a;
+            hud::arrange(hud::FIGHTING, t, director.view().player, &a);
+            for (int i = 0; i < a.spot_count; i++)
+                if (const compose::Box &p = a.spots[i].place; a.spots[i].order == order - '0') *finger = {true, p.x + p.w / 2, p.y + p.h / 2};
         }
     }
     if (state == CHOOSING) {

@@ -113,7 +113,7 @@ public:
     Screen shown() const { return chosen_[scene_] ? Screen(chosen_[scene_] - 1) : home(); }
     hud::Overlay overlay() const;
     View view() const;
-    // one line for each scene to start on another screen, "battle=bottom", or "hud=off"; unknown ones are ignored
+    // one line for each scene to start on another screen, "battle=bottom", or "hud=off", or "orders=right"; unknown ones are ignored
     void choose(const std::string &lines);
 
 private:
@@ -143,6 +143,8 @@ private:
     LensHand hand_;
     void pick(int by); // another of the orders at the side
     hud::Player player_;
+    enum { AUTO, LEFT, RIGHT } side_ = AUTO; // where a battle's orders are: as the player wishes, or away from a large one's gauge
+    double upright_ = -1;   // since when that has been there
     int zoom_ = 1;          // which of the map's sizes
     double eased_ = 0;      // when the two above were moved on last
     double tapped_ = -1;    // when an order was given by a button, which the game has as a place to touch
