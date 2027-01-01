@@ -11,10 +11,11 @@
 // then counts from there, and battle+<second>:<buttons> from the battle that follows. sweep: from there on, the stick takes the Yo-kai Lens to what is hidden.
 // +<second>:w<degrees>,<length>[,<how far, of 156>] is the stick, after the last goal.
 // <second>:t<x>,<y>,<length> is a finger on the Vita's screen, 960 by 544.
-// Presses last 0.3 s. slow: the game's own code is held up n ms for each ms or two it runs, to get the
+// Presses last 0.3 s, 0.12 for a direction. slow: the game's own code is held up n ms for each ms or two it runs, to get the
 // timing of a slow processor, while the clocks and the drawing keep their pace. profile: from second s on,
 // notes where each guest thread is, 500 times a second, in <data folder>\profile.txt (see profile.py).
 // draws: at second s, lists the draws of 8 frames in <data folder>\draws<s> (numbers only, no pictures).
+// SCRIPT=1 notes what the game's menu scripts ask, and BLASTERS=<s> plays Blasters alone: see them below.
 // Says every 5 s whether the game still draws; when it stops, lists its threads and writes what they
 // last did to <data folder>\recent.txt.
 #include "game_module.h"
@@ -52,6 +53,7 @@
 #include <map>
 #include <mutex>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -73,6 +75,7 @@ struct Press {
     uint32_t buttons;
     double angle = 0, walk = 0; // seconds of the stick, or 0
     double reach = 150;         // how far it is pushed
+    double length() const { return buttons & 0xF0 ? 0.12 : 0.3; } // a menu takes a direction held longer for two
 };
 std::atomic<bool> compare_at_fog{false};
 bool compare_at_stencil = false;
@@ -834,8 +837,63 @@ const GameModule &from_file() {
     return game;
 }
 const bool apart = std::getenv("GAME_FILE");
+
+// SCRIPT=1: what yw2_eur's menu scripts ask of the menu on screen (their instruction 2110), with the answer: how the
+// wireless menus follow their session. Each line four times at most
+constexpr uint32_t ASK_MENU = 0x001ba138, VALUE_OF = 0x00625698;
+RecompFn ask_menu, value_of;
+std::atomic<double> asked[4096]{}; // by number: when it was asked last
+void note_script(Ctx *RECOMP_RESTRICT ctx) {
+    const uint32_t answer = ctx->r[0], vm = ctx->r[1], args = ctx->r[2], count = ctx->r[3];
+    std::string line;
+    uint32_t number = 0;
+    for (uint32_t i = 0; i < count && i < 8; i++) {
+        Ctx with = *ctx;
+        with.r[0] = args + 8 * i, with.r[1] = vm;
+        value_of(&with);
+        if (!i) number = with.r[0] & 4095;
+        char text[16];
+        std::snprintf(text, sizeof text, with.r[0] > 99999 && with.r[0] < 0xFFFF0000u ? " %08x" : " %d", with.r[0]);
+        line += text;
+    }
+    const uint32_t menu = mem::read32(mem::read32(vm + 4) + 4), answers = mem::read32(mem::read32(menu) + 76);
+    static std::set<uint32_t> known;
+    if (known.insert(answers).second) LOG("script: %.2f s, the menu at %08x answers with %08x", seconds(), menu, answers);
+    ask_menu(ctx);
+    asked[answers == 0x004a0b30 ? 2580 : number] = seconds(); // that one is the menu of the Yo-kai
+    char text[80];
+    std::snprintf(text, sizeof text, " -> %d", int(mem::read32(answer + 4)));
+    line += text;
+    static std::map<std::string, int> seen; // by question: how often
+    static std::string last;
+    if (line != last && seen[line]++ < 4) LOG("script: %.2f s,%s", seconds(), line.c_str());
+    last = line;
+}
+// two states of a Blasters mission, called for each picture while they last: a player is down, and the mission is over, whatever its end
+constexpr uint32_t DOWN = 0x0047dd0c, OVER = 0x003d7f5c;
+RecompFn down, over;
+template <uint32_t WHICH> void note_end(Ctx *RECOMP_RESTRICT ctx) {
+    static double last = -60;
+    const uint32_t step = mem::read32(ctx->r[0] + 4);
+    (WHICH == DOWN ? down : over)(ctx);
+    if (step == 0 && seconds() > last + 20) LOG("blasters: %.1f s, %s", seconds(), WHICH == DOWN ? "the player is down" : "the mission ends");
+    last = seconds();
+}
+const RecompEntry *watched(const RecompEntry *all, size_t count) {
+    static std::vector<RecompEntry> copy(all, all + count);
+    for (auto &f : copy)
+        if (f.addr == VALUE_OF) value_of = f.fn;
+        else if (f.addr == ASK_MENU) ask_menu = f.fn, f.fn = note_script;
+        else if (f.addr == DOWN) down = f.fn, f.fn = note_end<DOWN>;
+        else if (f.addr == OVER) over = f.fn, f.fn = note_end<OVER>;
+    return copy.data();
+}
 const RecompEntry *functions() {
     register_host();
+    if (static const bool script = std::getenv("SCRIPT"); script && !apart) {
+        static const RecompEntry *const with = watched(clockwork_linked_functions, *clockwork_linked_function_count);
+        return with;
+    }
     return apart ? from_file().functions : clockwork_linked_functions;
 }
 size_t function_count() { return apart ? from_file().count : *clockwork_linked_function_count; }
@@ -978,16 +1036,16 @@ Input input() {
     for (auto &p : after)
         if (double t = s - found - p.at; found > 0 && t >= 0) {
             if (p.walk > 0 && t < p.walk) in.circle_x = int16_t(p.reach * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(p.reach * std::sin(p.angle / 57.2958));
-            else if (p.walk == 0 && t < 0.3) in.buttons |= p.buttons;
+            else if (p.walk == 0 && t < p.length()) in.buttons |= p.buttons;
         }
     for (auto &p : in_battle)
         if (double t = s - battle - p.at; battle > 0 && t >= 0) {
             if (p.walk > 0 && t < p.walk) in.circle_x = int16_t(p.reach * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(p.reach * std::sin(p.angle / 57.2958));
-            else if (p.walk == 0 && t < 0.3) in.buttons |= p.buttons;
+            else if (p.walk == 0 && t < p.length()) in.buttons |= p.buttons;
         }
     for (auto &p : presses)
         if (p.walk > 0 && s >= p.at && s < p.at + p.walk) in.circle_x = int16_t(150 * std::cos(p.angle / 57.2958)), in.circle_y = int16_t(150 * std::sin(p.angle / 57.2958));
-        else if (p.walk == 0 && s >= p.at && s < p.at + 0.3) in.buttons |= p.buttons;
+        else if (p.walk == 0 && s >= p.at && s < p.at + p.length()) in.buttons |= p.buttons;
     layout::Finger finger;
     if (pen_down) finger = {true, pen[0], pen[1]};
     for (auto &t : taps)
@@ -1071,6 +1129,92 @@ void play_audio(const int16_t *s, int frames) {
         if (s[i]) audible = true;
 }
 } // namespace frontend
+
+// BLASTERS=<second>: from a save that stands where the wireless applications work, opens Blasters in the Yo-kai Pad (third of the lower
+// row), chooses a map and a Yo-kai, plays alone, and leaves. Needs SCRIPT=1, and yw2_eur. Goes by what the game asks, and notes the
+// state of its session (Pia's, through the pointer at SESSION) each time it changes
+namespace blasters {
+constexpr uint32_t SESSION = 0x0081518c;
+bool lately(int number, double within = 0.25) { return game_code::asked[number] > seconds() - within; }
+void press(uint32_t buttons, double after) {
+    roam_buttons = buttons, Sleep(buttons & 0xF0 ? 120 : 250), roam_buttons = 0, Sleep(DWORD(after * 1000));
+}
+void watch() {
+    uint32_t was = 1, error = 0, mine = 0;
+    for (;; Sleep(3)) {
+        auto at = [](uint32_t a) { return a >= 0x00100000 && a < 0x18000000 ? mem::read32(a) : 0; };
+        const uint32_t session = mem::read32(SESSION), core = session ? at(session + 4) : 0, state = core ? at(core + 224) : 0;
+        const uint32_t kind = state ? at(state) : 0, trouble = core ? at(core + 236) : 0;
+        const uint32_t me = core ? at(core + 480) & 0xFFFF : 0;
+        if (kind == was && trouble == error && me == mine) continue;
+        was = kind, error = trouble, mine = me;
+        LOG("session: %.2f s, state %08x (says %08x), I am player %u, last trouble %08x; %08x", seconds(), kind, kind ? mem::read32(kind + 12) : 0, me, trouble, core);
+    }
+}
+void once() {
+    for (auto &when : game_code::asked) when = 0;
+    press(frontend::BTN_X, 2.2);
+    for (uint32_t b : {frontend::BTN_DOWN, frontend::BTN_RIGHT, frontend::BTN_RIGHT}) press(b, 0.5);
+    while (!game_code::asked[2001]) press(frontend::BTN_A, 1.8); // the host's network
+    LOG("blasters: %.1f s, hosting", seconds());
+    if (std::getenv("RECENT")) Sleep(300), log_cfg::save_recent((data / "recent.txt").string().c_str()); // the calls that made it
+    enum { MAP, RULE, YOKAI, START };
+    constexpr int OPENS[] = {3000, 3105, 2580};
+    int row = MAP;
+    auto settled = [] {
+        for (double since = seconds(); seconds() < since + 0.9; Sleep(20)) if (!lately(3104)) since = seconds();
+    };
+    const int missions = std::getenv("MISSIONS") ? std::atoi(std::getenv("MISSIONS")) : 1;
+    for (int want = missions ? MAP : START + 1; want <= START;) {
+        if (want == RULE && !std::getenv("RULE")) want++; // RULE=1: with a rule too (none of the medals')
+        settled();
+        for (; row < want; row++) press(frontend::BTN_DOWN, 0.5);
+        for (; row > want; row--) press(frontend::BTN_UP, 0.5);
+        const double from = seconds();
+        press(frontend::BTN_A, 1.2);
+        int opened = -1;
+        while (opened < 0 && seconds() < from + 4) { // the Yo-kai take two seconds to come
+            for (int i = MAP; i < START; i++) if (game_code::asked[OPENS[i]] >= from) opened = i;
+            if (want == START && game_code::asked[3111] >= from) break;
+            Sleep(20);
+        }
+        LOG("blasters: %.1f s, wanted %d, opened %d", seconds(), want, opened);
+        if (want == START && opened < 0) break;
+        row = opened < 0 ? START : opened;
+        while (!lately(3104)) press(opened == want ? frontend::BTN_A : frontend::BTN_B, 1.2);
+        if (opened == want) want++;
+    }
+    // plays as many missions as MISSIONS says (one), walking about, or standing there (IDLE=1); then leaves, back to the street
+    static const bool idle = std::getenv("IDLE");
+    std::minstd_rand random(std::getenv("WAY") ? std::atoi(std::getenv("WAY")) : 7);
+    for (int played = 1; played <= missions; played++) {
+        const double asked = seconds();
+        for (int i = 0; i < 20 && game_code::asked[2050] < asked - 5; i++) press(frontend::BTN_A, 1.0);
+        LOG("blasters: %.1f s, mission %d %s", seconds(), played, game_code::asked[2050] >= asked - 5 ? "starts" : "doesn't start");
+        const double began = seconds();
+        Sleep(12000);
+        while (game_code::asked[3120] < began) { // the lobby asks that when it opens again
+            const bool playing = director.scene() == layout::FIELD || director.scene() == layout::BATTLE;
+            heading = !idle && playing ? int(random() % 8) : -1;
+            press(frontend::BTN_A, playing ? 0.9 : 1.4);
+        }
+        heading = -1;
+        LOG("blasters: %.1f s, mission %d is over, back in the lobby", seconds(), played);
+        settled();
+        if (played == missions) break;
+        for (int i = MAP; i < START; i++) press(frontend::BTN_DOWN, 0.5); // the same map and Yo-kai
+    }
+    press(frontend::BTN_B, 1.5); // leaves the party: sure? No is the answer it proposes
+    press(frontend::BTN_LEFT, 0.5), press(frontend::BTN_A, 3);
+    for (int i = 0; i < 12 && director.scene() != layout::FIELD; i++) press(frontend::BTN_B, 1.5);
+    LOG("blasters: %.1f s, %s", seconds(), director.scene() == layout::FIELD ? "back in the street" : "it didn't leave");
+}
+void play() {
+    Sleep(DWORD(std::atof(std::getenv("BLASTERS")) * 1000));
+    std::thread(watch).detach();
+    for (int left = std::getenv("ROUNDS") ? std::atoi(std::getenv("ROUNDS")) : 1; left > 0; left--) once(), Sleep(3000); // ROUNDS: how often from the street
+}
+} // namespace blasters
 
 int main(int argc, char **argv) {
     if (argc < 4) return std::puts("headless <dump> <data folder> <seconds> [<second>:<buttons> ...]"), 2;
@@ -1214,6 +1358,7 @@ int main(int argc, char **argv) {
     if (slow) std::thread(slow_down, slow).detach();
     if (roam_from) std::thread(roam, seed).detach();
     if (std::getenv("SPELLS")) std::thread(frontend::spells).detach();
+    if (std::getenv("BLASTERS")) std::thread(blasters::play).detach();
     if (profile_from) std::thread(profile, profile_from).detach();
 
     uint64_t serial = 0, reported = 0;
