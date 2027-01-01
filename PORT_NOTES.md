@@ -446,6 +446,9 @@ puis mises en 256 couleurs par `indexed_png.py`. Le bas droite du fond est laiss
 - `CMakeLists.txt` embarque ces fichiers pour les jeux `yw2_*`. Le VPK a été relu : archive intacte, formats et sommes de contrôle des images, `param.sfo`, et chaque image citée par le modèle est présente.
 - **Les images du joueur** : `livearea_from.ps1` tire les quatre visuels d'une seule image (celle fournie le 31 décembre), `indexed_png.py` les met en 256 couleurs, et `-DCLOCKWORK_ART=<dossier>`
   les met dans le VPK à la place de ceux du dépôt. Cette image est celle de LEVEL-5 : elle reste sur le PC du joueur, dans `clockwork-build/visuels`.
+  Depuis le 1er janvier, une autre image du joueur : un script fait pour elle (`clockwork-build/visuels-source/accueil.py`, hors du dépôt) met les personnages à gauche et fait **du logo le bouton**, détouré sur fond transparent.
+- **La place du bouton ne se règle pas** dans `template.xml` : en style `a1`, la console le met au centre de la page. C'est le fond qui doit y laisser de la place. Elle écrit elle-même « Démarrer » ou « Reprendre » en bas du bouton :
+  rien d'important n'y va, et le mot n'est pas dans l'image. Seul `startup.png` peut être transparent (d'après `Hammerill/livearea-specs`).
 - L'image de lancement reste à l'écran jusqu'à la première image du jeu. Une barre jaune en bas de l'écran titre et des menus montre l'avancement des programmes de la puce que la console compile après une mise à jour.
 
 ### Batterie
