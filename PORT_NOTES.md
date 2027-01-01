@@ -451,7 +451,9 @@ puis mises en 256 couleurs par `indexed_png.py`. Le bas droite du fond est laiss
 - **La place du bouton ne se règle pas** dans `template.xml` : c'est le style qui la donne : au centre avec `a1` (VPK public), à droite avec `psmobile` (celui du joueur, et de VitaShell). Le fond doit y laisser de la place. Elle écrit elle-même « Démarrer » ou « Reprendre » en bas du bouton :
   rien d'important n'y va, et le mot n'est pas dans l'image. Seul `startup.png` peut être transparent (d'après `Hammerill/livearea-specs`).
 - **Page par défaut au lieu de la nôtre** (photo du 1er janvier, 23 h 33, après le passage de `a1` à `psmobile`) : la console montre alors l'icône seule sur un fond à elle. Images et modèle ont la forme de ceux d'applications connues
-  (VitaShell, Adrenaline, VitaDB Downloader). Cause probable, pas prouvée : `content-rev` n'avait pas changé avec le style. Il est passé à 2. D'après cette photo, « Démarrer » couvre les lignes 125 à 158 du bouton.
+  (VitaShell, Adrenaline, VitaDB Downloader), et les fichiers installés sont intacts. Mais `ur0:appmeta/CLKW00002` n'a que l'icône, et `tbl_livearea` de `app.db` n'a pas de ligne pour le jeu, seul des applications de cette console dans ce cas.
+  Il avait été installé d'abord sans page (28 décembre) : les mises à jour n'ont renouvelé que l'icône. À essayer : supprimer la bulle et réinstaller. Les sauvegardes et le dump n'y sont pas, ils sont dans `ux0:data`.
+  D'après cette photo, « Démarrer » couvre les lignes 125 à 158 du bouton.
 - L'image de lancement reste à l'écran jusqu'à la première image du jeu. Une barre jaune en bas de l'écran titre et des menus montre l'avancement des programmes de la puce que la console compile après une mise à jour.
 
 ### Batterie
