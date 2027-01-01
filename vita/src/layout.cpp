@@ -115,6 +115,8 @@ void Director::see(const hud::Sight &sight, double now) {
     if (side_ != AUTO) player_.right = side_ == RIGHT;
     else if (upright_ >= 0 && now - upright_ > 0.1 && finger_ != GAME) player_.right = true;
     else if (scene_ == FIELD || scene_ == MENU || scene_ == RESULT) player_.right = false;
+    if (sight.life) life_ = now;
+    player_.raised = now - life_ < 2; // it may be hidden for a moment
     player_.gauge += ((sight.gauge ? 1.0f : 0.0f) - player_.gauge) * share;
     if (sight.gauge) player_.gauge_box = sight.gauge_box;
     player_.drift = float(std::fmod(now * 6.2, 128)); // as fast as the game has it
@@ -151,7 +153,7 @@ View Director::view() const {
 // (what a battle brought goes on with CIRCLE, and OK is what the bottom screen has for it)
 bool Director::all_act() const { return shown() == ACTS_ON[scene_] || scene_ == QUESTION || scene_ == RESULT || overlay() == hud::ASKING || (scene_ == BATTLE && (overlay() != hud::NONE || (hud_ && battle_ == TASK && home_[BATTLE] == TOP))); }
 
-bool Director::opens(const frontend::Input &game) const { return scene_ == FIELD && !talking_ && !asked() && ((game.buttons & (frontend::BTN_X | frontend::BTN_START)) || game.touching); }
+bool Director::opens(const frontend::Input &game) const { return scene_ == FIELD && !talking_ && !asked() && !player_.raised /* Blasters has a move there */ && ((game.buttons & (frontend::BTN_X | frontend::BTN_START)) || game.touching); }
 
 void Director::pick(int by) {
     int count = sight_.zero ? hud::ORDERS : int(hud::ZERO);

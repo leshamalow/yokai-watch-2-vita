@@ -281,6 +281,14 @@ static void tracks() {
         check(tracker.sight().talking, "someone talking is");
         picture(0, {{0, 9, 18, 0, 211, 400, 243}}), picture(1, map);
         check(!tracker.sight().talking, "which the objective isn't");
+        if (o != hud::RESULTS) { // Blasters, as the game draws it: one's own gauge; what three buttons do
+            const std::vector<Flat> blasters = {{0, 3, 132, 347, 19, 381, 53}, {0, 3, 12, 12, 190, 114, 214}, {0, 3, 6, 43, 206, 103, 212}, {0, 3, 24, 322, 188, 356, 214}, {0, 3, 30, 347, 177, 395, 225}, {0, 3, 6, 363, 193, 379, 209}, {0, 3, 30, 329, 149, 377, 197}, {0, 3, 24, 43, 186, 103, 206}};
+            picture(0, blasters), picture(1, map);
+            check(tracker.sight().life && tracker.sight().map, "one's own gauge is seen in Blasters");
+            std::vector<Flat> without = {blasters.begin() + 3, blasters.end()};
+            picture(0, without), picture(1, map);
+            check(!tracker.sight().life, "nowhere but in Blasters");
+        }
         picture(0, won), picture(1, {{1, 3, 6, 0, 0, 320, 240}, {1, 3, 18, 0, 2, 320, 27}, {1, 3, 30, 80, 6, 240, 23}, {1, 3, 18, 0, 64, 320, 89}});
         check(tracker.sight().menu == hud::NONE, "what a battle brought isn't a menu"), picture(1, wheel), check(tracker.sight().menu == hud::NONE, "nor is a battle"), picture(1, map), check(tracker.sight().menu == hud::NONE, "nor the map");
         for (int i = 0; i < 3; i++) picture(0, won), picture(1, {}), check(tracker.sight().results && !tracker.sight().talking, "and what it brought is, in each picture");
@@ -688,9 +696,9 @@ static void questions(const std::string &folder) {
 }
 
 int main(int argc, char **argv) {
-    tracks();
     std::string folder = argc > 1 ? argv[1] : ".";
     if (!backend::init()) return std::puts("no Direct3D"), 1;
+    tracks();
     menus(folder);
     questions(folder);
     between();
@@ -744,6 +752,19 @@ int main(int argc, char **argv) {
       }
     };
     apart();
+
+    { // Blasters: the same map, but above the player's own gauge, which goes from line 186 to 214 and from column 4 to 114
+        hud::Arrangement street_ = a;
+        player.raised = true, hud::arrange(hud::EXPLORING, sight, player, &a), player.raised = false, apart();
+        check(a.piece_count == street_.piece_count && a.spot_count == street_.spot_count, "in Blasters, all of the same signs");
+        for (int i = 1; i < a.piece_count; i++) {
+            const compose::Box &p = a.pieces[i].to;
+            check(p.x >= 114 * 2.4f || p.y + p.h <= 186 * 544 / 240.0f - 4 || p.y >= 214 * 544 / 240.0f, "none of them over one's own gauge");
+            check(p.y >= 107 * 544 / 240.0f || p.x > 400, "nor as high as that of a large one may be");
+        }
+        for (int i = 0; i < a.spot_count; i++) check(a.spots[i].place.x >= 114 * 2.4f || a.spots[i].place.y + a.spots[i].place.h <= 186 * 544 / 240.0f, "nor a place for a finger");
+        compose_pc(a, pictures, &rows), write_png(folder + "/hud_blasters.png", rows.data(), compose::WIDTH, compose::HEIGHT);
+    }
 
     // the whole area's map above
     sight.area_open = true, hud::arrange(hud::EXPLORING, sight, player, &a), sight.area_open = false, apart();

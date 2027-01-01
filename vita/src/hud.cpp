@@ -44,6 +44,8 @@ constexpr Point CARDS[6] = {{18, 46}, {142, 26}, {266, 46}, {266, 142}, {142, 16
 constexpr float BAR_STEP = 122, BAR_TOP = 186, LIFT = 22;
 // what the player is to do is written along the top screen's lower edge, from pixel 211 on. That band is made thinner
 constexpr float THIN = 0.8f;
+// Blasters' top screen: the player's own gauge in the left corner
+constexpr Box LIFE = {12, 190, 102, 24};
 // a menu's bottom screen: the band of help, what is written on it, the buttons
 constexpr int BUSY = 6; // draws, besides the watch's dial: fewer are only its frame, as while something is seen above
 constexpr float BAND_TOP = 173, BAND_H = 43, TEXT_TOP = 182, BUTTONS_TOP = 208;
@@ -253,6 +255,7 @@ Plan Tracker::signs(const Flat &f) {
         if (f.x1 < 80 && w < 40 && h > above_.edge.h && h < 230) above_.edge = {f.x0, f.y0, w, h};
         if (f.vertices >= 96 && f.vertices <= 180 && near_to(w, 92, 1) && near_to(h, 92, 1)) above_.gauge = true, above_.gauge_box = {f.x0, f.y0, w, h}; // 96, and six for each part that is lit
         if (f.vertices == 24 && near_to(f.x0, 0) && near_to(f.x1, 400) && near_to(f.y0, 211) && near_to(f.y1, 243)) objective_ = true;
+        if (f.vertices == 12 && near_to(f.x0, LIFE.x) && near_to(f.y0, LIFE.y) && near_to(f.x1, LIFE.x + LIFE.w) && near_to(f.y1, LIFE.y + LIFE.h)) above_.life = true;
         if (objective_ && f.y0 > 209) return plan.high = THIN, plan.foot = 240, plan.skip = talked_, plan; // and what is written on it; never over what someone says
         if (now_[0] == RESULTS) return results(f);
         if (now_[0] != FIGHTING && now_[0] != AIMING && now_[0] != TOUCHING && now_[0] != PANEL) return plan;
@@ -426,10 +429,10 @@ struct Builder {
 // when the player stands still
 void exploring(const Sight &s, const Player &player, Builder b) {
     if (!s.map || s.shaded) return;
-    // the map in the lower corner above the objective, the place's name over it between L and R, which turn the camera
+    // the map in the lower corner above the objective, or above the player's own gauge, the place's name over it between L and R, which turn the camera
     constexpr float BAR = 26, EDGE = 4;
-    constexpr Box PANEL = {MARGIN, 334, 232, 150};
-    constexpr Box WINDOW = {PANEL.x + EDGE, PANEL.y + BAR, PANEL.w - 2 * EDGE, PANEL.h - BAR - EDGE};
+    const Box PANEL = {MARGIN, player.raised ? 264.0f : 334.0f, 232, 150};
+    const Box WINDOW = {PANEL.x + EDGE, PANEL.y + BAR, PANEL.w - 2 * EDGE, PANEL.h - BAR - EDGE};
     b.framed(compose::BOTTOM, {160, 27, 0.01f, 0.01f}, PANEL, 12); // the color of the frame there
     // around the player, as large as they want it; while the whole area's is above, what is in the middle of this one
     float enlarged = s.area_open ? 1.0f : player.zoom, w = std::min(WINDOW.w / enlarged, 296.0f), h = std::min(WINDOW.h / enlarged, 164.0f);
@@ -438,7 +441,7 @@ void exploring(const Sight &s, const Player &player, Builder b) {
     float room = PANEL.w - 2 * 32, wide = std::max(s.title[1] - s.title[0] + 4, 20.0f), times = std::min(1.2f, room / wide);
     b.piece(compose::BOTTOM, {(s.title[0] + s.title[1] - wide) / 2, 2, wide, 16}, {PANEL.x + (PANEL.w - wide * times) / 2, PANEL.y + BAR / 2 - 8 * times + 1, wide * times, 16 * times}, 0, 1);
     // its two switches, on its right side: the names of places, and the whole area's map above
-    constexpr float SIDE = WINDOW.x + WINDOW.w - 17;
+    const float SIDE = WINDOW.x + WINDOW.w - 17;
     constexpr struct {
         float x, y, down;
     } SWITCHES[2] = {{307.5f, 47.5f, 18}, {307.5f, 183.5f, 52}};

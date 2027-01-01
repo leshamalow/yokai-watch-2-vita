@@ -149,6 +149,7 @@ private:
     hud::Player player_;
     enum { AUTO, LEFT, RIGHT } side_ = AUTO; // where a battle's orders are: as the player wishes, or away from a large one's gauge
     double upright_ = -1;   // since when that has been there
+    double life_ = -10;     // when the player's own gauge was there last, as all along in Blasters
     int zoom_ = 1;          // which of the map's sizes
     double eased_ = 0;      // when the two above were moved on last
     double tapped_ = -1;    // when an order was given by a button, which the game has as a place to touch

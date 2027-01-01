@@ -27,7 +27,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Fichiers du jeu | **Aucun dans le VPK** (1,2 Mo). Le dump et le code traduit sont dans `ux0:data/ykw2/rom/` : voir « Fichiers du jeu, hors du VPK » |
 | Langue | Celle de la console, ou choisie sur l'écran titre (**SELECT**), sept langues ; confirmée sur console |
-| Blasters, seul | Les missions démarrent, se jouent et reviennent au menu, **vérifié sur PC, à confirmer sur console** : voir « Blasters : « Déconnecté » au lancement » |
+| Blasters, seul | Une mission démarre et se joue jusqu'à sa fin, **confirmé sur console** ; le retour au salon, vu sur PC seulement : voir « Blasters : « Déconnecté » au lancement » |
 | Multijoueur | Non porté ; par où le brancher : même section |
 
 ## 1. Audit des projets existants
@@ -506,6 +506,7 @@ de *Yo-kai Watch 2*. Les menus en plein écran mettent les deux écrans **côte 
 | Le jeu montre | Affiché d'office |
 |---|---|
 | Exploration | Haut, avec la carte compacte en bas à gauche et quatre raccourcis sous le radar |
+| Mission de Blasters | Le même ; la carte monte au-dessus de la barre de vie du joueur |
 | Combat | Haut : ordres, bouton M0, pause et vitesse dans un seul panneau à gauche ; Yo-kai et réserve en bas ; rien à droite |
 | Avant le combat, avec un message | Le même ; les six Yo-kai passent au-dessus du message |
 | Choix d'un Yo-kai, mini-jeu (Âmultime, Âmultime M, Purifier) | Haut, avec le **cadran de la montre découpé** à gauche, sa consigne et Retour. Le combat reste visible |
@@ -1016,10 +1017,19 @@ voit n'est pas celle de la Vita : elle est tirée au hasard à chaque lancement 
 - L'échange de médailles, qui crée sa partie par le même chemin, s'ouvre et se quitte. Deux sauvegardes chargées, décor comme avant ; un combat gagné jusqu'à ses résultats.
 - **Pas vu** : une mission **gagnée**. Le pilote marche au hasard et se fait prendre. La fin d'une mission est la même fonction dans les deux cas (`003d7f5c`), après une défaite (`0047dd0c`) ou une sortie réussie.
 
-À essayer sur console. Dans le journal, `uds: UpdateNetworkAttribute` doit maintenant suivre `uds: hosting as`.
+**Sur console** (journal du 1er janvier, 22 h) : `uds: UpdateNetworkAttribute` suit bien `uds: hosting as`, la mission démarre et se joue jusqu'à son écran de fin, à 27,8 puis 29,8 images par seconde. Le journal s'arrête à cet écran,
+sans rapport de plantage : le retour au salon n'y est pas. Rejouée sur PC le même soir, une mission entière revient bien au salon.
 
 **Pour le refaire.** `BLASTERS=42 SCRIPT=1 headless.exe ...` ouvre Blasters, choisit une carte et un Yo-kai, joue et repart dans la rue ; `MISSIONS=2` en joue deux, `IDLE=1` ne bouge pas, `RULE=1` choisit aussi une règle. `SCRIPT=1`
 note ce que les scripts de menu demandent (instruction 2110, EUR `001ba138`) et la réponse. Les scripts eux-mêmes (`seq/menu/TrueOrgeMatchingMenu_003.xq`) gardent leurs noms d'origine.
+
+### Blasters : la barre de vie
+
+**La carte cachait la barre de vie** (console, 1er janvier). Une mission se joue avec la carte sur l'écran du bas, comme la rue : le port y posait donc les signes de l'exploration. Mais l'écran du haut a alors, en plus, la vie du joueur dans
+son coin inférieur gauche (4 à 114 en travers, 186 à 214 vers le bas, en pixels 3DS), là où va la petite carte.
+
+- `Tracker::signs` reconnaît cette barre (12 sommets, 12,190 à 114,214 : `Sight::life`), et la carte se place juste au-dessus (`Player::raised`). Elle y reste deux secondes si la barre disparaît un instant, puis redescend.
+- Triangle n'annonce plus l'ouverture du Yo-kai Pad pendant une mission (`Director::opens`) : c'est une attaque, et un fondu du jeu pouvait être retenu à cause d'elle.
 
 ### Programmes compilés en arrière-plan
 

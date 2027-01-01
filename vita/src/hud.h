@@ -37,6 +37,7 @@ struct Above { // what the latest picture of the top screen has shown
     bool logo = false;    // the game's name, as on its title
     bool scenery = false; // there is 3D
     bool nothing = false; // but for the black between two scenes
+    bool life = false;    // Blasters: the player's own gauge, in the lower corner on the left, where the map would be
 };
 // A window over the bottom screen, whatever is under it: something to answer or to read. It is all that is shown of that screen then
 struct Ask {
@@ -95,6 +96,7 @@ struct Player { // what is the player's alone, and the game doesn't know of
     int pick = SOULTIMATE; // in the orders at the side
     float zoom = 1.3f;     // of the map: how large one of its pixels is
     bool right = false;    // what a battle has at the side is on the right: the gauge of a large one is on the left
+    bool raised = false;   // the map is above the player's own gauge
     float gauge = 0;       // how much of the lens's gauge is there, as it comes and goes; and where it was last
     compose::Box gauge_box;
     float drift = 0;       // how far a menu's pattern has come, in its own pixels

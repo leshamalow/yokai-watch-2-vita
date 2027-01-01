@@ -278,6 +278,16 @@ int main() {
     see(0.4);
     check(h.overlay() == hud::EXPLORING, "then the signs again");
 
+    // Blasters
+    frontend::Input deed;
+    deed.buttons = BTN_X;
+    check(h.opens(deed) && !h.view().player.raised, "X opens the Yo-kai Pad in the street, where the map is in the corner");
+    sight.life = true, see(0.05);
+    check(h.view().player.raised && h.overlay() == hud::EXPLORING && !h.opens(deed), "with the player's own gauge the map is above it, and X opens nothing");
+    sight.life = false, see(1);
+    check(h.view().player.raised, "also while that is hidden for a moment"), see(1.2);
+    check(!h.view().player.raised && h.opens(deed), "and then the street is as it was");
+
     play(h, 60, 37, 57, 7, 1);
     check(h.scene() == BATTLE && h.shown() == TOP, "a battle without its orders yet: the fight");
     sight = {}, see(2.8);
