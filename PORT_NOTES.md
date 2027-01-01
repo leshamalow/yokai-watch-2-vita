@@ -1015,11 +1015,10 @@ voit n'est pas celle de la Vita : elle est tirée au hasard à chaque lancement 
 - **Corrigé** : 15 créations de partie sur 15 réussies (environ une sur deux avant), jeu ralenti compris (`slow=3`), sans une erreur de session.
 - **Jusqu'au bout** : 8 missions terminées, dont deux de suite sans quitter le salon ; chaque fois les résultats, puis le salon, encore ouvert. Quitter détruit le réseau et rend la rue ; y revenir recrée une partie qui marche.
 - L'échange de médailles, qui crée sa partie par le même chemin, s'ouvre et se quitte. Deux sauvegardes chargées, décor comme avant ; un combat gagné jusqu'à ses résultats.
-- **Pas vu** : une mission **gagnée**. Le pilote marche au hasard et se fait prendre. La fin d'une mission est la même fonction dans les deux cas (`003d7f5c`), après une défaite (`0047dd0c`) ou une sortie réussie.
+- **Une mission gagnée** aussi, en posant dans la mémoire du banc d'essai la marque du joueur qui s'est échappé (`ESCAPE=8`) : mêmes écrans que sur la console ce soir-là, machine comprise, puis le salon et la rue.
 
 **Sur console** (deux journaux du 1er janvier au soir) : `uds: UpdateNetworkAttribute` suit bien `uds: hosting as`. La seconde mission a duré près de quatre minutes, à 29,6 images par seconde ou plus, puis le salon, encore ouvert ; le quitter a
-détruit le réseau et rendu la rue. Entre la mission et le salon, 34 secondes d'écrans jamais vus après une défaite sur PC (questions, puis un écran du bas à toucher, dans le panneau) : sans doute une mission **gagnée** et sa
-Crank-a-kai, d'après le manuel. Ce panneau est arrivé **2,5 s après** son écran (`after 2507 ms`) : sans la roue d'un combat, `Director::see` attend de voir si elle vient.
+détruit le réseau et rendu la rue. Entre la mission et le salon, 34 secondes d'écrans de victoire : voir « Blasters : l'écran de victoire ».
 
 **Pour le refaire.** `BLASTERS=42 SCRIPT=1 headless.exe ...` ouvre Blasters, choisit une carte et un Yo-kai, joue et repart dans la rue ; `MISSIONS=2` en joue deux, `IDLE=1` ne bouge pas, `RULE=1` choisit aussi une règle. `SCRIPT=1`
 note ce que les scripts de menu demandent (instruction 2110, EUR `001ba138`) et la réponse. Les scripts eux-mêmes (`seq/menu/TrueOrgeMatchingMenu_003.xq`) gardent leurs noms d'origine.
@@ -1045,6 +1044,20 @@ Il est assombri quand la lettre l'est (24 sommets au lieu de 30 : rien à utilis
 
 Vérifié sur PC dans une vraie mission, en mesurant l'image que la console montrerait : carte de 264 à 414, rien sur la barre, trois signes droits et ronds qui couvrent toute la lettre ; `hud_test` et `layout_test`.
 **Pas vu** : le bouton d'objet avec un objet, et « Terror Time » (la poursuite par les Oni), qui a peut-être un bouton du même genre.
+
+### Blasters : l'écran de victoire
+
+Une mission gagnée finit par trois choses sur l'écran du bas : le compte des boules Oni avec une **jauge qui se remplit**, parfois un message, puis la machine des Oni à tourner du doigt. Deux défauts, vus dans le journal de la console :
+
+- **La machine arrivait 2,5 s trop tard.** Avec de la 3D en haut et de quoi toucher en bas, le port la prenait pour un combat et attendait ses ordres. Or un vrai combat a toujours ses ordres **avant** d'être reconnu (105 combats
+  rejoués, aucune exception). Sans eux, ce qu'il y a à toucher s'affiche maintenant en 0,15 s (`Director::wheeled_`). Cela vaut pour tout écran de ce genre, pas seulement celui-là.
+- **La jauge ne se voyait pas.** Le compte est écrit sur un bandeau, comme une question : le port n'en montrait que le bandeau, au centre, et pas la jauge en dessous. Et selon le modèle du Yo-kai (plus ou moins de 15 dessins en 3D), l'écran passait
+  pour un combat et rien ne s'affichait pendant deux secondes. Un grand élément **à côté** du bandeau (`Ask::beside`) dit maintenant que ce n'est pas une simple question : tout l'écran du bas reste dans le panneau, du compte à la machine
+  (`Director::whole_`), messages compris. Une question avec des réponses garde sa fenêtre au centre.
+
+Pour le rejouer : `BLASTERS=42 SCRIPT=1 ESCAPE=8 headless.exe ...`. Une mission est finie (`00424f18`) quand chaque joueur a une de trois marques, à 1070 de son entrée (la première est à 7284 de la mission, 3440 octets chacune) : la première pour une défaite, la deuxième pour une évasion ;
+la troisième mène au salon sans rien montrer.
+L'animation de sortie lance aussi un fondu, que la suite attend : le banc d'essai le lance à sa place.
 
 ### Programmes compilés en arrière-plan
 

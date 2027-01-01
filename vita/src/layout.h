@@ -128,6 +128,8 @@ private:
     hud::Sight sight_;
     enum { TASK, ORDERS, AIMING, TOUCHING } battle_ = TASK, battle_next_ = TASK; // what a battle's bottom screen has, for long enough: something else
     bool results_ = false; // than its orders or an aim takes it whole. What it brought
+    bool wheeled_ = false; // it has had its orders: a battle's are there before it is known for one. Else it is something else with 3D above
+    bool whole_ = false;   // such a thing, as what a mission brought, has more below than its window: all of that screen is for the player, until the end
     double orders_since_ = 0, results_since_ = 0, talked_ = -1; // when there was a box of text last
     bool talking_ = false;
     double without_ = -1; // when there was nothing over the picture last

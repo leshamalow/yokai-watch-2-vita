@@ -235,6 +235,7 @@ void Tracker::asks(const Flat &f) {
         if (a.loose) a.content = {}, a.loose = false; // the band comes first; what was there before is under it
         return join(&a.window, x0, y0, x1, y1);
     }
+    if (w > 200 && h > 30) a.beside = {x0, y0, w, h}; // the window may come after it
     if (f.vertices == 72 && near_to(w, 164, 5) && h > 36 && h < 60 && a.count < Ask::MOST) a.answers[a.count++] = {x0, y0, w, h};
     a.loose = !a.window.w;
     if (a.loose || (y0 >= a.window.y - 2 && y1 <= a.window.y + a.window.h + 2)) join(&a.content, x0, y0, x1, y1);
@@ -369,6 +370,7 @@ pica::gpu::Picture Tracker::done(int screen) {
     building_.busy = !building_.orders && (building_.task || back_ || (below_ >= BUSY && !wheel_)); // the wheel alone is a battle that ends
     building_.diaries = rows_ == 3;
     if (menu || (leads_[1] && published_.leads && !published_.scenery)) building_.ask = {}; // it has windows of its own
+    if (Ask &a = building_.ask; !a.window.w || (a.beside.y < a.window.y + a.window.h - 2 && a.beside.y + a.beside.h > a.window.y + 2)) a.beside = {};
     veiled_ = false;
     if (leads_[1] && !framed_ && published_.leads) building_.menu = published_.logo ? choices_ ? TITLE : NONE : header_ || published_.book /* to save: that page above, and a question below without a name or buttons */ ? SHEET : NONE;
     const uint32_t all = 1u << CONTENT | 1u << GROUND, rest = 1u << STARS | 1u << BARS;

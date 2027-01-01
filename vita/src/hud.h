@@ -47,6 +47,7 @@ struct Ask {
     compose::Box content;       // what is written on it, with its buttons
     compose::Box answers[MOST]; // these, from the top down
     int count = 0;
+    compose::Box beside;        // as large as an answer and more, but not on it: there is more to see there than what is asked
     bool loose = false;         // there is no band, only things over the shade: a window of another kind
     bool stopped = false;       // START: nobody says anything below
     bool dialog = false;        // it has two buttons of its own, side by side, "no" lit first: a finger has to be on one of them

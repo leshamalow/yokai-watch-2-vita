@@ -74,7 +74,7 @@ bool Director::follow(const pica::SceneInfo &scene, double now) {
     if (seen_ < 4 || now - since_ < wait) return false;
     if (finger_ == GAME) return false; // not under the player's finger
     scene_ = s;
-    if (s == BATTLE) player_.pick = hud::SOULTIMATE, battle_ = ORDERS, battle_next_ = battle_, /* they come, or see() finds out that they don't */ orders_since_ = now;
+    if (s == BATTLE) player_.pick = hud::SOULTIMATE, wheeled_ = false, battle_ = ORDERS, battle_next_ = battle_, /* they come, or see() finds out that they don't */ orders_since_ = now;
     // SELECT holds for the scene it was pressed in: for a battle, until it is over, whatever comes in between
     for (int i = 0; i < SCENES; i++)
         if (i != BATTLE || s == FIELD) chosen_[i] = 0;
@@ -87,11 +87,15 @@ void Director::see(const hud::Sight &sight, double now) {
     if (sight.ready && !sight_.ready) player_.pick = hud::SOULTIMATE; // FIGHT! has come: nothing else is asked for
     sight_ = sight, seen_once_ = true;
     auto next = sight.orders ? ORDERS : sight.aiming || (sight.poking && below_ <= 8) ? AIMING : sight.choosing || sight.charging ? TOUCHING : TASK;
+    wheeled_ |= next != TASK || sight.task;
+    const bool no_battle = !wheeled_ && sight.busy && !sight.results; // nothing to wait for: all of the bottom screen is for the player, as a machine to turn
+    if (scene_ == RESULT ? results_ || sight.results : scene_ != BATTLE || wheeled_) whole_ = false;
+    else whole_ |= sight.ask.there && sight.ask.beside.w > 0;
     if (next == battle_ || next != battle_next_) orders_since_ = now, battle_next_ = next;
     // Not for what comes between two of them, nor for a won battle's last moments. But what follows an order at once is its own, whatever it looks like:
     // whom it is for, a game for the finger, a list. The player waits for that
     // The frame of 42 vertices also comes over the wheel for half a second before the ring to aim with
-    else if (now - orders_since_ > (given_ >= 0 && (next != TASK || sight.busy) ? 0.02 : next != TASK ? 0.1 : sight.begun ? (sight.bare ? 1.0 : 0.6) : sight.task ? (sight.cover == 42 ? 0.7 : 0.3) : 2.5)) {
+    else if (now - orders_since_ > (given_ >= 0 && (next != TASK || sight.busy) ? 0.02 : next != TASK ? 0.1 : no_battle ? 0.15 : sight.begun ? (sight.bare ? 1.0 : 0.6) : sight.task ? (sight.cover == 42 ? 0.7 : 0.3) : 2.5)) {
         battle_ = next, waited_ = now - orders_since_;
         if (battle_ == ORDERS) given_ = -1; // it is done
         // an order that needs the bottom screen whole: it opens, even if the player preferred to watch the last time
@@ -124,6 +128,7 @@ void Director::see(const hud::Sight &sight, double now) {
 
 // Whether there is something to answer over what else is there: its window goes over the scene, never the whole of the bottom screen
 bool Director::asked() const {
+    if (whole_ && !sight_.ask.count && !sight_.ask.dialog) return false;
     return hud_ && seen_once_ && sight_.ask.there && scene_ != MENU && scene_ != BACKDROP && ((scene_ != BATTLE && scene_ != DUAL) || sight_.ask.count > 0 || sight_.ask.dialog) &&
            (scene_ == QUESTION || sight_.ask.count > 0 || !sight_.ask.loose);
 }
@@ -140,6 +145,7 @@ hud::Overlay Director::overlay() const {
     if (scene_ == MENU && hud_ && shown() == BOTTOM) return sight_.menu; // or none yet
     if (shown() == TOP && asked()) return hud::ASKING;
     if (!hud_ || !seen_once_ || shown() != TOP || talking_) return hud::NONE;
+    if (whole_ && sight_.busy) return hud::PANEL;
     if (scene_ == BATTLE) return battle_ == ORDERS ? hud::FIGHTING : battle_ == AIMING ? hud::AIMING : battle_ == TOUCHING ? hud::TOUCHING : sight_.busy ? hud::PANEL : hud::NONE;
     return scene_ == FIELD ? hud::EXPLORING : scene_ == LENS ? hud::LENS_OPEN : scene_ == RESULT && results_ ? hud::RESULTS : hud::NONE;
 }

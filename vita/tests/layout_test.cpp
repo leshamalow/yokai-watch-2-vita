@@ -288,6 +288,53 @@ int main() {
     check(h.view().player.raised, "also while that is hidden for a moment"), see(1.2);
     check(!h.view().player.raised && h.opens(deed), "and then the street is as it was");
 
+    // a machine to turn, as after a mission that has been won: 3D above and something to touch below, like a battle, but no orders ever come
+    {
+        Director m;
+        hud::Sight machine;
+        auto turn = [&](double seconds) { // both, as the game draws them
+            for (double stop = now + seconds; now < stop; now += 1.0 / 60) m.follow(scene(60, 37, 57, 7), now), m.see(machine, now);
+        };
+        explore(m, 1), machine.busy = true, turn(0.25);
+        check(m.scene() == BATTLE && m.overlay() != hud::PANEL, "what has just come is looked at first");
+        turn(0.15);
+        check(m.shown() == TOP && m.overlay() == hud::PANEL && m.waited() < 0.2, "then it is there, without waiting for orders");
+        machine.busy = false, turn(0.05);
+        check(m.overlay() == hud::NONE, "and goes with it");
+        // before it, what the mission brought: with much in 3D above it looks like a battle, with little like what one brought. All of it is in the same place
+        Director end;
+        hud::Sight sum;
+        sum.busy = sum.ask.there = true, sum.ask.window = {0, 45, 320, 76}, sum.ask.content = {189, 91, 30, 30}, sum.ask.beside = {24, 127, 274, 52};
+        auto count = [&](int top, int top3d, int bottom, double seconds) {
+            bool all = true;
+            for (double stop = now + seconds; now < stop; now += 1.0 / 60) end.follow(scene(top, top3d, bottom, 3), now), end.see(sum, now), all &= end.overlay() == hud::PANEL;
+            return all;
+        };
+        explore(end, 1), count(36, 16, 7, 0.2);
+        check(end.scene() == BATTLE && count(36, 16, 7, 1), "what a mission brought is in the panel, whole, from the start");
+        check(count(33, 12, 7, 1.8) && end.scene() == RESULT, "and stays there, whatever else it looks like");
+        const hud::Ask all = sum.ask;
+        sum.ask = {}, check(count(33, 12, 8, 0.3), "also while a shade comes over it");
+        sum.ask.there = true, sum.ask.window = {0, 80, 320, 80}, check(count(33, 12, 9, 0.5), "with a message on that");
+        sum.ask = all, check(count(60, 37, 8, 1) && end.scene() == BATTLE, "up to the machine");
+        check(touch(end, {true, 238, 300}).down, "where a finger is the game's"), touch(end, {});
+        sum.ask.count = 2, count(60, 37, 8, 0.1), check(end.overlay() == hud::ASKING, "but a question is asked as ever"), sum.ask.count = 0;
+        explore(end, 1), check(end.overlay() != hud::PANEL, "nothing of it is left in the street");
+        // what a battle brought may look so for a moment
+        Director won;
+        explore(won, 1), machine.busy = machine.results = true;
+        for (double stop = now + 0.27; now < stop; now += 1.0 / 60) won.follow(scene(60, 37, 57, 7), now), check((won.see(machine, now), won.overlay() != hud::PANEL), "never for the results");
+        // and a battle that has had its orders waits as before
+        Director b;
+        machine = {}, machine.orders = true, machine.bars = 7;
+        auto fight = [&](double seconds) {
+            for (double stop = now + seconds; now < stop; now += 1.0 / 60) b.follow(scene(60, 37, 57, 7), now), b.see(machine, now);
+        };
+        explore(b, 1), fight(1), check(b.overlay() == hud::FIGHTING, "a battle has its orders from the start");
+        machine.orders = false, machine.busy = true, fight(2);
+        check(b.overlay() == hud::FIGHTING, "when they go, something may be on its way"), fight(0.7), check(b.overlay() == hud::PANEL, "until it is clear that it stays");
+    }
+
     play(h, 60, 37, 57, 7, 1);
     check(h.scene() == BATTLE && h.shown() == TOP, "a battle without its orders yet: the fight");
     sight = {}, see(2.8);

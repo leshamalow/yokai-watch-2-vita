@@ -243,6 +243,16 @@ static void tracks() {
                 check(a.spot_count == 1 && !a.spots[0].button && t.y == 48 && t.y + t.h == 176 && t.x <= 8 && std::fabs(p.w / t.w - p.h / t.h) < 0.01f && p.w / t.w > 1.6f, "a finger touches what it is on there, and says nothing by itself");
             }
         }
+        { // what a mission of Blasters brought, as the game draws it: how much, and a gauge below that; then a machine to turn
+            const std::vector<Flat> brought = {{1, 3, 18, 0, 0, 320, 240}, {1, 4, 6, 0, 0, 320, 240}, {1, 5, 24, 24, 127, 298, 179}, {1, 5, 6, 80, 140, 80, 170}, {1, 3, 66, 0, 45, 320, 121}, {1, 3, 6, 189, 91, 219, 121}};
+            picture(1, brought);
+            check(tracker.sight().ask.there && !tracker.sight().ask.count && tracker.sight().ask.beside.h == 52 && tracker.sight().busy, "what a mission brought has more to it than its window");
+            std::vector<Flat> machine = {{1, 3, 18, 0, 0, 320, 240}, {1, 4, 6, 0, 0, 320, 240}, {1, 5, 24, 24, 97, 298, 149}, {1, 5, 6, 80, 110, 80, 140}, {1, 3, 66, 0, 15, 320, 91}, {1, 3, 6, 189, 61, 219, 91}, {1, 3, 126, 32, 165, 288, 219}};
+            picture(1, machine);
+            check(tracker.sight().ask.beside.y == 165 && tracker.sight().busy, "and so has the machine");
+            picture(1, {{1, SIGNS, 6, 152, 112, 168, 128}, {1, FRAME, 54, 0, 0, 320, 240}, {1, 0x63740802, 24, 0, 0, 320, 240}, {1, 0x7D447076, 6, 0, 40, 320, 184}, {1, 0x63740802, 72, 78, 62, 242, 116}, {1, 9, 90, 40, 70, 280, 110}});
+            check(tracker.sight().ask.there && !tracker.sight().ask.beside.w, "a question has nothing beside it, however much is written there");
+        }
         std::vector<Flat> things = menu;
         things.push_back({1, UI, 72, 7, 0, 313, 45}), picture(1, things);
         check(tracker.sight().task && !tracker.sight().choosing && !tracker.sight().charging, "but the things to use take the bottom screen"), check(tracker.sight().busy, "which there is something on");
