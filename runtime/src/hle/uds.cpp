@@ -33,7 +33,8 @@ constexpr int BEACON_MS = 100;     // how often a host announces its network, as
 constexpr int HERE_MS = 1000;      // how often a client tells the host it's still there
 constexpr int GONE_MS = 5000;      // silence after which a host or client counts as gone
 constexpr uint64_t POLL_NS = 2'000'000;
-constexpr uint64_t SIGNAL_DELAY_NS = 20'000'000; // status changes a call makes: signaled this long after
+constexpr uint64_t SIGNAL_DELAY_NS = 20'000'000; // status changes a call makes: signaled this long after at least
+constexpr int READY_MS = 1000;     // and at most (see tell_when_awaited)
 constexpr uint16_t BROADCAST = 0xFFFF;
 constexpr uint32_t NETWORK_INFO_SIZE = 0x108, NODE_INFO_SIZE = 0x28, MAX_NODES = 16;
 constexpr uint32_t ERR_NOT_FOUND = 0xC86113F2;
@@ -274,12 +275,22 @@ struct Uds : Service {
         connection_event->signal();
     }
 
-    // signals the status change once the current call has returned, as on hardware (and as games
-    // expect: one marks itself as connecting or hosting when the call returns, and ignores an
-    // "established" that comes before)
-    void signal_after_reply() {
-        kernel::schedule_timer(SIGNAL_DELAY_NS, [this, now = session] {
-            if (session == now && status != NOT_CONNECTED) connection_event->signal();
+    // Tells the game it is on a network, once the call that put it there has returned (one marks itself as
+    // connecting or hosting only then, and ignores an "established" that comes before).
+    // Not as soon as that: a radio takes its time, and Pia counts on it. It makes its network in a thread of its
+    // own, looks at that thread once a picture, and goes on only if it finds it still at work, which it then waits
+    // for. A thread that had already ended left the session half made ("creating", player 0) without a word, and
+    // the game said "disconnected" when play began (Yo-kai Watch 2's Blasters, even alone: EUR 00263de0).
+    // So the news comes when somebody waits for the thread that asked, or after READY_MS in a game that doesn't
+    void tell_when_awaited() {
+        auto asker = std::static_pointer_cast<kernel::Thread>(kernel::current_thread()->shared_from_this());
+        look_for_waiter(asker, session, Clock::now());
+    }
+    void look_for_waiter(std::shared_ptr<kernel::Thread> asker, uint32_t of, Clock::time_point since) {
+        kernel::schedule_timer(SIGNAL_DELAY_NS, [this, asker, of, since] {
+            if (session != of || status == NOT_CONNECTED) return; // it has left since
+            if (asker->waiters.empty() && ms_since(since) < READY_MS) look_for_waiter(asker, of, since);
+            else connection_event->signal();
         });
     }
 
@@ -692,7 +703,7 @@ struct Uds : Service {
             // "established", as on hardware: the game sets its network up on it
             status = CONNECTED_AS_HOST, node_id = 1, reason = CONNECTION_ESTABLISHED;
             session++;
-            signal_after_reply();
+            tell_when_awaited();
             send_beacon();
             req.reply(1, 0);
             break;
@@ -775,7 +786,7 @@ struct Uds : Service {
             // joining finishes in the background on hardware: "connected" comes after the call
             status = CONNECTED_AS_CLIENT, node_id = uint16_t(answer), reason = CONNECTION_ESTABLISHED;
             session++;
-            signal_after_reply();
+            tell_when_awaited();
             req.reply(1, 0);
             break;
         }

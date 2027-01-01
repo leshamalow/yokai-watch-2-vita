@@ -27,7 +27,8 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Fichiers du jeu | **Aucun dans le VPK** (1,2 Mo). Le dump et le code traduit sont dans `ux0:data/ykw2/rom/` : voir « Fichiers du jeu, hors du VPK » |
 | Langue | Celle de la console, ou choisie sur l'écran titre (**SELECT**), sept langues ; confirmée sur console |
-| Multijoueur | Non porté |
+| Blasters, seul | Les missions démarrent, se jouent et reviennent au menu, **vérifié sur PC, à confirmer sur console** : voir « Blasters : « Déconnecté » au lancement » |
+| Multijoueur | Non porté ; par où le brancher : même section |
 
 ## 1. Audit des projets existants
 
@@ -92,6 +93,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `runtime/src/video/pica.h` | `SceneInfo::frames` : images de l'écran du haut seulement | Mesure juste de la vitesse |
 | `tools/recomp/src/emit.rs` | Un accès proche d'un registre passe par `rd32_by(base, adresse)`, etc. ; sans effet sur PC 64 bits. **Sur PC aussi**, drapeaux suivis d'une fonction à l'autre | Idem |
 | `runtime/src/video/internal.h`, `raster.cpp` | **Sur PC aussi**, les trois quaternions d'un triangle prennent le même signe avant d'être mélangés, comme sur la 3DS | Voir « Artefacts » |
+| `runtime/src/hle/uds.cpp` | **Sur PC aussi**, le réseau sans fil que crée le jeu lui est annoncé quand il l'attend, et pas avant | Voir « Blasters » |
 | `runtime/src/hle/fs.cpp` | **Sur PC aussi**, une lecture du RomFS laisse tourner les autres fils du jeu et dure autant que sur la console | Voir « Décor manquant » |
 | `runtime/src/hle/gsp.cpp` | Sur Vita, dessin par un fil à part, et écrans reconvertis seulement après un changement ; **sur PC aussi**, les VBlanks non lus ne remplissent plus la file d'interruptions | Voir « Vitesse » et « Plantages » |
 | `runtime/src/log.h`, `runtime/src/log.cpp` | Sur Vita, `LOG` appelle `log_line` ; les messages d'erreur passent par `LOG` | stdio sans verrou, voir « Plantages » |
@@ -119,7 +121,7 @@ dans le rendu logiciel (`raster.cpp`).
 | `gxm/selfcheck.cpp` | - | Dessins au hasard comparés au rendu logiciel, au lancement |
 | `stdio_vita.*` | (rien) | Journal écrit depuis son propre thread ; `fopen` et `fclose` utilisables par plusieurs threads |
 | `perf_vita.cpp` | (rien) | Nombre de cœurs annoncé au moteur, relevé de vitesse dans le journal toutes les 5 s |
-| `net_stub.cpp` | `net/air.cpp`, `net/online.cpp` | Pas de multijoueur |
+| `net_stub.cpp` | `net/air.cpp`, `net/online.cpp` | Pas de multijoueur : personne à portée. **C'est ici que viendrait l'ad hoc** (voir « Blasters ») |
 | `gxm/device.*` | - | Démarrage de la puce graphique, mémoire, cibles de dessin, affichage. Vérifié sur console avec la mire |
 | `gxm/compiler.cpp` | - | Compile les programmes graphiques (Cg) sur la console avec `libshacccg.suprx`, puis les garde dans `shaders/` |
 | `big_file.*` | - | Flux de lecture 64 bits, dump entier ou découpé |
@@ -963,6 +965,61 @@ plus une seule fois.
 **Corrections.** Le rendu demande avant de détruire une image si quelqu'un peut encore la montrer (`still_shown`, `needed` dans `renderer.cpp`), et attend 12 listes de plus après. Et les résultats commencent sans cartes, pas avec celles
 d'un menu (`not_its_own`, `frontend_vita.cpp`). **Confirmé sur console** (31 décembre, 14 h 25), dans les mêmes conditions : menu du titre, changements de
 résolution, combat, résultats affichés 5 s, retour dans la rue. Ce qui suit un ordre y est apparu en 34 ms.
+
+### Blasters : « Déconnecté » au lancement
+
+**Symptôme** (console, 1er janvier) : l'application Blasters s'ouvre, on choisit la carte et le Yo-kai, et au lancement le jeu affiche « Déconnecté » et revient dans la rue.
+
+**Ce n'est pas un refus du réseau.** Même seul, Blasters crée une partie sans fil, et le service `nwm::UDS` de Clockwork la simulait déjà : hôte, joueur 1, trois places libres. Le journal de la console le montre
+(`uds: hosting as ...`, `status read: 6, reason 1, node 1 ... (1 of 4)`), puis c'est le jeu lui-même qui détruit son réseau. Aucune commande n'a échoué. Le signe du défaut : il manque `uds: UpdateNetworkAttribute` après la création.
+
+**Cause : la réponse arrivait trop tôt.** La bibliothèque réseau du jeu (Pia) crée son réseau dans un thread à part, et regarde ce thread une fois par image (EUR `00206340`, appelée par l'état « création », `00263b64`, vers `00263de0`) :
+
+- encore au travail : elle l'attend (`00206644`), puis la partie est prête, joueur 1 ;
+- déjà fini : elle ne fait **rien**, à cette image et à toutes les suivantes. La partie reste « en création », joueur 0, sans erreur.
+
+Une vraie radio met du temps, et le premier cas est le seul qui arrive sur 3DS. Ici, la nouvelle partait 20 ms après l'appel : à 30 images par seconde, soit 33 ms par image, le thread avait souvent fini avant d'être regardé. Sur PC, environ une fois sur deux.
+
+**Qui dit « Déconnecté ».** Dans les menus, une partie « en création » n'est pas une erreur : ils lancent la mission. C'est le chargement de la mission qui regarde (`005a4874`) et l'abandonne, par deux fonctions du gestionnaire de partie (pointeur en `0081518c`) :
+
+| Fonction (EUR) | Rend vrai quand |
+|---|---|
+| `003d6bf4` | l'état vaut 8 ou 9 (on quitte), **ou** il y a un code d'erreur (`+236`) : **c'est elle qui annonçait « Déconnecté »** |
+| `003d4e0c` | l'état vaut 0 (pas de partie) |
+| `003d51fc` | l'état vaut 6 ou 7 (en jeu), pour les menus |
+
+L'état se lit par `00623980` : 2 création, 3 dans le salon, 6 en jeu, 8 on quitte. Au lancement, une partie encore à 2 ne peut pas passer à 6 : elle va à 8, dont l'entrée (`0027f56c`) pose l'erreur `80000005`.
+
+**Correction** (`tell_when_awaited`, `runtime/src/hle/uds.cpp`). La nouvelle part quand quelqu'un attend le thread qui a créé le réseau, donc juste après que le jeu l'a vu au travail, quelle que soit la vitesse de la console ;
+au moins 20 ms après l'appel, comme avant, et au plus une seconde après, pour un jeu qui n'attendrait pas. Rejoindre une partie suit le même chemin et avait le même piège (`0027f018`).
+
+**Pas de contournement, donc pas de drapeau « solo ».** Rien n'est sauté ni falsifié : toutes les commandes de `nwm::UDS` restent en place, et le jeu suit son propre chemin, salon compris. Limiter la correction au jeu seul aurait laissé
+le même défaut au multijoueur, où l'hôte crée sa partie de la même façon. Ce qui fait le solo est à un seul endroit : sur Vita, `net::air_start()` rend faux (`vita/src/net_stub.cpp`), donc personne n'est à portée.
+
+**Pour brancher l'ad hoc de la Vita**, tout tient dans les quatre fonctions de `runtime/src/net/air.h`, à écrire à la place de celles de `vita/src/net_stub.cpp` :
+
+| Point d'entrée | À faire avec `sceNetAdhoc*` |
+|---|---|
+| `air_start()` | Ouvrir l'ad hoc (`sceNetAdhocctlInit`, un groupe commun) et une socket PDP ; rendre vrai. Appelée par `Initialize` de `nwm::UDS`, quand un menu sans fil s'ouvre |
+| `air_send(données, taille)` | Envoyer la trame à toutes les consoles du groupe (`sceNetAdhocPdpSend`, adresse de diffusion). 1 519 octets au plus ; voir d'abord ce qu'un paquet PDP accepte, et couper en deux au besoin |
+| `air_recv(trame)` | La trame suivante, sans attendre ; faux s'il n'y en a pas. Appelée toutes les 2 ms, verrou du noyau tenu : recevoir dans un thread à part, comme `net/air.cpp` |
+| `air_wanted()` | Faux : rien à ouvrir au démarrage du jeu |
+
+`uds.cpp` fait déjà le reste par-dessus : annonce des parties (`BEACON`), entrée (`JOIN`, `JOINED`, `NODES`), départ (`LEAVE`), données (`DATA`), présence (`HERE`). Il n'y a rien à changer dans le code du jeu. L'adresse MAC que le jeu
+voit n'est pas celle de la Vita : elle est tirée au hasard à chaque lancement (`kernel.cpp`, `SHARED_PAGE + 0x60`), et c'est elle que portent les trames.
+
+**Vérifié sur PC**, avec le même `net_stub.cpp` que la console :
+
+- **Reproduit** : avec une annonce immédiate, la mission se charge, l'état passe de 2 à 8 avec l'erreur `80000005`, et le jeu revient dans la rue. Les écrans se suivent dans le même ordre que dans le journal de la console.
+- **Corrigé** : 15 créations de partie sur 15 réussies (environ une sur deux avant), jeu ralenti compris (`slow=3`), sans une erreur de session.
+- **Jusqu'au bout** : 8 missions terminées, dont deux de suite sans quitter le salon ; chaque fois les résultats, puis le salon, encore ouvert. Quitter détruit le réseau et rend la rue ; y revenir recrée une partie qui marche.
+- L'échange de médailles, qui crée sa partie par le même chemin, s'ouvre et se quitte. Deux sauvegardes chargées, décor comme avant ; un combat gagné jusqu'à ses résultats.
+- **Pas vu** : une mission **gagnée**. Le pilote marche au hasard et se fait prendre. La fin d'une mission est la même fonction dans les deux cas (`003d7f5c`), après une défaite (`0047dd0c`) ou une sortie réussie.
+
+À essayer sur console. Dans le journal, `uds: UpdateNetworkAttribute` doit maintenant suivre `uds: hosting as`.
+
+**Pour le refaire.** `BLASTERS=42 SCRIPT=1 headless.exe ...` ouvre Blasters, choisit une carte et un Yo-kai, joue et repart dans la rue ; `MISSIONS=2` en joue deux, `IDLE=1` ne bouge pas, `RULE=1` choisit aussi une règle. `SCRIPT=1`
+note ce que les scripts de menu demandent (instruction 2110, EUR `001ba138`) et la réponse. Les scripts eux-mêmes (`seq/menu/TrueOrgeMatchingMenu_003.xq`) gardent leurs noms d'origine.
 
 ### Programmes compilés en arrière-plan
 
