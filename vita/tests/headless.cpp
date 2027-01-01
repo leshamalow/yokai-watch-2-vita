@@ -874,10 +874,28 @@ constexpr uint32_t DOWN = 0x0047dd0c, OVER = 0x003d7f5c;
 RecompFn down, over;
 template <uint32_t WHICH> void note_end(Ctx *RECOMP_RESTRICT ctx) {
     static double last = -60;
-    const uint32_t step = mem::read32(ctx->r[0] + 4);
+    const uint32_t state = ctx->r[0], step = mem::read32(state + 4);
     (WHICH == DOWN ? down : over)(ctx);
+    // it waits for a fade to black, which the way out through the gate begins: here as for a player who is down, with nothing said before
+    if (WHICH == DOWN && step == 0 && std::getenv("ESCAPE")) mem::write32(state + 4, 1), mem::write32(state + 8, 0);
     if (step == 0 && seconds() > last + 20) LOG("blasters: %.1f s, %s", seconds(), WHICH == DOWN ? "the player is down" : "the mission ends");
     last = seconds();
+}
+// What becomes of a player comes as messages, also from themself alone: each has a function in a table, which gets the player's entry and the mission.
+// The mission is over (00424f18) once every player has one of three marks: down, away through the gate, or another
+constexpr uint32_t MESSAGES[] = {0x005df7a0, 0x005e0afc, 0x005e08d4, 0x005e04b8, 0x005e09c4, 0x005e0ecc, 0x005e073c, 0x005df7e4, 0x005dff30,
+                                 0x005dfde4, 0x005e00d8, 0x005e0200, 0x005e07a4, 0x00427d90, 0x005df688, 0x005e0e98, 0x005e01bc, 0x005dfc94}; // from 00829510 on
+constexpr int KINDS = int(std::size(MESSAGES));
+std::atomic<uint32_t> mission{0};
+RecompFn message[KINDS];
+template <int I> void note_message(Ctx *RECOMP_RESTRICT ctx) {
+    static int left = 2;
+    if (left > 0) left--, LOG("message: %.2f s, %d: %08x %08x %08x", seconds(), I, ctx->r[0], ctx->r[1], ctx->r[2]);
+    if (ctx->r[1] == ctx->r[2] + 7284) mission = ctx->r[2];
+    message[I](ctx);
+}
+template <int... I> void note_messages(RecompEntry &f, std::integer_sequence<int, I...>) {
+    ((MESSAGES[I] == f.addr ? (message[I] = f.fn, f.fn = note_message<I>, 0) : 0), ...);
 }
 const RecompEntry *watched(const RecompEntry *all, size_t count) {
     static std::vector<RecompEntry> copy(all, all + count);
@@ -886,6 +904,7 @@ const RecompEntry *watched(const RecompEntry *all, size_t count) {
         else if (f.addr == ASK_MENU) ask_menu = f.fn, f.fn = note_script;
         else if (f.addr == DOWN) down = f.fn, f.fn = note_end<DOWN>;
         else if (f.addr == OVER) over = f.fn, f.fn = note_end<OVER>;
+        else note_messages(f, std::make_integer_sequence<int, KINDS>());
     return copy.data();
 }
 const RecompEntry *functions() {
@@ -1131,7 +1150,7 @@ void play_audio(const int16_t *s, int frames) {
 } // namespace frontend
 
 // BLASTERS=<second>: from a save that stands where the wireless applications work, opens Blasters in the Yo-kai Pad (third of the lower
-// row), chooses a map and a Yo-kai, plays alone, and leaves. Needs SCRIPT=1, and yw2_eur. Goes by what the game asks, and notes the
+// row), chooses a map and a Yo-kai, plays alone, and leaves. ESCAPE=<s>: so many seconds into the mission it is won. Needs SCRIPT=1, and yw2_eur. Goes by what the game asks, and notes the
 // state of its session (Pia's, through the pointer at SESSION) each time it changes
 namespace blasters {
 constexpr uint32_t SESSION = 0x0081518c;
@@ -1141,7 +1160,17 @@ void press(uint32_t buttons, double after) {
 }
 void watch() {
     uint32_t was = 1, error = 0, mine = 0;
+    uint32_t mission = 0, marks = 0;
+    double began = 0, after = -1;
+    int mark = 1;
+    if (const char *escape = std::getenv("ESCAPE")) std::sscanf(escape, "%lf:%d", &after, &mark);
     for (;; Sleep(3)) {
+        if (const uint32_t m = game_code::mission; m != mission) mission = m, began = seconds(), marks = ~0u, LOG("blasters: %.1f s, the mission is at %08x", began, m);
+        if (mission) {
+            uint8_t *const at = mem::ptr(mission + 7284 + 1070);
+            if (after > 0 && seconds() > began + after) at[mark] = 1, after = -1;
+            if (const uint32_t now = uint32_t(at[0]) | uint32_t(at[1]) << 8 | uint32_t(at[2]) << 16; now != marks) marks = now, LOG("blasters: %.1f s, the player's marks are %06x", seconds(), now);
+        }
         auto at = [](uint32_t a) { return a >= 0x00100000 && a < 0x18000000 ? mem::read32(a) : 0; };
         const uint32_t session = mem::read32(SESSION), core = session ? at(session + 4) : 0, state = core ? at(core + 224) : 0;
         const uint32_t kind = state ? at(state) : 0, trouble = core ? at(core + 236) : 0;
