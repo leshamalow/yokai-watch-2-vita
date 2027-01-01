@@ -27,7 +27,7 @@ Base : [watchmakerers/clockwork](https://github.com/watchmakerers/clockwork), co
 | Dump de plus de 2 Gio ou découpé | Fait, confirmé sur console (59 morceaux, 3,9 Go) |
 | Fichiers du jeu | **Aucun dans le VPK** (1,2 Mo). Le dump et le code traduit sont dans `ux0:data/ykw2/rom/` : voir « Fichiers du jeu, hors du VPK » |
 | Langue | Celle de la console, ou choisie sur l'écran titre (**SELECT**), sept langues ; confirmée sur console |
-| Blasters, seul | Une mission démarre et se joue jusqu'à sa fin, **confirmé sur console** ; le retour au salon, vu sur PC seulement : voir « Blasters : « Déconnecté » au lancement » |
+| Blasters, seul | Une mission démarre, se joue jusqu'à sa fin et revient au salon puis dans la rue, **confirmé sur console** (1er janvier) : voir « Blasters : « Déconnecté » au lancement » |
 | Multijoueur | Non porté ; par où le brancher : même section |
 
 ## 1. Audit des projets existants
@@ -1017,8 +1017,9 @@ voit n'est pas celle de la Vita : elle est tirée au hasard à chaque lancement 
 - L'échange de médailles, qui crée sa partie par le même chemin, s'ouvre et se quitte. Deux sauvegardes chargées, décor comme avant ; un combat gagné jusqu'à ses résultats.
 - **Pas vu** : une mission **gagnée**. Le pilote marche au hasard et se fait prendre. La fin d'une mission est la même fonction dans les deux cas (`003d7f5c`), après une défaite (`0047dd0c`) ou une sortie réussie.
 
-**Sur console** (journal du 1er janvier, 22 h) : `uds: UpdateNetworkAttribute` suit bien `uds: hosting as`, la mission démarre et se joue jusqu'à son écran de fin, à 27,8 puis 29,8 images par seconde. Le journal s'arrête à cet écran,
-sans rapport de plantage : le retour au salon n'y est pas. Rejouée sur PC le même soir, une mission entière revient bien au salon.
+**Sur console** (deux journaux du 1er janvier au soir) : `uds: UpdateNetworkAttribute` suit bien `uds: hosting as`. La seconde mission a duré près de quatre minutes, à 29,6 images par seconde ou plus, puis le salon, encore ouvert ; le quitter a
+détruit le réseau et rendu la rue. Entre la mission et le salon, 34 secondes d'écrans jamais vus après une défaite sur PC (questions, puis un écran du bas à toucher, dans le panneau) : sans doute une mission **gagnée** et sa
+Crank-a-kai, d'après le manuel. Ce panneau est arrivé **2,5 s après** son écran (`after 2507 ms`) : sans la roue d'un combat, `Director::see` attend de voir si elle vient.
 
 **Pour le refaire.** `BLASTERS=42 SCRIPT=1 headless.exe ...` ouvre Blasters, choisit une carte et un Yo-kai, joue et repart dans la rue ; `MISSIONS=2` en joue deux, `IDLE=1` ne bouge pas, `RULE=1` choisit aussi une règle. `SCRIPT=1`
 note ce que les scripts de menu demandent (instruction 2110, EUR `001ba138`) et la réponse. Les scripts eux-mêmes (`seq/menu/TrueOrgeMatchingMenu_003.xq`) gardent leurs noms d'origine.
