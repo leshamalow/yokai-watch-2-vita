@@ -446,13 +446,15 @@ puis mises en 256 couleurs par `indexed_png.py`. Le bas droite du fond est laiss
 - `CMakeLists.txt` embarque ces fichiers pour les jeux `yw2_*`. Le VPK a été relu : archive intacte, formats et sommes de contrôle des images, `param.sfo`, et chaque image citée par le modèle est présente.
 - **Les images du joueur** : `livearea_from.ps1` tire les quatre visuels d'une seule image (celle fournie le 31 décembre), `indexed_png.py` les met en 256 couleurs, et `-DCLOCKWORK_ART=<dossier>`
   les met dans le VPK à la place de ceux du dépôt. Cette image est celle de LEVEL-5 : elle reste sur le PC du joueur, dans `clockwork-build/visuels`.
-  Depuis le 1er janvier, une autre image du joueur : un script fait pour elle (`clockwork-build/visuels-source/accueil.py`, hors du dépôt) garde l'image telle quelle, sans son logo, et fait **du logo le bouton**, détouré sur fond transparent, à droite.
-  Son `template.xml` est dans le même dossier : `CLOCKWORK_ART` le prend aussi.
-- **La place du bouton ne se règle pas** dans `template.xml` : c'est le style qui la donne : au centre avec `a1` (VPK public), à droite avec `psmobile` (celui du joueur, et de VitaShell). Le fond doit y laisser de la place. Elle écrit elle-même « Démarrer » ou « Reprendre » en bas du bouton :
+  Depuis le 1er janvier, une autre image du joueur : un script fait pour elle (`clockwork-build/visuels-source/accueil.py`, hors du dépôt) garde l'image telle quelle, et **le logo lance le jeu**. La console dessine un cadre
+  autour de tout bouton (`gate`) : le style `ad0` n'en a pas. Le logo y est une image à nous (`frame1`, cible `psla:eboot`), posée à partir du centre de la page, y vers le haut ; deux applications de cette console font de même.
+  Le fond et ce morceau ont les mêmes pixels là où ils se touchent : aucun raccord visible. Son `template.xml` est dans le même dossier : `CLOCKWORK_ART` le prend aussi.
+- **La place du bouton ne se règle pas** dans `template.xml` : c'est le style qui la donne : au centre avec `a1` (VPK public), à droite avec `psmobile` (VitaShell), aucun avec `ad0` (celui du joueur). Le fond doit y laisser de la place. Elle écrit elle-même « Démarrer » ou « Reprendre » en bas du bouton :
   rien d'important n'y va, et le mot n'est pas dans l'image. Seul `startup.png` peut être transparent (d'après `Hammerill/livearea-specs`).
 - **Page par défaut au lieu de la nôtre** (photo du 1er janvier, 23 h 33, après le passage de `a1` à `psmobile`) : la console montre alors l'icône seule sur un fond à elle. Images et modèle ont la forme de ceux d'applications connues
   (VitaShell, Adrenaline, VitaDB Downloader), et les fichiers installés sont intacts. Mais `ur0:appmeta/CLKW00002` n'a que l'icône, et `tbl_livearea` de `app.db` n'a pas de ligne pour le jeu, seul des applications de cette console dans ce cas.
-  Il avait été installé d'abord sans page (28 décembre) : les mises à jour n'ont renouvelé que l'icône. À essayer : supprimer la bulle et réinstaller. Les sauvegardes et le dump n'y sont pas, ils sont dans `ux0:data`.
+  Il avait été installé d'abord sans page (28 décembre) : les mises à jour n'ont renouvelé que l'icône. **Supprimer la bulle et réinstaller a suffi** (confirmé par le joueur). Les sauvegardes et le dump n'y sont pas,
+  ils sont dans `ux0:data`.
   D'après cette photo, « Démarrer » couvre les lignes 125 à 158 du bouton.
 - L'image de lancement reste à l'écran jusqu'à la première image du jeu. Une barre jaune en bas de l'écran titre et des menus montre l'avancement des programmes de la puce que la console compile après une mise à jour.
 
