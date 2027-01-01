@@ -44,8 +44,14 @@ constexpr Point CARDS[6] = {{18, 46}, {142, 26}, {266, 46}, {266, 142}, {142, 16
 constexpr float BAR_STEP = 122, BAR_TOP = 186, LIFT = 22;
 // what the player is to do is written along the top screen's lower edge, from pixel 211 on. That band is made thinner
 constexpr float THIN = 0.8f;
-// Blasters' top screen: the player's own gauge in the left corner
+// Blasters' top screen: the player's own gauge in the left corner, and in the right one what three buttons do, each a disc of 26 pixels with
+// the 3DS's letter at its lower right, 12 across. What can be done at once has a glow of 48 around it, and a light letter
 constexpr Box LIFE = {12, 190, 102, 24};
+constexpr struct {
+    float x, y;
+    marks::Mark key;
+} MOVES[3] = {{322, 188, marks::SQUARE} /* the thing one holds */, {358, 188, marks::CIRCLE}, {340, 160, marks::TRIANGLE}};
+constexpr float LETTER = 28, LETTER_R = 7.75f; // from the disc's corner to the letter's middle, less 8 down; half of the sign that covers it
 // a menu's bottom screen: the band of help, what is written on it, the buttons
 constexpr int BUSY = 6; // draws, besides the watch's dial: fewer are only its frame, as while something is seen above
 constexpr float BAND_TOP = 173, BAND_H = 43, TEXT_TOP = 182, BUTTONS_TOP = 208;
@@ -256,6 +262,18 @@ Plan Tracker::signs(const Flat &f) {
         if (f.vertices >= 96 && f.vertices <= 180 && near_to(w, 92, 1) && near_to(h, 92, 1)) above_.gauge = true, above_.gauge_box = {f.x0, f.y0, w, h}; // 96, and six for each part that is lit
         if (f.vertices == 24 && near_to(f.x0, 0) && near_to(f.x1, 400) && near_to(f.y0, 211) && near_to(f.y1, 243)) objective_ = true;
         if (f.vertices == 12 && near_to(f.x0, LIFE.x) && near_to(f.y0, LIFE.y) && near_to(f.x1, LIFE.x + LIFE.w) && near_to(f.y1, LIFE.y + LIFE.h)) above_.life = true;
+        if (above_.life && (f.vertices == 24 || f.vertices == 30)) // the console's button over that letter, as a part of the game's own picture
+            for (const auto &m : MOVES) {
+                const bool lit = f.vertices == 30;
+                const float out = lit ? 11.0f : 0.0f;
+                if (!near_to(f.x0, m.x - out) || !near_to(f.y0, m.y - out) || !near_to(f.x1, m.x + (lit ? 37 : 34)) || !near_to(f.y1, m.y + (lit ? 37 : 26))) continue;
+                const Box from = marks::at(m.key);
+                const float x = f.x0 + out + LETTER, y = f.y0 + out + LETTER - 8, wide = LETTER_R * 544 / 240 / 2.4f; // round on the console, where that screen is a little wider
+                plan.sign = marks::picture(), plan.sign_light = lit ? 1 : 0.55f;
+                plan.sign_from[0] = from.x, plan.sign_from[1] = from.y, plan.sign_from[2] = from.x + from.w, plan.sign_from[3] = from.y + from.h;
+                plan.sign_to[0] = x - wide, plan.sign_to[1] = y - LETTER_R, plan.sign_to[2] = x + wide, plan.sign_to[3] = y + LETTER_R;
+                return plan;
+            }
         if (objective_ && f.y0 > 209) return plan.high = THIN, plan.foot = 240, plan.skip = talked_, plan; // and what is written on it; never over what someone says
         if (now_[0] == RESULTS) return results(f);
         if (now_[0] != FIGHTING && now_[0] != AIMING && now_[0] != TOUCHING && now_[0] != PANEL) return plan;

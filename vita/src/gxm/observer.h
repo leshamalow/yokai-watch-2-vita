@@ -25,6 +25,9 @@ struct Plan {
     bool clear = false;     // then `area` (x0, y0, x1, y1) becomes nothing
     bool first = false;     // rather before that
     float area[4] = {};
+    backend::Image *sign = nullptr; // then a part of this goes over it, and under all that comes after: a picture of the port's own, its colors multiplied by how far they cover
+    float sign_from[4] = {}, sign_to[4] = {}; // x0, y0, x1, y1: in that one's pixels, and the screen's
+    float sign_light = 1;
 };
 constexpr int KEPT = 4;
 struct Picture { // what one is that has just been completed

@@ -148,6 +148,7 @@ static Screen brought() {
 using pica::gpu::Flat;
 static hud::Tracker tracker;
 static int lifted = 0, skipped = 0, thinner = 0;
+static std::vector<pica::gpu::Plan> signed_; // those with a sign of the port's own
 static void picture(int screen, const std::vector<Flat> &flats) {
     for (const Flat &f : flats) {
         if (!tracker.wants(screen) || !tracker.wants_draw(screen, f.vertices)) continue;
@@ -155,6 +156,7 @@ static void picture(int screen, const std::vector<Flat> &flats) {
         if (!tracker.wants_texture(screen, f.vertices)) told.texture = 0;
         pica::gpu::Plan p = tracker.draw(told);
         lifted += p.dy < 0, skipped += p.skip, thinner += p.high < 1;
+        if (p.sign) signed_.push_back(p);
     }
     tracker.done(screen);
 }
@@ -281,13 +283,25 @@ static void tracks() {
         check(tracker.sight().talking, "someone talking is");
         picture(0, {{0, 9, 18, 0, 211, 400, 243}}), picture(1, map);
         check(!tracker.sight().talking, "which the objective isn't");
-        if (o != hud::RESULTS) { // Blasters, as the game draws it: one's own gauge; what three buttons do
+        if (o != hud::RESULTS) { // Blasters, as the game draws it: one's own gauge; what three buttons do, the first of them not now
             const std::vector<Flat> blasters = {{0, 3, 132, 347, 19, 381, 53}, {0, 3, 12, 12, 190, 114, 214}, {0, 3, 6, 43, 206, 103, 212}, {0, 3, 24, 322, 188, 356, 214}, {0, 3, 30, 347, 177, 395, 225}, {0, 3, 6, 363, 193, 379, 209}, {0, 3, 30, 329, 149, 377, 197}, {0, 3, 24, 43, 186, 103, 206}};
-            picture(0, blasters), picture(1, map);
+            signed_.clear(), picture(0, blasters), picture(1, map);
             check(tracker.sight().life && tracker.sight().map, "one's own gauge is seen in Blasters");
+            check(signed_.size() == 3, "and the letters of three buttons get the console's own");
+            constexpr marks::Mark KEYS[3] = {marks::SQUARE, marks::CIRCLE, marks::TRIANGLE};
+            constexpr float LETTERS[3][2] = {{344, 202}, {380, 202}, {362, 174}}; // 12 by 12
+            for (size_t i = 0; i < signed_.size() && i < 3; i++) {
+                const auto &p = signed_[i];
+                const float x = (p.sign_to[0] + p.sign_to[2]) / 2, y = (p.sign_to[1] + p.sign_to[3]) / 2, r = (p.sign_to[2] - p.sign_to[0]) / 2 * 14 / 16;
+                check(p.sign == marks::picture() && p.sign_from[0] == marks::at(KEYS[i]).x && p.sign_from[1] == marks::at(KEYS[i]).y, "Y is SQUARE, A is CIRCLE, X is TRIANGLE");
+                check(std::fabs(x - LETTERS[i][0] - 6) < 0.1f && std::fabs(y - LETTERS[i][1] - 6) < 0.1f && r > 6, "each over its letter, all of it");
+                check(std::fabs((p.sign_to[2] - p.sign_to[0]) * 2.4f - (p.sign_to[3] - p.sign_to[1]) * 544 / 240) < 0.1f, "and round on the console");
+                check((p.sign_light < 1) == (i == 0), "a dark one where the letter is dark");
+                check(!p.skip && !p.dy && p.high == 1, "the game's own is drawn all the same");
+            }
             std::vector<Flat> without = {blasters.begin() + 3, blasters.end()};
-            picture(0, without), picture(1, map);
-            check(!tracker.sight().life, "nowhere but in Blasters");
+            signed_.clear(), picture(0, without), picture(1, map);
+            check(signed_.empty() && !tracker.sight().life, "nowhere but in Blasters");
         }
         picture(0, won), picture(1, {{1, 3, 6, 0, 0, 320, 240}, {1, 3, 18, 0, 2, 320, 27}, {1, 3, 30, 80, 6, 240, 23}, {1, 3, 18, 0, 64, 320, 89}});
         check(tracker.sight().menu == hud::NONE, "what a battle brought isn't a menu"), picture(1, wheel), check(tracker.sight().menu == hud::NONE, "nor is a battle"), picture(1, map), check(tracker.sight().menu == hud::NONE, "nor the map");

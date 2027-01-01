@@ -506,7 +506,7 @@ de *Yo-kai Watch 2*. Les menus en plein écran mettent les deux écrans **côte 
 | Le jeu montre | Affiché d'office |
 |---|---|
 | Exploration | Haut, avec la carte compacte en bas à gauche et quatre raccourcis sous le radar |
-| Mission de Blasters | Le même ; la carte monte au-dessus de la barre de vie du joueur |
+| Mission de Blasters | Le même ; la carte monte au-dessus de la barre de vie du joueur, et les trois boutons portent les touches de la Vita |
 | Combat | Haut : ordres, bouton M0, pause et vitesse dans un seul panneau à gauche ; Yo-kai et réserve en bas ; rien à droite |
 | Avant le combat, avec un message | Le même ; les six Yo-kai passent au-dessus du message |
 | Choix d'un Yo-kai, mini-jeu (Âmultime, Âmultime M, Purifier) | Haut, avec le **cadran de la montre découpé** à gauche, sa consigne et Retour. Le combat reste visible |
@@ -1023,13 +1023,27 @@ sans rapport de plantage : le retour au salon n'y est pas. Rejouée sur PC le m�
 **Pour le refaire.** `BLASTERS=42 SCRIPT=1 headless.exe ...` ouvre Blasters, choisit une carte et un Yo-kai, joue et repart dans la rue ; `MISSIONS=2` en joue deux, `IDLE=1` ne bouge pas, `RULE=1` choisit aussi une règle. `SCRIPT=1`
 note ce que les scripts de menu demandent (instruction 2110, EUR `001ba138`) et la réponse. Les scripts eux-mêmes (`seq/menu/TrueOrgeMatchingMenu_003.xq`) gardent leurs noms d'origine.
 
-### Blasters : la barre de vie
+### Blasters : la barre de vie et les touches
 
 **La carte cachait la barre de vie** (console, 1er janvier). Une mission se joue avec la carte sur l'écran du bas, comme la rue : le port y posait donc les signes de l'exploration. Mais l'écran du haut a alors, en plus, la vie du joueur dans
 son coin inférieur gauche (4 à 114 en travers, 186 à 214 vers le bas, en pixels 3DS), là où va la petite carte.
 
 - `Tracker::signs` reconnaît cette barre (12 sommets, 12,190 à 114,214 : `Sight::life`), et la carte se place juste au-dessus (`Player::raised`). Elle y reste deux secondes si la barre disparaît un instant, puis redescend.
 - Triangle n'annonce plus l'ouverture du Yo-kai Pad pendant une mission (`Director::opens`) : c'est une attaque, et un fondu du jeu pouvait être retenu à cause d'elle.
+
+**Les touches étaient celles de la 3DS.** Les trois boutons du coin droit sont des dessins de l'écran du haut, avec la lettre dans la même image que le bouton :
+
+| Bouton (3DS) | Lettre | Touche de la Vita |
+|---|---|---|
+| L'objet que l'on tient, 322,188 | Y | **Carré** |
+| Première attaque, 358,188 | A | **Rond** |
+| Seconde attaque, 340,160 | X | **Triangle** |
+
+Un signe du port est dessiné par-dessus la lettre, **dans l'image du jeu** et au même moment (`Plan::sign`, `put_sign` dans `renderer.cpp`) : ce qui vient après passe donc devant, fondus compris, et il reste avec SELECT ou `hud=off`.
+Il est assombri quand la lettre l'est (24 sommets au lieu de 30 : rien à utiliser, ou pas encore). Son programme graphique est celui de la plupart des dessins plats du jeu, déjà dans `programs.bin` : rien à compiler.
+
+Vérifié sur PC dans une vraie mission, en mesurant l'image que la console montrerait : carte de 264 à 414, rien sur la barre, trois signes droits et ronds qui couvrent toute la lettre ; `hud_test` et `layout_test`.
+**Pas vu** : le bouton d'objet avec un objet, et « Terror Time » (la poursuite par les Oni), qui a peut-être un bouton du même genre.
 
 ### Programmes compilés en arrière-plan
 

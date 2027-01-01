@@ -1315,6 +1315,31 @@ static void clear_area(const float *a) {
     backend::draw(plain, cur.samplers, cur.uniforms, v, 6);
 }
 
+static void put_sign(const Plan &p) {
+    static const Combiner plain = [] {
+        Combiner c; // a texture in the vertices' color, twice: what nearly all of the game's own signs have, so there is nothing to compile
+        c.stage[0] = c.stage[1] = 3u << 4 | 1u << 24 | 1u << 28;
+        c.config = 1 | 1 << 12 | 1 << 17;
+        return c;
+    }();
+    backend::Output output = cur.output;
+    output.blend = true, output.blend_func = (output.blend_func & 0xFF000000) | 0x00710000;
+    backend::Program *program = program_for(plain, output);
+    if (!program) return;
+    backend::Sampler samplers[backend::SAMPLERS] = {};
+    samplers[0] = {p.sign, true};
+    const float wide = float(cur.surface->height), across = float(backend::width(p.sign)), down = float(backend::height(p.sign));
+    backend::Vertex v[6] = {};
+    for (int i = 0; i < 6; i++) { // as in clear_area()
+        const int corner = "012213"[i] - '0', x = corner & 2 ? 2 : 0, y = corner & 1 ? 3 : 1;
+        v[i].position[0] = 1 - p.sign_to[y] / 120, v[i].position[1] = 2 * p.sign_to[x] / wide - 1, v[i].position[2] = 0.5f, v[i].position[3] = 1;
+        v[i].tex0[0] = p.sign_from[x] / across, v[i].tex0[1] = p.sign_from[y] / down;
+        v[i].color[0] = v[i].color[1] = v[i].color[2] = p.sign_light / 2, v[i].color[3] = 0.5f;
+    }
+    open_scene();
+    backend::draw(program, samplers, cur.uniforms, v, 6);
+}
+
 void end_draw() {
     if (cur.skip || vertices.empty()) return;
     Plan plan;
@@ -1342,6 +1367,7 @@ void end_draw() {
             program = plainer_program(program, r, nullptr, false).usual;
         }
         backend::draw(program, cur.samplers, cur.uniforms, vertices.data(), uint32_t(vertices.size()), cur.test);
+        if (plan.sign) put_sign(plan);
     }
     if (plan.clear && !plan.first) clear_area(plan.area);
     vertices.clear();
@@ -1498,6 +1524,7 @@ bool draw_shape(const ShapeDraw &d) {
         bool drawn = draw_shape_as_planned(d);
         cur.ax = times, cur.bx = up, cur.by = across;
         if (!drawn) return cur.output = output, cur.program = program, false; // the processor's vertices then: end_draw() asks again
+        if (plan.sign) put_sign(plan);
     }
     if (plan.clear && (!plan.first || plan.skip)) clear_area(plan.area);
     return true;
