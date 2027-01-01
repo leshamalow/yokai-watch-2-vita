@@ -1055,6 +1055,9 @@ Une mission gagnée finit par trois choses sur l'écran du bas : le compte des b
   pour un combat et rien ne s'affichait pendant deux secondes. Un grand élément **à côté** du bandeau (`Ask::beside`) dit maintenant que ce n'est pas une simple question : tout l'écran du bas reste dans le panneau, du compte à la machine
   (`Director::whole_`), messages compris. Une question avec des réponses garde sa fenêtre au centre.
 
+**Sur console** (journal du 1er janvier au soir, mission gagnée par le joueur) : le panneau s'ouvre pendant le compte et reste 25 secondes sans interruption, du compte à la machine, puis le salon. La machine n'attend plus.
+Le journal ne dit pas ce que montre l'image.
+
 Pour le rejouer : `BLASTERS=42 SCRIPT=1 ESCAPE=8 headless.exe ...`. Une mission est finie (`00424f18`) quand chaque joueur a une de trois marques, à 1070 de son entrée (la première est à 7284 de la mission, 3440 octets chacune) : la première pour une défaite, la deuxième pour une évasion ;
 la troisième mène au salon sans rien montrer.
 L'animation de sortie lance aussi un fondu, que la suite attend : le banc d'essai le lance à sa place.
