@@ -25,6 +25,7 @@
 |---|---|
 | Story, exploring, dialogues, shops, quests | playable; 28 to 30 frames per second in the street. The story hasn't been played to its end on a Vita yet |
 | Battles, Soultimate, Target, Purify, Items, Model Zero watch, x2 speed | playable, 25 to 30 frames per second; everything happens over the scene |
+| Yo-kai Watch Blasters, alone | playable, around 30 frames per second: missions, results, back to the lobby and the street |
 | Yo-kai Lens, radar, bike, minimap | playable |
 | Yo-kai Pad, medals, inventory, saving | both 3DS screens side by side |
 | Saves | those of a real 3DS load as they are |
@@ -37,7 +38,7 @@
 - **First sessions**: the console compiles each graphics program the first time it meets it, then keeps it. Until then, something new may look too plain for a moment.
 - **Large battles** (bosses, many effects): the resolution goes down, and the speed may drop to around 25 frames per second.
 - A few hitches of a fifteenth of a second when new scenery loads.
-- **No multiplayer** (local, StreetPass, online), no camera or QR codes, no stereoscopic 3D.
+- **No multiplayer** (local, StreetPass, online): Blasters is played alone. No camera or QR codes, no stereoscopic 3D.
 - Only the **European Psychic Specters** has been tried. The application accepts every version of Yo-kai Watch 2 (see below), but **nobody has played the others on a
   Vita yet**: some screens might not be recognised properly. Feedback is welcome. PS TV: not tried.
 - Not every screen of the game has been seen yet. If one looks wrong, **SELECT** shows the whole bottom screen.
@@ -71,6 +72,11 @@ To report a problem: what you were doing, a photo, and `ux0:data/ykw2/log.txt` (
 | Turn the Yo-kai wheel | **L** and **R** |
 | Mini-games, choosing a Yo-kai | a finger, on the dial |
 | Aim (Target) | the stick or a sliding finger, then Circle |
+
+| Blasters | |
+|---|---|
+| The two attacks | **Circle** and **Triangle** |
+| The item you hold | **Square** |
 
 Everything shown on screen can also be touched.
 
@@ -179,6 +185,7 @@ graphique refaits pour un seul écran.
 |---|---|
 | Histoire, exploration, dialogues, boutiques, quêtes | jouable ; 28 à 30 images par seconde dans la rue. L'histoire n'a pas encore été jouée jusqu'au bout sur Vita |
 | Combats, Âmultime, Cible, Purifier, Objets, montre Modèle Zéro, vitesse x2 | jouable, 25 à 30 images par seconde ; tout se joue par-dessus la scène |
+| Yo-kai Watch Blasters, seul | jouable, autour de 30 images par seconde : missions, résultats, retour au salon et dans la rue |
 | Loupe Yo-kai, radar, vélo, mini-carte | jouable |
 | Yo-kai Pad, médailles, inventaire, sauvegarde | les deux écrans de la 3DS côte à côte |
 | Sauvegardes | celles d'une vraie 3DS se chargent telles quelles |
@@ -191,7 +198,7 @@ graphique refaits pour un seul écran.
 - **Premières parties** : la console compile chaque programme graphique la première fois qu'elle le rencontre, puis le garde. D'ici là, un objet neuf peut paraître trop simple un instant.
 - **Gros combats** (boss, effets nombreux) : la résolution descend, et la vitesse peut passer vers 25 images par seconde.
 - Quelques à-coups d'un quinzième de seconde quand un nouveau décor se charge.
-- **Pas de multijoueur** (local, StreetPass, en ligne), pas de caméra ni de codes QR, pas de 3D stéréoscopique.
+- **Pas de multijoueur** (local, StreetPass, en ligne) : Blasters se joue seul. Pas de caméra ni de codes QR, pas de 3D stéréoscopique.
 - Seule la version **européenne de Spectres Psychiques** a été essayée. L'application accepte toutes celles de Yo-kai Watch 2 (voir plus bas), mais **personne n'a encore
   joué aux autres sur Vita** : certains écrans pourraient y être mal reconnus. Vos retours sont les bienvenus. PS TV : pas essayée.
 - Tous les écrans du jeu n'ont pas encore été vus. S'il y en a un d'inconnu, **SELECT** montre l'écran du bas entier.
@@ -225,6 +232,11 @@ Pour signaler un problème : ce que vous faisiez, une photo, et `ux0:data/ykw2/l
 | Tourner la roue des Yo-kai | **L** et **R** |
 | Mini-jeux, choix d'un Yo-kai | au doigt, sur le cadran |
 | Viser (Cible) | stick ou glisser le doigt, puis Rond |
+
+| Blasters | |
+|---|---|
+| Les deux attaques | **Rond** et **Triangle** |
+| L'objet que l'on tient | **Carré** |
 
 Tout ce qui est affiché peut aussi être touché.
 
